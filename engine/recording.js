@@ -2,7 +2,7 @@
 // Reads the files that recorder.c wrote. Events are kept in flat arrays, because there can be millions.
 const fs = require('fs');
 
-const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10 };
+const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10, WAIT: 11 };
 const HEADER = 4096, BYTES = 24, MAGIC = 0x324a43n;
 
 function readInto(fd, buffer, position) {

@@ -1,6 +1,6 @@
 'use strict';
 // Does the card find bugs in real programs? For every case the right line was fixed BEFORE the first run.
-//   node tests/real/card.js [names]
+//   node tests/real/card.js [names, or set1 to set4] [--card]
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -13,7 +13,7 @@ const { makeCard } = require('../../engine/card');
 async function one(c, base) {
   try {
     const s = await setUp(c, base), program = path.join(s.work, 'p');
-    await compile(s.file, program, base.include);
+    await compile(s.code, program, base.include);
     const r = await run({ program, args: c.args, folder: path.join(s.work, 'run'), cwd: s.work, input: '', seconds: 25, events: 1 << 18 });
     const t = performance.now(), card = makeCard(new Journey(program, r.recording), { ...r, expected: s.expected }), ms = Math.round(performance.now() - t);
     if (!c.right) {                                            // a healthy program: no false alarm, and it must do the same as without us
@@ -21,7 +21,7 @@ async function one(c, base) {
       const same = files.length ? files.every((f, i) => fs.readFileSync(path.join(s.work, f), 'utf8') === ours[i]) : out === r.stdout;
       return { ...c, result: card.status === 'ok' && same ? 'clean' : 'FALSE ALARM', card, ms, seconds: r.seconds, right: 0 };
     }
-    const lines = [...card.chain.map(x => x.line), card.stopped && card.stopped.line], born = card.born && card.born.line;
+    const here = x => (x && x.file === s.file ? x.line : 0), lines = [...card.chain.map(here), here(card.stopped)], born = here(card.born);
     return { ...c, right: s.right, born, result: born === s.right ? 'first' : lines.includes(s.right) ? 'on card' : 'missed', lines: new Set(lines).size, card, ms, seconds: r.seconds };
   } catch (e) { return { ...c, result: 'FAILED', card: { status: e.stack.split('\n').slice(0, 3).join(' ') } }; }
 }
@@ -29,7 +29,7 @@ async function one(c, base) {
 async function real(names = []) {
   const base = await prepare();
   if (!base) return null;
-  try { return await inParallel(cases.filter(c => !names.length || names.includes(c.name)), Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2), c => one(c, base)); } finally { fs.rmSync(base.folder, { recursive: true, force: true }); }
+  try { return await inParallel(cases.filter(c => !names.length || names.includes(c.name) || names.includes('set' + c.set)), Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2), c => one(c, base)); } finally { fs.rmSync(base.folder, { recursive: true, force: true }); }
 }
 module.exports = { real };
 

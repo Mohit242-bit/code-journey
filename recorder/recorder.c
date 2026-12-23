@@ -35,7 +35,7 @@
 #define MAX_COPY 65536            // longer copies are cut
 #define PC ((uint64_t)__builtin_return_address(0))
 
-enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM };
+enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT };
 
 typedef struct { uint64_t head, addr, value; } Event;          // head = code address:48 | kind:4 | log2(size):3 | thread:9
 typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked; } Header;
@@ -174,9 +174,15 @@ static void copied(const void *to, const void *from, size_t n, uint64_t pc) {
     wrote(to, n, pc);
 }
 
+// Before a function that may wait. If the program is stopped while it waits, then we still know the line.
+static void waits(uint64_t pc) { if (RECORDING) { finish_write(); add(WAIT, 0, pc, 0, 0); } }
+
 #define FILL(ret, name, params, args, to, len) \
     ret __real_##name params; \
     ret __wrap_##name params { uint64_t pc = PC; ret r = __real_##name args; wrote(to, len, pc); return r; }
+#define READS(ret, name, params, args, to, len) \
+    ret __real_##name params; \
+    ret __wrap_##name params { uint64_t pc = PC; waits(pc); ret r = __real_##name args; wrote(to, len, pc); return r; }
 #define COPYFN(ret, name, params, args, to, from, len) \
     ret __real_##name params; \
     ret __wrap_##name params { uint64_t pc = PC; ret r = __real_##name args; copied(to, from, len, pc); return r; }
@@ -256,6 +262,7 @@ static void scanned(const char *f, va_list ap, int got, uint64_t pc) {
         va_list ap, again; \
         va_start(ap, f); \
         va_copy(again, ap); \
+        waits(pc); \
         int r = real args; \
         scanned(f, again, r, pc); \
         va_end(ap); \

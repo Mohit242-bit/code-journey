@@ -3,6 +3,7 @@
 //
 // To teach the tool a new function, add ONE line here. Nothing else has to change.
 //   FILL  (return type, name, (parameters), (arguments), where it wrote, how many bytes)
+//   READS (the same)     for functions that can wait for a person or for the network
 //   COPYFN(return type, name, (parameters), (arguments), where it wrote, where it read, how many bytes)
 // In "how many bytes" you can use r, the value that the function gave back.
 
@@ -18,12 +19,12 @@ FILL(char *, strncat, (char *d, const char *s, size_t n), (d, s, n), d, strlen(d
 FILL(char *, strdup, (const char *s), (s), r, r ? strlen(r) + 1 : 0)
 FILL(char *, strndup, (const char *s, size_t n), (s, n), r, r ? strlen(r) + 1 : 0)
 
-FILL(char *, fgets, (char *d, int n, FILE *f), (d, n, f), d, r ? strlen(d) + 1 : 0)
-FILL(ssize_t, getline, (char **d, size_t *n, FILE *f), (d, n, f), *d, r > 0 ? (size_t)r + 1 : 0)
-FILL(ssize_t, read, (int fd, void *d, size_t n), (fd, d, n), d, r > 0 ? (size_t)r : 0)
-FILL(ssize_t, pread, (int fd, void *d, size_t n, off_t o), (fd, d, n, o), d, r > 0 ? (size_t)r : 0)
-FILL(ssize_t, recv, (int fd, void *d, size_t n, int f), (fd, d, n, f), d, r > 0 ? (size_t)r : 0)
-FILL(size_t, fread, (void *d, size_t s, size_t n, FILE *f), (d, s, n, f), d, r * s)
+READS(char *, fgets, (char *d, int n, FILE *f), (d, n, f), d, r ? strlen(d) + 1 : 0)
+READS(ssize_t, getline, (char **d, size_t *n, FILE *f), (d, n, f), *d, r > 0 ? (size_t)r + 1 : 0)
+READS(ssize_t, read, (int fd, void *d, size_t n), (fd, d, n), d, r > 0 ? (size_t)r : 0)
+READS(ssize_t, pread, (int fd, void *d, size_t n, off_t o), (fd, d, n, o), d, r > 0 ? (size_t)r : 0)
+READS(ssize_t, recv, (int fd, void *d, size_t n, int f), (fd, d, n, f), d, r > 0 ? (size_t)r : 0)
+READS(size_t, fread, (void *d, size_t s, size_t n, FILE *f), (d, s, n, f), d, r * s)
 
 FILL(int, stat, (const char *p, struct stat *d), (p, d), d, r ? 0 : sizeof *d)
 FILL(int, fstat, (int fd, struct stat *d), (fd, d), d, r ? 0 : sizeof *d)

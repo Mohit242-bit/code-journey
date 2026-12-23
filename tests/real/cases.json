@@ -17,7 +17,8 @@
   ],
   "files": {},
   "expected": null,
-  "note": "planted: check after fopen removed"
+  "note": "planted: check after fopen removed",
+  "file": null
  },
  {
   "name": "u_undef_symbol",
@@ -41,7 +42,8 @@
    }
   },
   "expected": null,
-  "note": "planted: check for undefined symbols removed"
+  "note": "planted: check for undefined symbols removed",
+  "file": null
  },
  {
   "name": "u_deep_nesting",
@@ -65,7 +67,8 @@
    }
   },
   "expected": null,
-  "note": "planted: limit check removed"
+  "note": "planted: limit check removed",
+  "file": null
  },
  {
   "name": "u_prefix_match",
@@ -89,7 +92,8 @@
    }
   },
   "expected": "#ifdef FOO",
-  "note": "planted: names are compared only at the beginning"
+  "note": "planted: names are compared only at the beginning",
+  "file": null
  },
  {
   "name": "a_no_room_for_end",
@@ -112,7 +116,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: one byte too few"
+  "note": "planted: one byte too few",
+  "file": null
  },
  {
   "name": "a_wrong_token",
@@ -135,7 +140,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: remembers the token after the name"
+  "note": "planted: remembers the token after the name",
+  "file": null
  },
  {
   "name": "a_forgot_children",
@@ -158,7 +164,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: result is not stored"
+  "note": "planted: result is not stored",
+  "file": null
  },
  {
   "name": "a_REAL_dense",
@@ -178,7 +185,8 @@
    }
   },
   "expected": null,
-  "note": "NOT planted: array too small for many short tokens"
+  "note": "NOT planted: array too small for many short tokens",
+  "file": null
  },
  {
   "name": "a_REAL_empty_file",
@@ -198,7 +206,8 @@
    }
   },
   "expected": null,
-  "note": "NOT planted: 0 - 1 is a huge number here"
+  "note": "NOT planted: 0 - 1 is a huge number here",
+  "file": null
  },
  {
   "name": "ok_unifdef",
@@ -218,7 +227,8 @@
    }
   },
   "expected": null,
-  "note": "healthy program, must say: no error"
+  "note": "healthy program, must say: no error",
+  "file": null
  },
  {
   "name": "ok_asn1",
@@ -236,7 +246,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "healthy program, must say: no error"
+  "note": "healthy program, must say: no error",
+  "file": null
  },
  {
   "name": "k_short_alloc",
@@ -257,7 +268,8 @@
    "in.map": "in.map"
   },
   "expected": null,
-  "note": "planted: one byte too few"
+  "note": "planted: one byte too few",
+  "file": null
  },
  {
   "name": "k_len_off",
@@ -278,7 +290,8 @@
    "in.map": "in.map"
   },
   "expected": "plain",
-  "note": "planted: length is one too small, wrong output"
+  "note": "planted: length is one too small, wrong output",
+  "file": null
  },
  {
   "name": "k_relative_base",
@@ -299,7 +312,8 @@
    "in.map": "in.map"
   },
   "expected": null,
-  "note": "planted: last address instead of first, program reports it itself with exit(1)"
+  "note": "planted: last address instead of first, program reports it itself with exit(1)",
+  "file": null
  },
  {
   "name": "k_free_used",
@@ -320,7 +334,8 @@
    "in.map": "in.map"
   },
   "expected": null,
-  "note": "planted: freed entry stays in the table"
+  "note": "planted: freed entry stays in the table",
+  "file": null
  },
  {
   "name": "k_markers",
@@ -341,7 +356,8 @@
    "in.map": "in.map"
   },
   "expected": null,
-  "note": "planted: rounded down, so the array has no room"
+  "note": "planted: rounded down, so the array has no room",
+  "file": null
  },
  {
   "name": "u_swapped",
@@ -365,7 +381,8 @@
    }
   },
   "expected": "plain",
-  "note": "planted: two arguments swapped, wrong output"
+  "note": "planted: two arguments swapped, wrong output",
+  "file": null
  },
  {
   "name": "u_one_more",
@@ -389,7 +406,8 @@
    }
   },
   "expected": null,
-  "note": "planted: loop goes one too far"
+  "note": "planted: loop goes one too far",
+  "file": null
  },
  {
   "name": "a_wrong_end",
@@ -412,7 +430,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: end mark one too early, program reports it itself with exit(1)"
+  "note": "planted: end mark one too early, program reports it itself with exit(1)",
+  "file": null
  },
  {
   "name": "a_next_not_set",
@@ -435,7 +454,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: next is never set"
+  "note": "planted: next is never set",
+  "file": null
  },
  {
   "name": "u3_unnest",
@@ -459,7 +479,8 @@
    }
   },
   "expected": null,
-  "note": "planted: goes two levels up"
+  "note": "planted: goes two levels up",
+  "file": null
  },
  {
   "name": "u3_wrong_index",
@@ -483,7 +504,8 @@
    }
   },
   "expected": null,
-  "note": "planted: wrong index variable"
+  "note": "planted: wrong index variable",
+  "file": null
  },
  {
   "name": "a3_size",
@@ -506,7 +528,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: names one letter too long"
+  "note": "planted: names one letter too long",
+  "file": null
  },
  {
   "name": "a3_skip_number",
@@ -529,7 +552,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: one step too many"
+  "note": "planted: one step too many",
+  "file": null
  },
  {
   "name": "a3_buffer_end",
@@ -552,7 +576,8 @@
    "in.asn1": "ok.asn1"
   },
   "expected": null,
-  "note": "planted: no room for the end mark"
+  "note": "planted: no room for the end mark",
+  "file": null
  },
  {
   "name": "k3_start_one",
@@ -573,7 +598,8 @@
    "in.map": "in.map"
   },
   "expected": "plain",
-  "note": "planted: counting starts at 1, wrong output"
+  "note": "planted: counting starts at 1, wrong output",
+  "file": null
  },
  {
   "name": "k3_loop_learn",
@@ -594,7 +620,8 @@
    "in.map": "in.map"
   },
   "expected": "plain",
-  "note": "planted: counts one pair too many, wrong output"
+  "note": "planted: counts one pair too many, wrong output",
+  "file": null
  },
  {
   "name": "k3_wrong_field",
@@ -615,6 +642,272 @@
    "in.map": "in.map"
   },
   "expected": "plain",
-  "note": "planted: wrong field, wrong output"
+  "note": "planted: wrong field, wrong output",
+  "file": null
+ },
+ {
+  "name": "f4_module",
+  "set": 4,
+  "program": "fixdep",
+  "edits": [
+   [
+    "\t\t\tr = q - 7;",
+    "\t\t\tr = q - 6;"
+   ]
+  ],
+  "right": "r = q - 6;",
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": "plain",
+  "note": "planted: cuts one letter too few, wrong output",
+  "file": null
+ },
+ {
+  "name": "f4_len",
+  "set": 4,
+  "program": "fixdep",
+  "edits": [
+   [
+    "\taux->len = len;",
+    "\taux->len = hash;"
+   ]
+  ],
+  "right": "aux->len = hash;",
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": "plain",
+  "note": "planted: wrong value stored, so nothing is ever found again, wrong output",
+  "file": null
+ },
+ {
+  "name": "f4_no_end",
+  "set": 4,
+  "program": "fixdep",
+  "edits": [
+   [
+    "while (isalnum(*q) || *q == '_')",
+    "while (*q != '\\n')"
+   ]
+  ],
+  "right": "while (*q != '\\n')",
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: looks for the end of the line, but the last line has none",
+  "file": null
+ },
+ {
+  "name": "f4_one_step",
+  "set": 4,
+  "program": "fixdep",
+  "edits": [
+   [
+    "\t\t\t\tp += 2;\n\t\t\t\tcontinue;",
+    "\t\t\t\tp += 1;\n\t\t\t\tcontinue;"
+   ]
+  ],
+  "right": "p += 1;",
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": "plain",
+  "note": "planted: one letter too few, wrong output",
+  "file": null
+ },
+ {
+  "name": "f4_first_flag",
+  "set": 4,
+  "program": "fixdep",
+  "edits": [
+   [
+    "bool is_target = true;",
+    "bool is_target = false;"
+   ]
+  ],
+  "right": "bool is_target = false;",
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: wrong start value, the program reports a missing file",
+  "file": null
+ },
+ {
+  "name": "d4_delta",
+  "set": 4,
+  "program": "fdt",
+  "file": "fdt_rw.c",
+  "edits": [
+   [
+    "\tint delta = newlen - oldlen;",
+    "\tint delta = oldlen - newlen;"
+   ]
+  ],
+  "right": "int delta = oldlen - newlen;",
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: sizes swapped, wrong output"
+ },
+ {
+  "name": "d4_prop_len",
+  "set": 4,
+  "program": "fdt",
+  "file": "fdt_sw.c",
+  "edits": [
+   [
+    "\tprop->len = cpu_to_fdt32(len);",
+    "\tprop->len = cpu_to_fdt32(len + 4);"
+   ]
+  ],
+  "right": "cpu_to_fdt32(len + 4)",
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": null,
+  "note": "planted: wrong length stored, the program reports it itself"
+ },
+ {
+  "name": "d4_grab",
+  "set": 4,
+  "program": "fdt",
+  "file": "fdt_sw.c",
+  "edits": [
+   [
+    "\tfdt_set_size_dt_struct(fdt, offset + len);",
+    "\tfdt_set_size_dt_struct(fdt, offset + len - 4);"
+   ]
+  ],
+  "right": "offset + len - 4",
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": null,
+  "note": "planted: parts overlap, the program reports it itself"
+ },
+ {
+  "name": "d4_string_offset",
+  "set": 4,
+  "program": "fdt",
+  "file": "fdt_sw.c",
+  "edits": [
+   [
+    "\treturn -offset;",
+    "\treturn -strtabsize;"
+   ]
+  ],
+  "right": "return -strtabsize;",
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": null,
+  "note": "planted: wrong result, the program reports \"no space\""
+ },
+ {
+  "name": "d4_no_end",
+  "set": 4,
+  "program": "fdt",
+  "file": "fdt_sw.c",
+  "edits": [
+   [
+    "\tnamelen = strlen(name) + 1;",
+    "\tnamelen = strlen(name);"
+   ]
+  ],
+  "right": "namelen = strlen(name);",
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": null,
+  "note": "planted: the end mark of the name is not copied"
  }
 ]

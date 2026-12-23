@@ -31,5 +31,5 @@ recorder="$cache/recorder-$sum.o"
 if [ ! -f "$recorder" ]; then
   mkdir -p "$cache" && "$clang" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/recorder.c" -o "$recorder.$$" && mv "$recorder.$$" "$recorder" || exit 1
 fi
-wrap=$(awk -F'[(,)]' '/^(FILL|COPYFN)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
+wrap=$(awk -F'[(,)]' '/^(FILL|READS|COPYFN)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
 exec "$clang" "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -rdynamic "-Wl$wrap" "$recorder" -lm -lpthread
