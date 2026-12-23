@@ -18,9 +18,10 @@ class Elf {
 
     // the part of memory that belongs to the program file itself
     const parts = Number(b.readBigUInt64LE(32)), partSize = b.readUInt16LE(54), partCount = b.readUInt16LE(56);
-    this.end = 0;
+    this.end = 0; this.fixed = [];                             // fixed: parts that the program can only read. Their content is always as in the file
     for (let i = 0; i < partCount; i++) {
       const p = parts + i * partSize;
+      if (b.readUInt32LE(p) === 1 && !(b.readUInt32LE(p + 4) & 3)) this.fixed.push({ addr: Number(b.readBigUInt64LE(p + 16)), offset: Number(b.readBigUInt64LE(p + 8)), size: Number(b.readBigUInt64LE(p + 32)) });
       if (b.readUInt32LE(p) === 1) this.end = Math.max(this.end, Number(b.readBigUInt64LE(p + 16)) + Number(b.readBigUInt64LE(p + 40)));
     }
   }

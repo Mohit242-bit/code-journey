@@ -66,7 +66,9 @@ class Journey {
     this.lastStore = new Map(); this.storeBefore = new Int32Array(n).fill(-1); this.copyCells = new Map();
     this.filledBy = new Map();                                 // event of a call -> name of the library function that filled a variable there
     this.learned = new Set(); this.unset = []; this.findings = [];
-    const memory = this.memory = new Memory(r.base, r.base + this.elf.end);
+    // If the beginning of the run is lost, we do not know the global variables. Only the fixed texts are as in the file.
+    const memory = this.memory = r.lost ? new Memory(0, 0) : new Memory(r.base, r.base + this.elf.end);
+    if (r.lost) for (const f of this.elf.fixed) memory.write(r.base + f.addr, this.elf.bytes.subarray(f.offset, f.offset + f.size));
     const state = { memory, from: null, loose: [] }, stack = this.stack = [];
     this.saved = [{ event: 0, memory: memory.copy(), from: null, loose: [] }];
     const every = Math.max(20000, Math.ceil(n / 50));
@@ -129,8 +131,10 @@ class Journey {
       const w = this.rec.where[i], q = call.seen.findIndex(x => x.where === w);
       if (q >= 0) { again = call.seen[q]; call.seen.length = q + 1; } else call.seen.push({ where: w, step: -1, loop: null });
     }
-    const now = this.steps[call.step];
-    if (!now || now.line !== line || now.file !== file || again || (call.back >= 0 && (k === STORE || k === PRINT || k === COPY))) {
+    const now = this.steps[call.step], last = again && (again.loop ? again.loop.rounds[again.loop.rounds.length - 1] : again.step);
+    const quiet = now && !again && (!place.line || (k === BLOCK && /^\s*}[\s;]*$/.test(source.line(file, line))));                 // the compiler did something at a lonely "}": nothing to see for people
+    const joined = again && now && now.line === line && now.file === file && last !== call.step;                                // "i++" and the check "i < n" of a loop are one step
+    if (quiet || joined) { /* belongs to the step that we are in */ } else if (!now || now.line !== line || now.file !== file || again || (call.back >= 0 && (k === STORE || k === PRINT || k === COPY))) {
       call.step = this.steps.length;
       this.steps.push({ event: i, call: call.id, file, line, back: call.back, freed: 0 });
       call.back = -1;
