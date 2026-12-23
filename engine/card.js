@@ -20,6 +20,7 @@ class Card {
   constructor(j, run) {
     this.j = j; this.r = j.rec; this.run = run; this.trail = new Trail(j);
     this.card = { version: 2, status: 'ok', stopped: null, bad: [], chain: [], born: null, trail: 'complete', expected: run.expected === undefined ? null : run.expected, printed: null, notes: [] };
+    this.origins = []; this.starts = [];                       // where the values were made, and from where we look further back
     this.last = -1;                                            // the last thing that the program did with its memory
     for (let i = this.r.n - 1; i >= 0 && this.last < 0; i--) if (j.callOf[i] >= 0 && j.stepOf[i] >= 0 && (this.r.kind[i] === LOAD || this.r.kind[i] === STORE)) this.last = i;
   }
@@ -146,14 +147,16 @@ class Card {
   fromLastCheck() {
     const { card, j, r } = this, end = j.steps.length - 1;
     if (end < 0) return;
-    const step = j.steps[end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
+    // Where did it end? In the function that printed the last error, or else in the last function that was still open.
+    const said = j.errors.filter(i => j.callOf[i] >= 0 && j.stepOf[i] >= 0).at(-1), open = j.stack.filter(c => c.own && c.step >= 0).at(-1);
+    const step = j.steps[said !== undefined ? j.stepOf[said] : open ? open.step : end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
     card.stopped = this.spot(event);
     let check = null;
-    for (let s = end; s >= 0 && !check; s--) if (j.steps[s].call === call && isCheck(j.steps[s])) check = j.steps[s];
+    for (let s = j.steps.indexOf(step); s >= 0 && !check; s--) if (j.steps[s].call === call && isCheck(j.steps[s])) check = j.steps[s];
     let from = check ? check.line : 0, to = from;
     if (check) { let open = brackets(source.line(check.file, from)); while (open > 0 && to < from + 9) open += brackets(source.line(check.file, ++to)); }
     const reads = [];
-    for (let q = j.endOf(end); q >= 0 && reads.length < 12; q--) {
+    for (let q = said !== undefined ? said : j.callEnd(call); q >= 0 && reads.length < 12; q--) {
       if (j.callOf[q] !== call) continue;
       if (r.kind[q] === ENTER) break;
       if (r.kind[q] !== LOAD && r.kind[q] !== STORE) continue;
@@ -162,6 +165,32 @@ class Card {
     }
     if (check) this.add([{ kind: 'check', made: false, place: { file: check.file, line: from }, event: check.event }], false);
     this.follow(this.trail.operands(reads), 3);
+    if (this.origins.length) this.pastErrorNumber(this.origins[0]);
+  }
+
+  // The program made an error number itself: return -NO_SPACE. This number is never the cause. So we ask on: why did this line run?
+  pastErrorNumber(origin, depth = 0) {
+    const { card, j, r, trail } = this;
+    if (depth > 4 || origin.event < 0 || origin.kind !== 'made') return;
+    const at = j.at(origin.event), text = source.line(at.file, at.line);
+    if (trail.uses(origin.event).some(u => u.event !== undefined && !(r.size[u.event] === 8 && r.number(u.event) > 4294967296)) || !/(\breturn\b|=)[\s(]*[-!~]?[\s(]*(\w+)[\s)]*;/.test(text)) return;
+    const why = trail.reason(origin.event), check = why.filter(s => s.kind === 'decided' && s.event >= 0).at(-1);
+    if (!why.length) return;
+    this.add(why, false);
+    const place = this.placeOf(check || why[0]);
+    card.born = { file: place.file, line: place.line };        // better than the line with the number: the check that led to it
+    if (!check) return;
+    this.starts.push(check.event);
+    const uses = trail.uses(check.event), values = [...new Map(uses.map(u => [u.call !== undefined ? 'c' + u.call : r.addr[u.event], u])).values()];
+    if (values.length !== 1) return;                           // more than one value was compared: "further back" shows them all
+    const way = trail.origin(values[0], check.event), next = way.find(s => s.made) || way.at(-1);
+    if (!next) return;
+    const e = values[0].event;
+    this.add(way, false, e !== undefined ? j.nameOf(e) : undefined, e !== undefined ? this.value(e) : undefined);
+    const to = this.placeOf(next);
+    if (to && to.line) card.born = { file: to.file, line: to.line };
+    this.starts.push(next.event);
+    this.pastErrorNumber(next, depth + 1);
   }
 
   neverEnds() {
@@ -199,10 +228,13 @@ class Card {
         const way = this.trail.returned(from.call, i, 8, null), end = way[way.length - 1];
         card.bad = [{ name: j.calls[from.call].fn + '()', value: wrong }];
         this.add([...way, ...this.trail.parts(end.event), ...this.trail.decided(end.event)]);
+        this.starts.push(end.event, i);
         return;
       }
       const ours = events.filter(e => !(r.size[e] === 8 && r.number(e) > 0x500000000000 && r.number(e) < 0x800000000000 && !this.trail.isOurs(r.number(e))));
-      if (hit.length || ours.length) return this.follow(hit.length ? hit.slice(0, 1) : ours.slice(0, 1));
+      this.starts.push(i);
+      if (hit.length) return this.follow(hit.slice(0, 1));
+      if (ours.length) return this.follow([...ours.filter(e => r.size[e] < 8), ...ours.filter(e => r.size[e] === 8)], 2);      // a text: first its length, then where it is
       card.trail = 'lost';                                     // we do not know which value was wrong. Only show why this line ran
       return this.add(this.trail.decided(i), false);
     }
@@ -240,6 +272,7 @@ class Card {
       if (!way.length) continue;
       const first = !card.born || !card.chain.some(c => c.main), origin = way.find(s => s.made) || way[way.length - 1];
       this.add(way, true, j.nameOf(e), this.value(e));
+      this.origins.push(origin); this.starts.push(origin.event, e);
       if (first) {
         // If nobody ever wrote this place, then the question is: why did we look there? So we go on from the last line that we know.
         const from = origin.event >= 0 && origin.kind !== 'never' ? origin.event : Math.max(-1, ...way.filter(s => s.event >= 0 && r.kind[s.event] !== KIND.ALLOC && s !== origin).map(s => s.event));
@@ -286,6 +319,13 @@ class Card {
       if (!old) places.set(k, { ...x, text: source.line(x.file, x.line).trim() }); else if (x.made && !old.made) Object.assign(old, x);
     }
     card.chain = [...places.values()].map(({ main, ...x }) => (void main, x));
+    // Further back: more lines that had an influence, the nearest first. The screen shows them only on demand.
+    const known = new Set(card.chain.map(x => x.file + ':' + x.line)), { trail, r } = this;
+    if (card.stopped) known.add(card.stopped.file + ':' + card.stopped.line);
+    card.more = card.status === 'never_ends' ? [] : trail.further(this.starts.filter(e => e >= 0), known).map(x => {
+      const store = x.event >= 0 && r.kind[x.event] === STORE, name = store ? j.nameOf(x.event) : x.name;
+      return { file: x.place.file, line: x.place.line, kind: x.kind, why: words.stop({ ...x, fn: x.call !== undefined ? j.calls[x.call].fn : '' }, name, store ? this.value(x.event) : undefined), step: x.event >= 0 ? this.stepNear(x.event) : -1, text: source.line(x.place.file, x.place.line).trim() };
+    });
     card.path = []; const last = this.last >= 0 ? j.callOf[this.last] : -1;
     for (let c = last; c >= 0; c = j.calls[c].parent) if (j.calls[c].own) card.path.unshift({ fn: j.calls[c].fn, file: j.calls[c].file, line: j.calls[c].line });
     if (card.path.length > 40) card.path = [...card.path.slice(0, 5), ...card.path.slice(-5)];

@@ -44,6 +44,7 @@ function stop(s, name, value) {
     case 'long_ago': return 'set here, long before the end';
     case 'part': return `made from ${s.name}`;
     case 'decided': return 'this decided that the line runs';
+    case 'ended': return 'the function ended here';
     case 'freed': return 'the memory was given back here';
     case 'room': return 'the memory was made here';
     case 'size': return 'the size came from here';

@@ -27,7 +27,7 @@ async function one(file, work) {
     const r = await run({ program, folder: path.join(folder, 'run'), cwd: folder, input: (input || '') + '\n', seconds: 2, events: 1 << 18 });
     const card = makeCard(new Journey(program, r.recording), { ...r, expected });
     const lines = [...card.chain.map(c => c.line), card.stopped && card.stopped.line], born = card.born && card.born.line;
-    return { name, right, born, result: born === right ? 'first' : lines.includes(right) ? 'on card' : 'missed', card };
+    return { name, right, born, result: born === right ? 'first' : lines.includes(right) ? 'on card' : card.more.some(x => x.line === right) ? 'further' : 'missed', card };
   } catch (e) { return { name, right, born: 0, result: 'FAILED', card: { status: e.stack.split('\n').slice(0, 3).join(' ') } }; }
 }
 
@@ -58,8 +58,8 @@ if (require.main === module) {
   score({ sets: sets.length ? sets : undefined, only }).then(result => {
     const count = (l, what) => l.filter(x => x.result === what).length, all = Object.values(result).flat();
     if (process.argv.includes('--all') || only.length) for (const x of all) console.log(`${x.name.padEnd(18)} ${x.result.padEnd(8)} right line ${String(x.right).padStart(3)}, card says ${x.born}   ${x.card.status}: ${(x.card.why || '').slice(0, 70)}`);
-    if (process.argv.includes('--card')) for (const x of all) console.log(JSON.stringify(x.card, null, 1));
-    console.log('set    programs  right line first  on the card  missed');
-    for (const [set, l] of [...Object.entries(result), ['all', all]]) console.log(`${set.padEnd(8)}${String(l.length).padStart(5)}${String(count(l, 'first')).padStart(15)}${String(count(l, 'on card')).padStart(15)}${String(count(l, 'missed') + count(l, 'FAILED')).padStart(9)}`);
+    if (process.argv.includes('--card')) for (const x of all) console.log('\n' + x.name + ' (right: ' + x.right + ') ' + require('./helpers/show')(x.card));
+    console.log('set    programs  right line first  on the card  further back  missed');
+    for (const [set, l] of [...Object.entries(result), ['all', all]]) console.log(`${set.padEnd(8)}${String(l.length).padStart(5)}${String(count(l, 'first')).padStart(15)}${String(count(l, 'on card')).padStart(15)}${String(count(l, 'further')).padStart(14)}${String(count(l, 'missed') + count(l, 'FAILED')).padStart(9)}`);
   });
 }

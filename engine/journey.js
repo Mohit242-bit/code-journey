@@ -45,6 +45,11 @@ class Journey {
     const c = this.calls[this.callOf[i]];
     return c ? { ...p, file: p.file || c.file, line: c.line } : p;
   }
+  // The line that called this function.
+  siteOf(call) {
+    if (!call.sitePlace) call.sitePlace = call.from ? this.place(call.from) : NOWHERE;
+    return call.sitePlace;
+  }
   nameOf(i) {                                                  // the name in the source at event i
     const p = this.places[this.rec.where[i]];
     if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
@@ -55,7 +60,7 @@ class Journey {
 
   walk() {
     const r = this.rec, n = r.n, { kind, addr, thread, where } = r;
-    this.calls = []; this.steps = []; this.loops = []; this.prints = [];
+    this.calls = []; this.steps = []; this.loops = []; this.prints = []; this.errors = [];        // errors: what went to the error output
     this.callOf = new Int32Array(n).fill(-1); this.stepOf = new Int32Array(n).fill(-1);
     this.blocks = []; this.blockIndex = new Map(); this.liveBlock = new Map();
     this.lastStore = new Map(); this.storeBefore = new Int32Array(n).fill(-1); this.copyCells = new Map();
@@ -80,7 +85,7 @@ class Journey {
       if (k === BLOCK && i + 1 < n && kind[i + 1] === ENTER && this.places[where[i + 1]].die === place.die) continue;      // reported just before its function begins
       if (k === ENTER) {
         const up = stack[stack.length - 1], call = {
-          id: this.calls.length, fn: place.fn || this.elf.functionAt(addr[i] - r.base), file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
+          id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
           at: i, end: -1, frame: r.number(i), depth: stack.length, site: this.steps.length - 1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
         };
         this.calls.push(call); stack.push(call); this.callOf[i] = call.id;
@@ -104,7 +109,7 @@ class Journey {
       if (k === FROM) { this.apply(state, i); continue; }
       if (k === ALLOC) { this.addBlock(i, place); this.apply(state, i); continue; }
       if (k === FREE) { this.freeBlock(i); if (call && call.step >= 0) { this.steps[call.step].freed = addr[i]; this.stepOf[i] = call.step; } continue; }
-      if (k === PRINT) this.prints.push(i);
+      if (k === PRINT) (r.size[i] === 2 ? this.errors : this.prints).push(i);
       if (k === COPY) this.noteCopy(i);
       if (k === STORE) this.noteStore(i);
       if (!call || !(place.own || (!place.line && call.own))) { this.apply(state, i); continue; }

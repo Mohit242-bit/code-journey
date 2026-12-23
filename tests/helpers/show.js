@@ -1,0 +1,3 @@
+'use strict';
+// For people who work on the rules: prints cards in a short form.   node tests/helpers/show.js < cards.json (one after the other)
+module.exports = card => [`${card.status}: ${card.why}`, `  stopped ${card.stopped ? card.stopped.line + '  ' + card.stopped.text : '-'}`, ...card.bad.map(b => `  bad     ${b.name} = ${b.value}`), ...card.chain.map(c => `  ${card.born && c.line === card.born.line && c.file === card.born.file ? '★' : ' '} ${String(c.line).padStart(5)}  ${c.text.slice(0, 70).padEnd(70)}  ${c.why}`), ...(card.more || []).map(c => `    further back ${String(c.line).padStart(5)}  ${c.text.slice(0, 60).padEnd(60)}  ${c.why}`), `  trail ${card.trail}`].join('\n');

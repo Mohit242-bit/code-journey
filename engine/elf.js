@@ -37,6 +37,18 @@ class Elf {
     return out;
   }
 
+  // Does the program really use a function with this name? (A macro looks like a function in the source, but it has no name here.)
+  hasFunction(name) {
+    if (!this.names) {
+      this.names = new Set();
+      for (const which of ['.symtab', '.dynsym']) {
+        const s = this.sections.get(which);
+        if (s) for (let p = s.offset; p < s.offset + s.size; p += 24) if ([0, 2, 10].includes(this.bytes[p + 4] & 15)) this.names.add(text(this.bytes, this.list[s.link].offset + this.bytes.readUInt32LE(p)).split('@')[0]);
+      }
+    }
+    return this.names.has(name) || this.names.has('__wrap_' + name) || this.names.has('__interceptor_' + name) || this.names.has('__isoc99_' + name) || this.names.has('__isoc23_' + name);
+  }
+
   // Which function is at this address? Also works for functions without source code.
   functionAt(addr) {
     if (!this.functions) {

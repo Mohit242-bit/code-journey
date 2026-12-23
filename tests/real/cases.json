@@ -746,8 +746,8 @@
     "text": "int util; /* CONFIG_SIZE */\n"
    }
   },
-  "expected": null,
-  "note": "planted: looks for the end of the line, but the last line has none",
+  "expected": "plain",
+  "note": "planted: looks for the end of the line, not of the word, wrong output",
   "file": null
  },
  {

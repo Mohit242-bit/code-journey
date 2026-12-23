@@ -145,12 +145,15 @@ ACCESS(1, 0) ACCESS(2, 1) ACCESS(4, 2) ACCESS(8, 3) ACCESS(16, 4)
 void __sanitizer_cov_trace_pc_guard(uint32_t *g) { (void)g; if (RECORDING) { finish_write(); add(BLOCK, 0, PC, 0, 0); } }
 void __sanitizer_cov_trace_pc_guard_init(uint32_t *a, uint32_t *b) { for (; a < b; a++) *a = 1; }
 
-// The function that called us keeps its own frame address at our frame address. Variables are found from there.
+// site = the line that called this function. The function keeps its own frame address at our frame address: variables are found from there.
 void __cyg_profile_func_enter(void *fn, void *site) {
-    (void)site;
-    if (RECORDING) { finish_write(); add(ENTER, 0, PC, (uint64_t)fn, *(uint64_t *)__builtin_frame_address(0)); }
+    (void)fn;
+    if (RECORDING) { finish_write(); add(ENTER, 0, PC, (uint64_t)site, *(uint64_t *)__builtin_frame_address(0)); }
 }
-void __cyg_profile_func_exit(void *fn, void *site) { (void)site; if (RECORDING) { finish_write(); add(LEAVE, 0, PC, (uint64_t)fn, 0); } }
+void __cyg_profile_func_exit(void *fn, void *site) {
+    (void)fn;
+    if (RECORDING) { finish_write(); add(LEAVE, 0, PC, (uint64_t)site, 0); last_pc = (uint64_t)site; }
+}
 
 void __sanitizer_malloc_hook(const volatile void *p, size_t n) { if (header && !off && !busy) { finish_write(); add(ALLOC, 0, last_pc, (uint64_t)p, n); } }
 void __sanitizer_free_hook(const volatile void *p) { if (header && !off && !busy && p) { finish_write(); add(FREE, 0, last_pc, (uint64_t)p, 0); } }
@@ -302,10 +305,14 @@ TOUCH(int, mkdir, (const char *p, mode_t m), (p, m))
 
 // ---------------------------------------------------------------- what the program prints
 
-static ssize_t printed(void *cookie, const char *text, size_t n) {
-    (void)cookie;
-    if (header && !off) { finish_write(); add(PRINT, 0, last_pc, save_data(text, n), n); }
-    return write(1, text, n);
+static ssize_t printed(void *file, const char *text, size_t n) {        // file: 1 = normal output, 2 = error output
+    if (header && !off) { finish_write(); add(PRINT, file == (void *)2, last_pc, save_data(text, n), n); }
+    return write((int)(size_t)file, text, n);
+}
+static FILE *watched(size_t file) {
+    FILE *f = fopencookie((void *)file, "w", (cookie_io_functions_t){ .write = printed });
+    if (f) setvbuf(f, 0, _IONBF, 0);
+    return f;
 }
 
 // ---------------------------------------------------------------- the end
@@ -361,8 +368,9 @@ __attribute__((constructor(101))) static void begin(int argc, char **argv) {
         if (ours && readable && !code) for (; from < to; from += MAX_COPY) wrote((void *)from, to - from, 0);
     }
 
-    FILE *f = fopencookie(0, "w", (cookie_io_functions_t){ .write = printed });
-    if (f) { setvbuf(f, 0, _IONBF, 0); stdout = f; }
+    FILE *out = watched(1), *err = watched(2);
+    if (out) stdout = out;
+    if (err) stderr = err;
     if (__sanitizer_set_death_callback) __sanitizer_set_death_callback(save_old_writers);
     atexit(save_old_writers);
     int ends[] = { SIGABRT, SIGINT, SIGTERM };                 // the program can still set its own handlers later
