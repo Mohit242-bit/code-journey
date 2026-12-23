@@ -124,3 +124,22 @@ test('commands in journey.json do not run without a yes', async () => {
   assert.equal(asked.length, 1);
   await follow({ targets: [], cwd, input: '', allow: () => assert.fail('asked a second time') });
 });
+
+test('a list that points to itself', async () => {
+  const { card } = await tryC('#include <stdlib.h>\nstruct item { int v; struct item *next; };\nint main(void) {\n  struct item *a = calloc(1, sizeof *a);\n  a->next = a;\n  int n = 0;\n  for (struct item *p = a; p; p = p->next) n++;\n  return n;\n}\n', { seconds: 2 });
+  assert.equal(card.status, 'never_ends');
+  assert.equal(card.born.line, 5);
+});
+
+test('a big struct that is given by value was set', async () => {
+  const { card, journey } = await tryC('#include <stdio.h>\nstruct big { long a, b, c; };\nstatic long sum(struct big x) {\n  if (x.b == 0) return 1;\n  return x.a + x.b;\n}\nint main(void) {\n  struct big one = {1, 0, 3};\n  printf("%ld\\n", sum(one));\n}\n', { deep: false, expected: '4' });
+  assert.equal(journey.unset.length, 0);
+  assert.equal(card.status, 'wrong_output');
+  assert.ok(card.chain.some(c => c.line === 4));
+});
+
+test('a program that prints letter by letter: the right letter is found', async () => {
+  const { card } = await tryC('#include <stdio.h>\nint main(void) {\n  const char *t = "abXd";\n  for (int i = 0; i < 4; i++) {\n    char c = t[i];\n    putchar(c);\n  }\n}\n', { expected: 'abcd', deep: false });
+  assert.equal(card.printed, 'abXd');
+  assert.ok(card.bad.some(b => b.value === "'X'"), JSON.stringify(card.bad));
+});

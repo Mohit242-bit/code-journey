@@ -5,7 +5,8 @@ const { KIND } = require('./recording');
 const { Trail } = require('./trail');
 const source = require('./source');
 const words = require('./words');
-const { show } = require('./values');
+const { show, typeAt } = require('./values');
+const { sizeOf, typeOf } = require('./dwarf');
 const { LOAD, STORE, ENTER, LEAVE } = KIND;
 
 // Forbidden by the C standard, but often harmless in real programs. These become notes, never "the failure".
@@ -219,13 +220,13 @@ class Card {
       if (r.kind[e] !== LOAD || seen.has(r.addr[e]) || seen.size > 12) continue;
       seen.add(r.addr[e]);
       const w = j.lastWrite(r.addr[e], e);
-      if (w >= begin || w < 0 || (w >= 0 && j.callOf[w] === call && lines.has(j.at(w).line))) continue;
+      if (w >= begin || (w < 0 && !r.oldWriters.has(r.addr[e])) || (w >= 0 && j.callOf[w] === call && lines.has(j.at(w).line))) continue;
       const way = trail.who(r.addr[e], e), end = way.find(x => x.made) || way.at(-1);
       if (!end) continue;
       this.starts.push(end.event);
-      const own = r.size[e] === 8 && r.number(e) && r.addr[e] === r.number(w) + (r.addr[e] - r.number(e));
-      if (own && r.addr[e] >= r.number(e) && r.addr[e] < r.number(e) + 4096 && (j.blockAt(r.number(e)) || {}).addr === (j.blockAt(r.addr[e]) || {}).addr && j.blockAt(r.addr[e])) {
-        this.add([{ ...way[0], kind: 'ring', made: false }], false, j.nameOf(e));                   // the thing points to itself
+      const type = typeAt(j, e), size = type && type.tag === 'pointer' ? sizeOf(typeOf(type)) : 0, to = r.number(e);
+      if (r.size[e] === 8 && to && r.addr[e] >= to && r.addr[e] < to + size) {        // this pointer lies inside the thing that it points to
+        this.add([{ ...way[0], kind: 'ring', made: false }], false, j.nameOf(e));
         const p = this.placeOf(way[0]);
         if (p) card.born = p;
       } else this.add([{ ...end, made: false }], false, j.nameOf(e), this.value(e));

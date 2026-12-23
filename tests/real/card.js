@@ -14,7 +14,7 @@ async function one(c, base) {
   try {
     const s = await setUp(c, base), program = path.join(s.work, 'p');
     await compile(s.code, program, base.include);
-    const r = await run({ program, args: c.args, folder: path.join(s.work, 'run'), cwd: s.work, input: '', seconds: 25 });
+    const r = await run({ program, args: c.args, folder: path.join(s.work, 'run'), cwd: s.work, input: '', seconds: Number(process.env.SECONDS) || 12 });
     const t = performance.now(), card = makeCard(new Journey(program, r.recording), { ...r, expected: s.expected }), ms = Math.round(performance.now() - t);
     if (!c.right) {                                            // a healthy program: no false alarm, and it must do the same as without us
       const files = c.args.filter(a => /^o\./.test(a)), ours = files.map(f => fs.readFileSync(path.join(s.work, f), 'utf8')), out = await command(s.plain, c.args, { cwd: s.work, must: false });
