@@ -1,0 +1,54 @@
+'use strict';
+// The languages that are followed with a diary (see read.js). For each one: which files, how the program is started, and its words.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const RECORDER = path.resolve(__dirname, '../../recorder');
+const exists = f => fs.existsSync(f);
+const onPath = name => (process.env.PATH || '').split(':').map(d => path.join(d || '.', name)).find(exists) || null;
+const versionOf = (program, pattern) => { const r = spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 5000 }), m = pattern.exec(`${r.stdout || ''}${r.stderr || ''}`); return m ? m[1] : null; };
+
+/** The folder of the project: the nearest one above the file that holds one of these names. Never the home folder itself. */
+function rootOf(file, signs) {
+  const own = path.dirname(file), home = os.homedir();
+  for (let d = own; d !== path.dirname(d) && d !== home; d = path.dirname(d)) if (signs.some(s => exists(path.join(d, s)))) return d;
+  return own;
+}
+
+const LANGUAGES = {
+  python: {
+    id: 'python', name: 'Python', files: /\.pyw?$/, starters: /^python(3(\.\d+)?)?$/,
+    get words() { return require('./python').python; },
+    signs: ['pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'Pipfile', 'manage.py', '.git'],
+    /** The Python of the project (its own folder .venv) comes first, then the one of the computer */
+    find(root) {
+      const own = [process.env.CJ_PYTHON, root && path.join(root, '.venv/bin/python'), root && path.join(root, 'venv/bin/python'), process.env.VIRTUAL_ENV && path.join(process.env.VIRTUAL_ENV, 'bin/python'), onPath('python3'), onPath('python')].filter(p => p && exists(p));
+      for (const p of own) { const v = versionOf(p, /Python (\d+\.\d+(?:\.\d+)?)/); if (v && (Number(v.split('.')[0]) > 3 || (Number(v.split('.')[0]) === 3 && Number(v.split('.')[1]) >= 8))) return { program: p, version: v }; }
+      return null;
+    },
+    /** python3 -m shop: the folder in which the user is comes first */
+    project(file, root, targets, cwd) { return targets[0] === '-m' ? { root: cwd, target: ['-m', targets[1]], shown: '-m ' + targets[1] } : {}; },
+    fileOf(targets, cwd) { if (targets[0] !== '-m') return null; const f = path.join(cwd, ...String(targets[1] || '').split('.')); return [path.join(f, '__main__.py'), f + '.py'].find(exists) || f + '.py'; },
+    tiny: ['try.py', 'total = 0\nfor i in [1, 2, 3]:\n    total += i\nprint(total)\n'],
+    missing: 'I need Python 3.8 or newer, and I did not find it. On Ubuntu: sudo apt install python3',
+    start(project, folder, args) { return { program: project.tool.program, args: [path.join(RECORDER, 'python/record.py'), folder, project.root, ...project.target, ...args] }; },
+    normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
+  },
+};
+
+/** Which language is this? By the ending of the file: "main.py" -> Python. "-m shop" is a module of Python */
+const languageOf = targets => (targets[0] === '-m' ? LANGUAGES.python : Object.values(LANGUAGES).find(l => targets.some(t => l.files.test(t))) || null);
+/** "python3 main.py 5" means the same as "main.py 5" */
+const starterOf = word => Object.values(LANGUAGES).find(l => l.starters.test(path.basename(word || ''))) || null;
+/** What a person types in the terminal -> what to start and what the program gets: python3 -m shop 5 -> { targets: ['-m', 'shop'], args: ['5'] } */
+function targetOf(words) {
+  const l = words.length > 1 ? starterOf(words[0]) : null, rest = l ? words.slice(1) : words;
+  if (l) while (rest.length > 1 && /^-/.test(rest[0]) && rest[0] !== '-m' && rest[0] !== '--') rest.shift();       // python3 -u main.py
+  if (l && l.id === 'python' && rest[0] === '-m') return { targets: rest.slice(0, 2), args: rest.slice(2) };
+  const split = rest.indexOf('--');
+  return split >= 0 ? { targets: rest.slice(0, split), args: rest.slice(split + 1) } : { targets: rest.slice(0, 1), args: rest.slice(1) };
+}
+
+module.exports = { LANGUAGES, languageOf, targetOf, rootOf, onPath, versionOf, RECORDER };
