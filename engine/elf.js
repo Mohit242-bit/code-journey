@@ -77,6 +77,13 @@ class Elf {
     return this.names.has(name) || this.names.has('__wrap_' + name) || this.names.has('__interceptor_' + name) || this.names.has('__isoc99_' + name) || this.names.has('__isoc23_' + name) || this.others.some(o => o.elf.hasFunction(name));
   }
 
+  // Where does this global thing lie? 0: there is none with this name
+  objectAt(name) {
+    const s = this.sections.get('.symtab');
+    if (s) for (let p = s.offset, names = this.list[s.link].offset; p < s.offset + s.size; p += 24) if ((this.bytes[p + 4] & 15) === 1 && text(this.bytes, names + this.bytes.readUInt32LE(p)) === name) return Number(this.bytes.readBigUInt64LE(p + 8));
+    return 0;
+  }
+
   // C++: every class with virtual functions has a table, and every object points to the table of its real class. "_ZTV6Circle" -> Circle
   tableAt(addr) {
     if (addr >= this.end) { const o = this.others.find(x => addr >= x.shift + x.elf.start && addr < x.shift + x.elf.end); return o ? o.elf.tableAt(addr - o.shift) : ''; }

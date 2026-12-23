@@ -53,7 +53,7 @@ ready() {                                                      # ready <file> <c
   made="$cache/${1%.*}-$sum.o"
   [ -f "$made" ] || { mkdir -p "$cache" && "$2" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/$1" -o "$made.$$" && mv "$made.$$" "$made"; } || exit 1
 }
-wraps() { awk -F'[(,)]' '/^(FILL|READS|COPYFN|WAITS|TEXT)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^(SPECIAL|FILE)\(/ { printf ",--wrap=%s", $2 }' "$here/$1"; }
+wraps() { awk -F'[(,)]' '/^(FILL|READS|COPYFN|WAITS)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^(SPECIAL|FILE|TEXT)\(/ { printf ",--wrap=%s", $2 }' "$here/$1"; }
 ready recorder.c "${CJ_CLANG:-clang}"
 recorder=$made; wrap=$(wraps library.def)
 if [ $plus = 1 ]; then

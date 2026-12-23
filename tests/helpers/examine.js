@@ -9,7 +9,9 @@ const { View } = require('../../engine/view');
 function values(j) {
   const r = j.rec, wrong = new Map(), s = { memory: new Memory(r.low, r.high), from: [], loose: [] };
   if (r.lost) return [];
+  const notebook = j.elf.objectAt('__ubsan_vptr_type_cache'), cache = notebook ? r.base + notebook : -2000;
   for (let i = 0; i < r.n; i++) {
+    if (r.kind[i] === KIND.LOAD && r.addr[i] >= cache && r.addr[i] < cache + 1024) continue;
     if (r.kind[i] === KIND.LOAD) {
       const size = Math.min(8, r.size[i]), a = r.addr[i], known = s.memory.read(a, size), real = Buffer.alloc(8);
       real.writeUInt32LE(r.lo[i], 0); real.writeUInt32LE(r.hi[i], 4);
@@ -38,4 +40,10 @@ function questions(run, most = 40) {
   }
   return bad;
 }
-module.exports = { values, questions };
+/** 3. Values in our own lines that were changed by code that the recorder cannot see. This is allowed, but in a small program it often shows a hole in the recorder. */
+function riddles(j) {
+  const out = new Set();
+  for (const l of j.unseen.values()) for (const i of l) { const p = j.at(i); if (p.own) out.add(`${p.line} ${j.nameOf(i)}`); }
+  return [...out].slice(0, 6);
+}
+module.exports = { values, questions, riddles };

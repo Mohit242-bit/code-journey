@@ -44,6 +44,16 @@ int cj_records(void);
 #include "library-plus.def"
 #undef FILE
 
+// With C++20 the compiler puts these four functions directly into the code, but the recorder still asks for their addresses.
+// Nobody else has them, so without these lines a C++20 program with a std::string cannot be put together.
+#define ROOM(letter, type) \
+    extern "C" __attribute__((weak)) void *cj_take_##letter(void *, size_t n) __asm__("_ZNSaI" #letter "E8allocateEm"); \
+    void *cj_take_##letter(void *, size_t n) { return ::operator new(n * sizeof(type)); } \
+    extern "C" __attribute__((weak)) void cj_give_##letter(void *, type *p, size_t) __asm__("_ZNSaI" #letter "E10deallocateEP" #letter "m"); \
+    void cj_give_##letter(void *, type *p, size_t) { ::operator delete(p); }
+ROOM(c, char)
+ROOM(w, wchar_t)
+
 // A check of the library said no (see plus.h). The rules about how to use an atomic or a random number are not interesting here.
 extern "C" __attribute__((visibility("default"))) void cj_broken(const char *what) noexcept { if (cj_records()) cj_problem(what, strlen(what), PC); }
 

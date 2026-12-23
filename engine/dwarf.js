@@ -133,6 +133,7 @@ class Dwarf {
       if (d.tag === 'function' && d.high !== undefined) { const c = d.home || d.up; if (c && c.tag === 'struct' && !c.name && d.name === 'operator()') { d.of = c; d.lambda = true; d.name = `lambda (line ${d.line})`; } else if (c && c.tag === 'struct' && c.name && d.name) { d.of = c; d.short = d.name; d.name = `${c.name.replace(/<.*/, '')}::${d.name}`; } unit.functions.push(d); }
       if (d.tag === 'member' && d.artificial && up && /^_vptr/.test(d.name || '')) up.hasVirtual = true;
       if (d.tag === 'struct' && d.name && d.size && !d.declaration) { const l = unit.classes.get(d.name); if (l) l.push(d); else unit.classes.set(d.name, [d]); }
+      if (d.tag === 'block') d.spans = this.spans(d, unit.part);
       if (d.tag === 'inlined') for (const [a, b] of this.spans(d, unit.part)) unit.inlined.push([a, b, d]);
       if (d.tag === 'variable' && d.name && d.location && d.location[0] === 0x03) { d.addr = new Reader(d.location, 1).u64() + unit.part.shift; unit.globals.push(d); }
       if (d.tag === 'variable' || d.tag === 'parameter') if (d.location && d.location[0] === 0x91) { 
@@ -277,16 +278,18 @@ const isFloat = t => !!t && t.tag === 'base' && t.encoding === 4;
 const isSigned = t => !!t && (t.encoding === 5 || t.encoding === 6 || t.encoding === 0x0d);
 
 // Parameters and local variables of a function, each with the part of the code where it exists.
+// Does this variable exist at this place in the code? The code of one { } can lie in many pieces.
+function lives(code, before = 0) { return this.spans.some(([a, b]) => code >= a - before && code <= b); }
 function variables(fn) {
   if (fn.vars) return fn.vars;
   const out = [];
-  const walk = (d, low, high) => {
+  const walk = (d, spans) => {
     for (const k of d.kids) {
-      if ((k.tag === 'parameter' || k.tag === 'variable') && k.name && !(k.artificial && k.name !== 'this')) out.push({ name: k.name, die: k, type: typeOf(k), parameter: k.tag === 'parameter', local: k.frame !== undefined, low, high });
-      else if (k.tag === 'block') walk(k, k.low === undefined ? low : k.low, k.high === undefined ? high : k.high);
+      if ((k.tag === 'parameter' || k.tag === 'variable') && k.name && !(k.artificial && k.name !== 'this')) out.push({ name: k.name, die: k, type: typeOf(k), parameter: k.tag === 'parameter', local: k.frame !== undefined, low: spans[0][0], high: spans[spans.length - 1][1], spans, lives });
+      else if (k.tag === 'block') walk(k, k.spans && k.spans.length ? k.spans : spans);
     }
   };
-  walk(fn, fn.low, fn.high);
+  walk(fn, [[fn.low, fn.high]]);
   return fn.vars = out;
 }
 

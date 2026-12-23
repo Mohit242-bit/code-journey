@@ -234,7 +234,12 @@ async function build(project, o = {}) {
       if (o.source) env.CJ_MAP = `${source}=${base}`;
       const flags = (project.flags || []).map(f => (o.source ? f.split(base).join(source) : f));
       for (let more; ;) {
-        result = await command(project.plus ? WRAPPER_PLUS : WRAPPER, ['-o', program, ...files, ...flags, '-lm'], { cwd: path.join(source, inner), env }, o.onLine);
+        const go = more => command(project.plus ? WRAPPER_PLUS : WRAPPER, ['-o', program, ...files, ...flags, ...more, '-lm'], { cwd: path.join(source, inner), env }, o.onLine);
+        result = await go([]);
+        if (result.code && project.plus && !flags.some(f => /^-std=/.test(f)) && /error:/.test(result.output)) for (const newer of ['-std=c++20', '-std=c++23']) {       // the program may be written in a newer C++ than the compiler takes by itself
+          const again = await go([newer]);
+          if (!again.code) { flags.push(newer); project.flags = [...(project.flags || []), newer]; project.commands = project.commands.map(c => `${c} ${newer}`); result = again; break; }
+        }
         const missing = result.code ? [...new Set([...result.output.matchAll(/undefined (?:reference to|symbol:?) [`'"]?(\w+(?:::~?\w+)*)/g)].map(m => m[1]))] : [];
         if (!missing.length || !(more = whoHas(missing, files)).length) break;
         for (const m of more) { files.push(m.file); const added = project.added || (project.added = []), f = path.basename(m.file); if (!added.some(a => a.file === f)) added.push({ file: f, name: m.name }); }

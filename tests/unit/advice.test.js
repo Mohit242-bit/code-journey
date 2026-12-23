@@ -8,9 +8,11 @@ const { follow } = require('../../engine/session');
 
 const REASONS = ['used an empty pointer (NULL)', 'used a pointer that points nowhere', 'gave the same memory back two times', 'used memory that was already given back', 'wrote outside its memory block', 'read outside a global array',
   'index 8 is outside the array, it has places 0 to 6', 'wrote 9 bytes into name, but it has room for 8', 'a function calls itself and never stops', 'divided by zero', '13 * 479001600 does not fit into the type int', 'shifted by 40 bits, but only 0 to 31 are possible',
-  'gave back the address of x, which is gone when f() ends', 'gave back memory that was not made with malloc', 'a size is negative', 'asked for far too much memory', 'the function ended without giving back a value'];
+  'gave back the address of x, which is gone when f() ends', 'gave back memory that was not made with malloc', 'a size is negative', 'asked for far too much memory', 'the function ended without giving back a value',
+  'nobody caught the exception out_of_range: the map has no such key', 'nobody caught the exception MyError', 'top() needs a value, but open is empty', 'place 3 does not exist in v, it has only the places 0 to 2', 'used a place that does not exist in the container', '*it got the end of the list: there is no value',
+  'gave the memory back in the wrong way: new needs delete, new[] needs delete[], malloc needs free', 'gave an object back as another type'];
 test('every kind of crash is explained', () => { for (const why of REASONS) assert.ok(explain({ status: 'crash', why }), why); });
-test('every other ending is explained', () => { for (const status of ['used_before_set', 'never_ends', 'still_waits', 'waits_for_input', 'too_much_memory']) assert.ok(explain({ status, why: '' }), status); assert.equal(explain({ status: 'ok' }), null); });
+test('every other ending is explained', () => { for (const status of ['used_before_set', 'never_ends', 'still_waits', 'waits_for_input', 'too_much_memory', 'not_there']) assert.ok(explain({ status, why: '' }), status); assert.equal(explain({ status: 'ok' }), null); });
 
 test('messages of the compiler in simple words', async () => {
   const say = async (text, more = {}) => (await follow({ targets: ['main.c'], cwd: write({ 'main.c': text, ...more }), input: '', deep: false })).card;

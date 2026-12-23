@@ -14,7 +14,7 @@ const { makeCard } = require('../engine/card');
 
 const root = path.resolve(__dirname, '..'), wrapper = path.join(root, 'recorder/cj-cc'), C = /\.c(pp)?$/;
 
-const build = (file, to) => new Promise((ok, no) => execFile(/\.cpp$/.test(file) ? wrapper.replace(/cj-cc$/, 'cj-c++') : wrapper, ['-o', to, file], (e, _, err) => (e ? no(new Error(err.slice(0, 300))) : ok())));
+const build = (file, to, flags = []) => new Promise((ok, no) => execFile(/\.cpp$/.test(file) ? wrapper.replace(/cj-cc$/, 'cj-c++') : wrapper, ['-o', to, ...flags, file], (e, _, err) => (e ? no(new Error(err.slice(0, 300))) : ok())));
 
 async function one(file, work) {
   const name = path.basename(file).replace(C, ''), folder = path.join(work, name), text = fs.readFileSync(file, 'utf8'), first = text.split('\n')[0];

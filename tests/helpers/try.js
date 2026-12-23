@@ -18,4 +18,9 @@ async function tryC(text, options = {}) {
   const cwd = write({ 'main.c': text });
   return require('../../engine/session').follow({ targets: ['main.c'], cwd, input: '', seconds: 5, ...options });
 }
-module.exports = { temporary, write, tryC };
+/** The same for one C++ file. */
+async function tryPlus(text, options = {}) {
+  const cwd = write({ 'main.cpp': text });
+  return require('../../engine/session').follow({ targets: ['main.cpp'], cwd, input: '', seconds: 10, ...options });
+}
+module.exports = { temporary, write, tryC, tryPlus };

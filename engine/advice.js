@@ -3,10 +3,22 @@
 // This is a fixed table, written by hand. It explains the KIND of the mistake. It never says what is wrong in this program: only the card does that.
 const fs = require('fs');
 const path = require('path');
+const PLUS = /\.(cc|cpp|cxx|c\+\+|C|hh|hpp|hxx|ipp|tpp)$/;
 
 const NULLS = 'Functions like malloc(), fopen(), strchr(), or your own search, give back NULL when they have nothing. Check the pointer before you use it: if (p == NULL) …';
+const NULLS_PLUS = 'Smart pointers and iterators are pointers too. A unique_ptr is empty after std::move(). A search that finds nothing gives back end(), not a value. Check before you use it: if (p) … or if (it != list.end()) …';
 /** [test for the reason on the card, what it means, what to check] */
 const MISTAKES = [
+  [/nobody caught the exception out_of_range/, 'at(), substr() and stoi() check their arguments. If a place or a key does not exist, they throw an exception: the program jumps out until somebody catches it. Here nobody did.', 'Is the key written exactly the same (big and small letters)? Is the text long enough? Ask first: list.size(), map.count(key), text.size().'],
+  [/nobody caught the exception invalid_argument/, 'stoi(), stod() and friends turn a text into a number. This text does not begin with a number.', 'What was in the text? An empty line, a space, or a letter at the beginning? You can catch it: try { … } catch (const std::invalid_argument &) { … }'],
+  [/nobody caught the exception bad_optional_access/, 'A std::optional can be empty. value() on an empty one throws an exception.', 'Ask first: if (x) … or give a value for this case: x.value_or(0).'],
+  [/nobody caught the exception/, 'An exception means: "I cannot go on here". The program leaves one function after the other until somebody catches it. If nobody does, it ends.', 'Should this never happen? Then find out why it did. Can it happen? Then put try { … } catch (const std::exception &e) { … } around it.'],
+  [/^needs a value, but|needs a value, but .* is empty/, 'An empty list has no first and no last thing, and no biggest one.', 'Ask first: if (!list.empty()) …'],
+  [/got the end of the list/, 'end() is the place AFTER the last thing. There is no value.', 'find() gives back end() when it finds nothing. Compare first: if (it != list.end()) …'],
+  [/^place .* does not exist in/, 'A list with n things has the places 0 to n - 1. The [ ] of C++ does not check this for you.', 'A loop needs i < list.size(), not <=. size() has no minus sign: size() - 1 of an empty list is a gigantic number.'],
+  [/does not exist in the container/, 'A container moves or removes its things. An old iterator, pointer or reference then points to nothing.', 'Did you add or remove things inside a loop over the same list? Use the answer of erase(): it = list.erase(it);'],
+  [/gave an object back as another type/, 'delete got a pointer of another type than new made. Then the wrong clean-up function runs.', 'Does the base class have a virtual destructor? virtual ~Shape() = default;'],
+  [/back in the wrong way/, 'What was made with new needs delete, what was made with new[] needs delete[], and malloc() needs free().', 'Best of all: use std::vector or std::unique_ptr. They clean up by themselves.'],
   [/empty pointer|null pointer/i, 'A pointer holds the address of something in memory. NULL means that it points to nothing. So there is nothing to read or write.', NULLS],
   [/points nowhere|bad pointer/, 'A pointer holds the address of something in memory. This one holds a number that is no address of your program.', 'Was the pointer ever set? Was it overwritten by a write outside an array? Was a number used as a pointer, for example scanf("%d", n) without the & ?'],
   [/same memory back two times/, 'free() gives memory back. Each block may be given back only once.', 'Do two pointers point to the same block? After free(p) you can write p = NULL. Then a second free(p) does nothing.'],
@@ -28,6 +40,7 @@ const MISTAKES = [
   [/closed pipe/, 'The program wrote to somebody who does not listen any more.', null],
 ];
 const STATUS = {
+  not_there: ['A std::optional is a box that can be empty. The program took the value out of an empty box. C++ does not check this for you, so it got rubbish.', 'Ask first: if (x) … or give a value for this case: x.value_or(0).'],
   used_before_set: ['A new variable in a function, and memory from malloc(), hold old rubbish until you put something in. So the result can be different each time.', 'Set it when you make it: int sum = 0;   Look also at an "if" that sets it only sometimes. calloc() gives you memory full of zeros.'],
   never_ends: ['A loop goes on as long as its check is true. Nothing in these lines makes it false.', 'Which variable should change in every round? Does it change, and in the right direction? Is there a ; directly after while (…) ?'],
   still_waits: ['The program is not broken by itself: it sleeps until something happens that did not happen.', 'Two threads that wait for each other never go on: take the locks everywhere in the same order.'],
@@ -67,7 +80,7 @@ function explain(card, root) {
   if (STATUS[card.status]) return { means: STATUS[card.status][0], check: STATUS[card.status][1] };
   if (!/^(crash|stopped_itself|too_big)$/.test(card.status)) return none;
   const x = MISTAKES.find(m => m[0].test(why));
-  return x ? { means: x[1], check: x[2] } : none;
+  return x ? { means: x[1], check: x[2] === NULLS && card.stopped && PLUS.test(card.stopped.file) ? NULLS_PLUS : x[2] } : none;
 }
 
 function explainBuild(card, root) {

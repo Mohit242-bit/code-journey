@@ -148,6 +148,7 @@ class Picture {
       }
       if (part === '->') {
         const x = box === 'iterator' ? this.pointsInto(addr, type) : null;
+        if (x && !x.item) return null;
         if (x) { if (x.item.key) { if (parts[i + 1] === 'first' || parts[i + 1] === 'second') { ({ addr, type } = parts[i + 1] === 'first' ? x.item.key : x.item); i++; continue; } return null; } ({ addr, type } = x.item); } else if (type.tag === 'pointer') { addr = this.behind(addr, 0); type = this.realClass(addr, typeOf(type)); if (!addr) return null; } else return null;
       }
       const m = type && type.tag === 'struct' && !boxOf(type) ? members(type).find(x => x.name === parts[i + 1]) : null;
@@ -234,7 +235,7 @@ class Picture {
     const { j } = this, seen = new Map();
     for (const v of variables(c.die)) {
       let addr = v.local ? c.frame && c.frame + v.die.frame : v.die.addr ? j.rec.base + v.die.addr : v.die.behind && c.frame ? this.behind(c.frame + v.die.behind.at, v.die.behind.plus) : 0, { type } = v;
-      if (!addr || !type || code < v.low - 1 || code > v.high) continue;
+      if (!addr || !type || !v.lives(code, 1)) continue;
       if (type.tag === 'reference') { const to = this.behind(addr, 0); if (!to) continue; addr = to; type = typeOf(type); if (!type) continue; }      // a reference is only another name for a variable
       seen.set(v.name, { name: v.name, addr, type, size: sizeOf(type), parameter: v.parameter });              // an inner variable hides an outer one with the same name
     }
@@ -297,7 +298,7 @@ class Picture {
   listBoxes(v, ints) {
     const t = v.type, map = isMap(t), c = contents(this.memory, v.addr, t, BOXES), item = itemOf(t);
     if (!c.count || !c.items.length || !item) return null;
-    if (c.from !== undefined && !map) return { ...this.boxes([v.name], c.from, item, c.count, ints, sizeOf(item)), of: v };
+    if (c.from !== undefined && !map) return { ...this.boxes([v.name], c.from, item, c.count, ints, sizeOf(item)) };
     const cells = c.items.map((x, i) => ({ i, text: map ? '' : this.value(x.addr, x.type, '', 1).text, kind: 'plain', addr: x.addr, size: sizeOf(x.type), isNew: this.isNew(x.addr, sizeOf(x.type)), marks: [] })), one = x => ({ ...this.value(x.addr, x.type, '', 1), isNew: this.isNew(x.addr, sizeOf(x.type)), addr: x.addr, size: sizeOf(x.type) });
     return { names: [v.name], addr: v.addr, count: c.count, from: 0, cells, table: map ? { columns: ['key', 'value'], more: 0, rows: c.items.map(x => [one(x.key), one(x)]) } : null };
   }

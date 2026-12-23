@@ -3,7 +3,7 @@
 // One pass over all events. No guessing: what the recording does not say stays unknown.
 const { Elf } = require('./elf');
 const { Dwarf, variables, typeOf, sizeOf, members, lengths } = require('./dwarf');
-const { boxOf, itemOf } = require('./plus');
+const { boxOf, itemOf, inStd, hasTable } = require('./plus');
 const { Recording, KIND } = require('./recording');
 const { Memory, KNOWN, NOT_SET, UNKNOWN } = require('./memory');
 const source = require('./source');
@@ -110,7 +110,7 @@ class Journey {
     if (names.length < 2 || !call.die) return p.name;
     const fits = name => { const t = this.typeOfName(call, name, code); return !!t && !/^(array|struct|union)$/.test(t.tag) && sizeOf(t) === size; };
     if (member) return fits(names[0]) ? names[0] : p.name;
-    const v = variables(call.die).filter(x => x.name === names[0] && code >= x.low && code <= x.high).pop(), g = v ? null : this.globalAt(r.addr[i]);
+    const v = variables(call.die).filter(x => x.name === names[0] && x.lives(code)).pop(), g = v ? null : this.globalAt(r.addr[i]);
     const itself = v ? v.local && call.frame + v.die.frame === r.addr[i] : !!g && g.name === names[0] && g.addr === r.addr[i];
     if (itself && fits(names[0])) return names[0];
     return names.filter(n => n.endsWith(']') && fits(n)).pop() || p.name;
@@ -133,7 +133,7 @@ class Journey {
     const state = { memory, from: [], loose: [] }, stacks = [], gone = [];       // every thread has its own calls. gone: calls that we left with a jump
     const save = event => this.saved.push({ event, memory: memory.copy(), from: state.from.slice(), loose: state.loose.map(l => l && l.slice()) });
     this.saved = []; save(0);
-    const every = Math.max(20000, Math.ceil(n / 50));
+    const every = Math.max(20000, Math.ceil(n / 50)), notebook = this.hasPlus ? this.elf.objectAt('__ubsan_vptr_type_cache') : 0, cache = notebook ? r.base + notebook : 0;
 
     for (let i = 0; i < n; i++) {
       if (i && i % every === 0) save(i);
@@ -185,6 +185,7 @@ class Journey {
         this.calls.push(call); stack.push(call);
       }
       const call = stack[stack.length - 1];
+      if (k === LOAD && cache && addr[i] >= cache && addr[i] < cache + 1024) continue;                      // the check "is this object really a Circle?" of the compiler has its own notebook
       if (call) this.callOf[i] = call.id;
       if (k === LEAVE) {
         if (call && !call.own) this.apply(state, i);
@@ -212,7 +213,7 @@ class Journey {
         if (h && h.step >= 0) { const s = this.steps[h.step]; this.stepOf[i] = h.step; if (!call.own) (s.extra = s.extra || []).push(i); }
         continue;
       }
-      if (!call || !(place.own || (!place.line && call.own))) { this.apply(state, i); continue; }
+      if (!call || !(place.own || (!place.line && call.own))) { if (k === LOAD && this.hasPlus) this.noteUnseen(state, i); this.apply(state, i); continue; }
       if (call.plus && (k === BLOCK ? this.isTidying(i, call) : (k === STORE || k === LOAD) && call.slots && call.slots.has(r.addr[i]))) { this.apply(state, i); continue; }
       if (call.plus && (k === BLOCK || k === LOAD) && call.step >= 0 && this.steps[call.step].line !== place.line && this.isBinding(i, place)) { this.stepOf[i] = call.step; this.apply(state, i); continue; }
       this.stepFor(i, k, call, place);
@@ -353,7 +354,7 @@ class Journey {
     const up = call && call.parent >= 0 ? this.calls[call.parent] : null, site = up ? this.siteOf(call) : null, text = site && site.line ? source.callAt(site.file, site.line, site.col) : null;
     return die.big.map(({ v, k }) => {
       const name = text && /^[A-Za-z_]\w*$/.test(text.args[k] || '') ? text.args[k] : null, code = up ? r.addr[i] - r.base - 1 : 0;
-      const from = name && up.die && variables(up.die).filter(x => x.name === name && code >= x.low && code <= x.high && sizeOf(x.type) === sizeOf(v.type)).pop();
+      const from = name && up.die && variables(up.die).filter(x => x.name === name && x.lives(code) && sizeOf(x.type) === sizeOf(v.type)).pop();
       const at = from ? from.local ? up.frame + from.die.frame : from.die.addr ? r.base + from.die.addr : 0 : 0;
       return { to: r.number(i) + v.die.frame, from: at, size: sizeOf(v.type), name: v.name };
     });
@@ -364,13 +365,18 @@ class Journey {
     if (s.memory.notSet(a, size)) {
       const lib = this.filled(call, a, this.nameOf(i));
       if (lib) { this.learned.add(i); this.noteFilled(lib, a); }
-    } else if (s.memory.differs(a, size, r.lo[i], r.hi[i])) {        // somebody changed it, and we did not see who. A write of another thread can be a moment late: that is no riddle
-      const w = this.lastWrite(a, i);
-      if (w < 0 || r.thread[w] === r.thread[i]) { const l = this.unseen.get(a); if (l) l.push(i); else this.unseen.set(a, [i]); }
-    }
+    } else this.noteUnseen(s, i);
     this.apply(s, i);
     if (size === 8) call.pointer = { event: i, value: r.number(i), line: place.line };
     this.checkRoom(i, call, place);
+  }
+
+  // Somebody changed this value, and we did not see who. A write of another thread can be a moment late: that is no riddle.
+  noteUnseen(s, i) {
+    const r = this.rec, a = r.addr[i];
+    if (!s.memory.differs(a, Math.min(8, r.size[i]), r.lo[i], r.hi[i])) return;
+    const w = this.lastWrite(a, i);
+    if (w < 0 || r.thread[w] === r.thread[i]) { const l = this.unseen.get(a); if (l) l.push(i); else this.unseen.set(a, [i]); }
   }
 
   // A value that was never set may be copied around. It is only a mistake when it is USED: in a decision, a calculation, or printed.
@@ -380,6 +386,7 @@ class Journey {
     s.loose[t] = loose.filter(x => {
       const here = this.callOf[x.event] === call.id, from = this.calls[this.callOf[x.event]];
       if (from && !from.own && this.isPlus(from)) return false;
+      if (from && from.plus && this.ofLibrary(from, this.rec.addr[x.event])) return false;
       if (k === STORE) {
         if (!here || this.at(x.event).line !== place.line) return true;
         if (this.rec.addr[x.event] === this.rec.addr[i] && !/(\+\+|--|[-+*/%&|^]=|<<=|>>=)/.test(source.line(place.file, place.line))) return false;     // setting one bit field reads its neighbours first
@@ -387,6 +394,20 @@ class Journey {
       this.unset.push(x.event);
       return false;
     });
+  }
+
+  // C++: is this place a part of an object of the library, for example of a stream? Its functions are built already, so we do not see everything that they write.
+  ofLibrary(call, a) {
+    const v = call.die && call.frame && variables(call.die).find(x => x.local && a >= call.frame + x.die.frame && a < call.frame + x.die.frame + sizeOf(x.type));
+    let t = v ? v.type : null, off = v ? a - call.frame - v.die.frame : 0;
+    for (let k = 0; t && k < 8; k++) {
+      if (t.tag === 'array') { t = typeOf(t); off %= sizeOf(t) || 1; continue; }
+      if (t.tag !== 'struct') return false;
+      if (boxOf(t) || inStd(t) || (off < 8 && hasTable(t))) return true;                              // off < 8: the arrow to the table of its virtual functions
+      const m = members(t).find(m => off >= (m.offset || 0) && off < (m.offset || 0) + sizeOf(typeOf(m)));
+      off -= m ? m.offset || 0 : 0; t = m ? typeOf(m) : null;
+    }
+    return false;
   }
 
   // Was this variable given to a library function that we do not watch? For example localtime_r(&t, &parts).
@@ -516,7 +537,7 @@ class Journey {
   typeOfName(call, name, code) {
     const parts = name.replace(/\s+|\w+::/g, '').match(/->|\.|\[[^[\]]*\]|\w+/g), real = x => (x && x.tag === 'reference' ? typeOf(x) : x);
     if (!parts || !call.die) return null;
-    const here = variables(call.die).filter(v => v.name === parts[0] && (code === undefined || (code >= v.low && code <= v.high))).pop();
+    const here = variables(call.die).filter(v => v.name === parts[0] && (code === undefined || v.lives(code))).pop();
     let t = here ? here.type : null;
     if (!t && call.die.of) { const m = members(call.die.of).find(x => x.name === parts[0]); if (m) t = typeOf(m); }              // in a function of a class, its members have short names
     if (!t) for (const u of this.dwarf.units) { const g = u.globals && u.globals.find(x => x.name === parts[0]); if (g) { t = typeOf(g); break; } }

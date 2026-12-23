@@ -9,7 +9,7 @@ const { savedRuns } = require('../engine/session');
 const { c, clean, cut, where } = require('./print');
 
 const said = parts => clean(parts.map(p => (Array.isArray(p) ? p[1] : p)).join(''));
-const ENDS = { ok: 'finished without an error', crash: 'crash', stopped_itself: 'stopped itself', never_ends: 'did not end', waits_for_input: 'waits for input', still_waits: 'still waits', too_much_memory: 'took too much memory', too_big: 'a number was out of range', wrong_output: 'finished' };
+const ENDS = { ok: 'finished without an error', crash: 'crash', stopped_itself: 'stopped itself', never_ends: 'did not end', waits_for_input: 'waits for input', still_waits: 'still waits', too_much_memory: 'took too much memory', too_big: 'a number was out of range', wrong_output: 'finished', not_there: 'a value that does not exist' };
 
 function printCompare(r, { cwd, root }) {
   const wide = Math.min(26, Math.max(...r.labels.map(l => l.length))), label = k => (k ? c.red : c.green)(cut(r.labels[k], wide).padEnd(wide)), out = [''], place = p => where(cwd, { file: path.resolve(root, p.file), line: p.line });

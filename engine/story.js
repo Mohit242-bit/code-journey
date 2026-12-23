@@ -169,11 +169,11 @@ class Story {
     for (const e of j.eventsOf(n)) if (r.kind[e] === LOAD && e <= end) reads.set(j.nameOf(e).replace(/\s/g, ''), e);
     let same = true;
     if (j.calls[j.steps[n].call].plus && picture) text = text.replace(new RegExp('(' + source.PATH + ')\\s*(?:\\.|->)\\s*(size|length|empty)\\s*\\(\\s*\\)', 'g'), (all, path, what) => { const x = picture.look(path), c = x && this.sizeOfBox(x, picture); if (c === null || c === undefined) return all; same = false; return what === 'empty' ? String(!c) : String(c); });
-    const out = text.replace(new RegExp(source.PATH + '(?!\\s*\\()', 'g'), w => {
+    const out = text.replace(new RegExp('(?<!::)\\b' + source.PATH + '(?!\\s*(?:\\(|::))', 'g'), w => {
       let e = reads.get(w.replace(/\s/g, ''));
       if (e !== undefined && j.calls[j.steps[n].call].plus && !this.value(e)) e = undefined;                     // a reference: the program read where the value lies
       if (e === undefined) {
-        const x = picture && j.calls[j.steps[n].call].plus ? picture.look(w) : null, v = x && (boxOf(x.type) || x.type.tag === 'base' || x.type.tag === 'enum') ? picture.value(x.addr, x.type, w, 1) : null;
+        const x = picture && j.calls[j.steps[n].call].plus ? picture.look(w) : null, v = x && ((boxOf(x.type) && boxOf(x.type) !== 'closed') || x.type.tag === 'base' || x.type.tag === 'enum') ? picture.value(x.addr, x.type, w, 1) : null;
         if (!v || v.kind === 'unset' || v.kind === 'unknown' || v.text.length > 40) return w;
         if (v.kind === 'pointer' || v.kind === 'null') { notes.push(`${w} ${v.text}`); return w; }
         same = false;
@@ -348,7 +348,7 @@ class Story {
       else if (call.own) {
         const self = args.find(a => a.name === 'this'), rest = args.filter(a => a !== self);
         say(code(nameOfCall(call)), ' starts', ...(rest.length ? [' with ', ...list(rest.slice(0, 5).map(a => code(pair(a)))), rest.length > 5 ? ' and more.' : '.'] : ['.']));
-        if (self && self.kind === 'pointer' && !/^→ (0x|…|\d)/.test(self.text)) say('It works on ', code(plainPointer(self.text)), '.');
+        if (self && self.kind === 'pointer' && !/^→ (0x|…|\d|struct$)/.test(self.text)) say('It works on ', code(plainPointer(self.text)), '.');
       }
       if (this.startsOnly(n)) return out;
     }

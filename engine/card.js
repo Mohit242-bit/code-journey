@@ -37,6 +37,7 @@ class Card {
   make() {
     const { run, j, card } = this, complaints = [...run.report.matchAll(/(\S[^\n]*?):(\d+):\d+: runtime error: (.*)/g)];
     const wrong = this.goesOn = complaints.filter(m => GOES_ON.test(m[3])), good = run.expected === undefined || run.stdout.trim() === run.expected.trim();
+    for (const m of complaints) m[1] = this.fullName(m[1]);
     const complaint = complaints.find(m => !SMALL.test(m[3]) && !GOES_ON.test(m[3])), memory = /ERROR: AddressSanitizer: (.*)/.exec(run.report);
     card.notes = complaints.filter(m => SMALL.test(m[3])).slice(0, 5).map(m => ({ file: m[1], line: +m[2], text: m[3] }));
     const hungry = /hard rss limit exhausted \((\d+)Mb/.exec(run.report);
@@ -144,7 +145,7 @@ class Card {
     const near = this.readsBefore(last), pick = test => near.filter(test).slice(0, 1);
     const isPointer = x => r.size[x] === 8, value = x => r.big(x);
     if (/cannot be represented/.test(message)) { const two = near.filter(x => r.size[x] === r.size[near[0]]).slice(0, 2); return this.follow(two); }
-    if (/division/.test(message)) { if (this.zeroCall(complaint)) return; return this.follow(pick(x => value(x) === 0n)); }
+    if (/division/.test(message)) { if (this.zeroCall(complaint)) return; const zero = pick(x => value(x) === 0n); return zero.length ? this.follow(zero) : this.zeroGroup(complaint, near); }
     if (/null/.test(message) || /empty pointer/.test(card.why)) { const empty = pick(x => value(x) === 0n && isPointer(x)); if (j.hasPlus && this.emptyInside(empty.length ? empty[0] : -1)) return; return this.follow(empty.length ? empty : pick(isPointer)); }
     if (/integer overflow|shift/.test(message)) return this.add([{ kind: 'made', made: true, place: card.stopped, event: last }]);
     const index = /index (-?\d+)/.exec(message);
@@ -205,11 +206,29 @@ class Card {
     for (const m of source.line(site.place.file, site.place.line).matchAll(new RegExp(source.PATH, 'g'))) for (const name of prefixes(m[0])) { const x = p.look(name); if (x && x.addr === addr) return name; }
     return '';
   }
+  // A compiler that was called by make writes "src/main.c". Which of the files of this program is it?
+  fullName(file) { return path.isAbsolute(file) || this.j.files.has(file) ? file : [...this.j.files].find(f => f.endsWith('/' + path.normalize(file))) || file; }
+  // The text under the line of a division: 10 / (s - 3) -> "(s - 3)"
+  under(complaint) {
+    const col = complaint && +(new RegExp(`${complaint[2]}:(\\d+): runtime error: ${complaint[3].slice(0, 20)}`).exec(this.run.report) || [])[1];
+    if (!col || !this.card.stopped) return '';
+    const text = source.line(this.card.stopped.file, this.card.stopped.line), at = /[/%]=?/.exec(text.slice(col - 1));
+    return at ? text.slice(col - 1 + at.index + at[0].length).trim() : '';
+  }
+  // 10 / (s - 3): no value was 0, but together they made 0. Which values were used?
+  zeroGroup(complaint, reads) {
+    const { j, card } = this, under = this.under(complaint);
+    let end = 0, depth = 0;
+    if (under[0] !== '(') return;
+    for (; end < under.length; end++) { depth += (under[end] === '(') - (under[end] === ')'); if (!depth) break; }
+    const group = under.slice(0, end + 1), names = new Set((group.match(new RegExp(source.PATH, 'g')) || []).map(x => x.replace(/\s/g, ''))), used = [];
+    for (const e of reads) { const name = j.nameOf(e).replace(/\s/g, ''); if (names.has(name) && !used.some(u => j.nameOf(u).replace(/\s/g, '') === name)) used.push(e); }
+    card.bad.push({ name: group, value: '0' });
+    this.follow(used);
+  }
   // sum / v.size(): the 0 came out of a function
   zeroCall(complaint) {
-    const { j, card, trail } = this, col = complaint && +(new RegExp(`${complaint[2]}:(\\d+): runtime error: ${complaint[3].slice(0, 20)}`).exec(this.run.report) || [])[1];
-    if (!col || !card.stopped) return false;
-    const text = source.line(card.stopped.file, card.stopped.line), at = /[/%]=?/.exec(text.slice(col - 1)), under = at ? text.slice(col - 1 + at.index + at[0].length) : '';
+    const { j, card, trail } = this, under = this.under(complaint);
     if (!/^\s*(?:\(\s*[\w:\s]+\)\s*|static_cast<[^>]*>\s*\(\s*)?[A-Za-z_][\w.>:-]*\s*\(/.test(under)) return false;                                    // under the line stands no call
     const call = trail.reads(this.r.n > this.last ? this.last + 1 : this.last).find(x => x.call !== undefined), event = this.endOfThread();
     const id = this.lastCallOn(card.stopped, event);
