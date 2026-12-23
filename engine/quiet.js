@@ -37,7 +37,7 @@ function addQuietLines(r, elf, dwarf, wanted) {
   const spots = r.codes.map(code => {
     if (!code) return null;
     const x = code - r.base - 1, k = find(starts, x);
-    if (k < 0 || x >= elf.end) return null;
+    if (k < 0 || !elf.inside(x)) return null;
     let g = 0;
     const lines = linesOf(k);
     while (g + 1 < lines.length && lines[g + 1].addr <= x) g++;

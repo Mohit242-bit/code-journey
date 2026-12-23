@@ -15,8 +15,10 @@
 // Three files are written: CJ_FILE (events), CJ_FILE.data (texts and copied memory, also a ring, so it cannot fill the disk),
 // CJ_FILE.writers (who wrote a value long ago, before the oldest event that is left).
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -529,33 +531,90 @@ static void save_old_writers(void) {
 }
 static void on_end(int sig) { save_old_writers(); signal(sig, SIG_DFL); raise(sig); }
 
+// Which libraries are loaded, and where? One line for each: "address name". The engine only uses those that belong to the project.
+static int name_library(struct dl_phdr_info *i, size_t size, void *file) {
+    (void)size;
+    char line[4200];
+    int n = i->dlpi_name && strchr(i->dlpi_name, '/') ? snprintf(line, sizeof line, "%lx %s\n", (unsigned long)i->dlpi_addr, i->dlpi_name) : 0;
+    if (n > 0 && n < (int)sizeof line) syscall(SYS_write, *(int *)file, line, (size_t)n);
+    return 0;
+}
+
+// Is this file the program, or a library of the project? CJ_OWN holds the folders of the project: "/a:/b"
+static int is_ours(const char *name) {
+    static char program[4096];
+    if (!program[0] && readlink("/proc/self/exe", program, sizeof program - 1) < 0) return 0;
+    if (!strcmp(name, program)) return 1;
+    for (const char *own = getenv("CJ_OWN"); own && *own;) {
+        size_t n = strcspn(own, ":");
+        if (n && !strncmp(name, own, n) && name[n] == '/') return 1;
+        own += n + (own[n] == ':');
+    }
+    return 0;
+}
+
+// The start values of global variables and fixed texts, of everything that is loaded and that we did not see before.
+static void look_at_files(void) {
+    static uint64_t seen[256];
+    static char maps[1 << 18], path[4200];
+    static int count;
+    busy = 1;
+    snprintf(path, sizeof path, "%.*smodules", (int)strlen(writers_path) - 7, writers_path);
+    int names = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (names >= 0) { dl_iterate_phdr(name_library, &names); close(names); }
+
+    ssize_t n = 0, got;
+    int file = open("/proc/self/maps", O_RDONLY);
+    while (file >= 0 && (got = __real_read(file, maps + n, sizeof maps - 1 - n)) > 0) n += got;
+    if (file >= 0) close(file);
+    maps[n] = 0;
+    char *state;
+    for (char *line = strtok_r(maps, "\n", &state); line; line = strtok_r(0, "\n", &state)) {
+        char *p, *name = strchr(line, '/');
+        uint64_t from = strtoull(line, &p, 16), to = strtoull(p + 1, &p, 16);
+        int readable = p[1] == 'r', code = p[3] == 'x', old = 0;
+        if (!name || !readable || code || !is_ours(name)) continue;
+        for (int i = 0; i < count; i++) old |= seen[i] == from;
+        if (old) continue;
+        if (count < 256) seen[count++] = from;
+        busy = 0;
+        wrote((void *)from, to - from, 0);
+        busy = 1;
+    }
+    busy = 0;
+}
+void *__real_dlopen(const char *, int);
+// A plug-in of the project: the one that we built lies in our copy of the project (CJ_TREE), at the same place as in the folder of the user (CJ_ROOT).
+static const char *our_copy(const char *name, char *to, size_t size) {
+    const char *root = getenv("CJ_ROOT"), *tree = getenv("CJ_TREE");
+    char here[4096], full[8300];
+    if (!name || !root || !tree || !strchr(name, '/')) return name;
+    while (name[0] == '.' && name[1] == '/') name += 2;
+    if (name[0] == '/') snprintf(full, sizeof full, "%s", name); else if (getcwd(here, sizeof here)) snprintf(full, sizeof full, "%s/%s", here, name); else return name;
+    size_t n = strlen(root);
+    if (strncmp(full, root, n) || full[n] != '/') return 0;
+    snprintf(to, size, "%s%s", tree, full + n);
+    return access(to, R_OK) ? 0 : to;
+}
+void *__wrap_dlopen(const char *name, int how) {
+    if (!RECORDING) return __real_dlopen(name, how);
+    char other[8300];
+    waits(PC);
+    busy = 1;
+    const char *copy = our_copy(name, other, sizeof other);
+    busy = 0;
+    void *r = __real_dlopen(copy ? copy : name, how);
+    if (r) look_at_files();
+    return r;
+}
+
 // Before main: write down the start values of global variables and fixed texts, and the arguments.
 __attribute__((constructor(101))) static void begin(int argc, char **argv) {
     start();
     if (!header) return;
     for (int i = 0; i < argc; i++) wrote(argv[i], strlen(argv[i]) + 1, 0);
     if (argc) wrote(argv, (argc + 1) * sizeof *argv, 0);
-
-    static char maps[1 << 18];
-    char program[4096] = { 0 };
-    busy = 1;
-    ssize_t n = 0, got;
-    int file = open("/proc/self/maps", O_RDONLY);
-    while (file >= 0 && (got = __real_read(file, maps + n, sizeof maps - 1 - n)) > 0) n += got;
-    if (file >= 0) close(file);
-    if (readlink("/proc/self/exe", program, sizeof program - 1) < 0) program[0] = 0;
-    size_t length = strlen(program);
-    char *state;
-    for (char *line = strtok_r(maps, "\n", &state); line && length; line = strtok_r(0, "\n", &state)) {
-        char *p;
-        uint64_t from = strtoull(line, &p, 16), to = strtoull(p + 1, &p, 16);
-        size_t l = strlen(line);
-        int readable = p[1] == 'r', code = p[3] == 'x', ours = l > length && !strcmp(line + l - length, program);
-        busy = 0;
-        if (ours && readable && !code) wrote((void *)from, to - from, 0);
-        busy = 1;
-    }
-    busy = 0;
+    look_at_files();
 
     // Our build uses more room for every call than the normal one. So a healthy deep recursion gets more room too.
     struct rlimit room;

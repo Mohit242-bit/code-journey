@@ -16,7 +16,7 @@ const clean = t => String(t).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
 const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
 
 /** @param {object} card  @param {{cwd: string, journey: any, output?: string}} more */
-function printCard(card, { cwd, journey, output }) {
+function printCard(card, { cwd, journey, output, brief }) {
   const out = [''], at = p => where(cwd, p), width = Math.max(60, Math.min(process.stdout.columns || 100, 140));
   const title = card.status === 'ok' ? c.green(c.bold(TITLES.ok)) : c.red(c.bold(TITLES[card.status]));
   const loops = card.status === 'never_ends' || card.status === 'still_waits';
@@ -46,6 +46,9 @@ function printCard(card, { cwd, journey, output }) {
     if (card.trail === 'lost') out.push('', c.yellow('  I lost the trail here. I do not know where this value came from.'), c.dim('  Compare can help: cj compare --good <input that works> --bad <this input> <program>'));
     if (card.status === 'build_failed' && output) out.push('', ...clean(output).split('\n').slice(0, 25).map(l => c.dim('  ' + l)));
   }
+  // In simple words, for people who see this for the first time
+  if (card.help && !brief) { out.push('', `  ${c.bold('What this means')}`, ...fold(clean(card.help.means), width - 4)); if (card.help.check) out.push(...fold(clean(card.help.check), width - 4).map(l => c.dim(l))); }
+  for (const w of card.warnings || []) out.push(c.dim(`  The compiler warns  ${at(w)}  `) + clean(w.text));
   for (const n of card.notes.slice(0, 3)) out.push(c.dim(`  Note  ${at(n)}  ${clean(n.text)}`));
   for (const a of card.added || []) out.push(c.dim(`  Note  I also built ${clean(a.file)}, because ${clean(a.name)} is written there`));
   if (card.left) out.push(c.dim(`  Note  the program is over, but it started ${card.left.length === 1 ? 'a process that still runs' : 'processes that still run'} (${card.left.length === 1 ? 'number' : 'numbers'} ${card.left.join(', ')})`));
@@ -55,6 +58,7 @@ function printCard(card, { cwd, journey, output }) {
   out.push('');
   console.log(out.join('\n').replace(/[ \t]+$/gm, ''));
 }
+const fold = (text, wide) => { const out = ['']; for (const w of text.split(' ')) { if (out.at(-1).length + w.length + 1 > wide) out.push(''); out[out.length - 1] += (out.at(-1) ? ' ' : '') + w; } return out.map(l => '  ' + l); };
 const number = n => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
 
 const where = (cwd, p) => `${path.relative(cwd, p.file) || p.file}:${p.line}`;

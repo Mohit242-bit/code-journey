@@ -68,9 +68,11 @@ class Trail {
     if (j.fills && j.fills.has(a) && j.fills.get(a).includes(w)) return [{ event: w, kind: 'filled', made: true, name: j.filledBy.get(w) }];
     if (!r.codes[r.where[w]]) return [{ event: w, kind: 'outside', made: true }];
     if (r.kind[w] === COPY) {
-      if (w && r.kind[w - 1] === FROM) { const more = this.who(r.addr[w - 1] + a - r.addr[w], w - 1, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
+      let f = w - 1;                                           // where was it copied from? The event before says it. Another thread can be in between
+      while (f > w - 50 && f >= 0 && r.thread[f] !== r.thread[w]) f--;
+      if (f >= 0 && r.kind[f] === FROM && r.thread[f] === r.thread[w]) { const more = this.who(r.addr[f] + a - r.addr[w], f, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
       const p = j.at(w), c = source.callAt(p.file, p.line, j.places[r.where[w]].col);
-      return [{ event: w, kind: 'library', made: true, name: c && !j.isOwnFunction(c.name) ? c.name : null }];
+      return [{ event: w, kind: 'library', made: true, lib: c && !j.isOwnFunction(c.name) ? c.name : null, set: !c }];
     }
     const place = j.places[r.where[w]], call = j.callOf[w] >= 0 ? j.calls[j.callOf[w]] : null, value = r.big(w), size = r.size[w];
     if (!place.line || (call && !place.col)) return this.fromCaller(w, call, value, depth);
@@ -314,7 +316,7 @@ class Trail {
   // Does this address belong to the program itself, and not to the C library?
   isOurs(a) {
     const { j, r } = this;
-    if (a >= r.low && a < r.high) return true;
+    if (j.elf.inside(a - r.base)) return true;
     const b = j.blockAt(a);
     if (b) return b.place.own;
     return j.calls.some(c => c.frame && a <= c.frame && a > c.frame - (1 << 20));

@@ -77,7 +77,7 @@ class Picture {
     if (b && type && type.tag === 'struct') return this.label(p, type);
     if (b) return `${b.size} bytes from malloc`;
     const f = p - this.j.rec.base;
-    if (f > 0 && f < this.j.elf.end && type && type.tag === 'function_type') { const u = this.j.dwarf.place(f + 1); return `${u.fn || this.j.elf.functionAt(f)}()`; }
+    if (f > 0 && this.j.elf.inside(f) && type && type.tag === 'function_type') { const u = this.j.dwarf.place(f + 1); return `${u.fn || this.j.elf.functionAt(f)}()`; }
     return '0x' + p.toString(16);
   }
   // A short name for a thing in memory: its first text, or its first number

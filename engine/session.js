@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const { detect, build, findClang, ownFolder, BuildError, inside } = require('./build');
 const { run } = require('./run');
 const { Journey } = require('./journey');
@@ -14,6 +15,7 @@ const { secondCheck } = require('./second-check');
 const source = require('./source');
 const words = require('./words');
 const { useNames } = require('./secrets');
+const { explain, warnings, WARN } = require('./advice');
 
 const KEEP_RUNS = 10, KEEP_DAYS = 7, KEEP_BYTES = 2 ** 30;
 
@@ -45,14 +47,16 @@ async function work(o, made) {
   const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected, code: old ? old.name : undefined };
 
   state('build');
-  let program, second = null;
+  let program, second = null, warned = null;
   try {
+    if (small) warned = compilerWarnings(project);
     if (small && o.deep !== false) second = build(project, { ...how, checks: 'memory' }).catch(() => null);
     program = await build(project, { ...how, onLine: o.onBuild });
   } catch (e) {
     if (second) await second;
     if (!(e instanceof BuildError) || !e.card) throw e;
     fs.writeFileSync(path.join(folder, 'build.txt'), e.output || '', { mode: 0o600 });
+    e.card.help = explain(e.card, project.root);
     save(folder, about, e.card);
     return { card: e.card, folder, project, about, output: e.output, journey: null };
   }
@@ -61,7 +65,7 @@ async function work(o, made) {
 
   state('run');
   const libraries = [...(project.libraries || []), ...(process.env.LD_LIBRARY_PATH ? [process.env.LD_LIBRARY_PATH] : [])].join(':');
-  const options = { args, cwd, name, env: libraries ? { LD_LIBRARY_PATH: libraries } : undefined, input: o.input, seconds: o.seconds || settings.stop_after_seconds || 10 };
+  const options = { args, cwd, name, env: libraries ? { LD_LIBRARY_PATH: libraries, CJ_OWN: (project.libraries || []).join(':'), CJ_ROOT: project.base, CJ_TREE: project.tree } : undefined, input: o.input, seconds: o.seconds || settings.stop_after_seconds || 10 };
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null;
   const slow = setTimeout(() => {
@@ -75,6 +79,7 @@ async function work(o, made) {
     if (missing) throw new BuildError(`The program could not start: it did not find the library ${missing[1]}.`);
     throw new BuildError(`The program ran, but it was not built with my compiler (cj-cc), so I saw nothing.${{ make: ' Does the Makefile use a compiler with its full path, like /usr/bin/gcc? Then write $(CC) there.', cmake: ' Does CMakeLists.txt choose its own compiler? Then take that line out.', own: ' Use {cc} as the compiler in the "build" line of journey.json.' }[project.kind] || ''}`, result.stderr);
   }
+  about.modules = keepLibraries(result.recording, folder, project, cwd);
   about.seconds = result.seconds; about.first = !!o.first;
   if (result.input !== undefined) fs.writeFileSync(path.join(folder, 'input.txt'), result.input, { mode: 0o600 });
   fs.writeFileSync(path.join(folder, 'out.txt'), result.stdout, { mode: 0o600 });
@@ -82,7 +87,7 @@ async function work(o, made) {
 
   state('read');
   source.forget(old ? { root: old.top, folder: old.source } : null); useNames(settings.hide);
-  const journey = new Journey(about.program, result.recording, { root: project.root, own: ownFiles(project.root, settings) });
+  const journey = new Journey(about.program, result.recording, { root: project.root, modules: about.modules, own: ownFiles(project.root, settings) });
   let card = makeCard(journey, { ...result, expected: o.expected });
   if (journey.rec.short) card = { ...card, stopped: null, born: null, bad: [], chain: [], more: [] };      // the end was not recorded: we cannot say where it stopped
 
@@ -106,10 +111,26 @@ async function work(o, made) {
   card.leaks = leaks(result.report, journey);
   if (result.left.length) card.left = result.left;             // processes that the program started and that still run
   if (project.added) card.added = project.added;
+  card.help = explain(card, project.root);
+  if (warned) card.warnings = useful(await warned, card, journey);
   card.engine = `clang ${findClang().version}, full recording`;
   save(folder, about, card, journey);
   forgetOld(home);
   return { card, folder, project, about, result, journey };
+}
+
+// The libraries of the project that the program used: we keep them too, because the next build changes them.
+function keepLibraries(recording, folder, project, cwd) {
+  const file = recording + '.modules', out = [];
+  if (!(project.libraries || []).length || !fs.existsSync(file)) return out;
+  for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = /^([0-9a-f]+) (.+)$/.exec(l), from = m && path.resolve(cwd, m[2]), base = m && parseInt(m[1], 16), same = out.find(x => x.from === from);
+    if (!m || out.some(x => x.from === from && x.base === base) || !project.libraries.some(d => inside(d, from)) || !fs.existsSync(from)) continue;
+    const kept = same ? same.file : path.join(folder, `library-${out.length + 1}.so`);
+    if (!same) try { fs.linkSync(from, kept); } catch { fs.copyFileSync(from, kept); }
+    out.push({ base, from, file: kept });
+  }
+  return out;
 }
 
 // What the second check found goes on the card.
@@ -129,6 +150,17 @@ function useSecond(card, found, journey) {
   for (const p of [card.stopped, ...card.chain]) if (p.step < 0) p.step = journey.steps.findLastIndex(s => s.file === p.file && s.line === p.line);
 }
 
+// The normal compiler also knows many mistakes. We ask it at the same time, without building anything.
+function compilerWarnings(project) {
+  return new Promise(ok => execFile(findClang().name, [...WARN, ...(project.flags || []).filter(f => /^-(I|D|U|std|include|isystem)/.test(f) || f.startsWith('/')), ...project.files], { cwd: project.root, timeout: 10000, maxBuffer: 1 << 24 }, (e, out, err) => ok(warnings(err || '', project.root))));
+}
+// Three at most: first those on the lines of the card, then those on lines that ran.
+function useful(list, card, journey) {
+  const key = p => p.file + ':' + p.line, onCard = new Set([card.stopped, card.born, ...card.chain].filter(Boolean).map(key)), ran = new Set(journey.steps.map(key));
+  const rank = w => (onCard.has(key(w)) ? 0 : ran.has(key(w)) ? 1 : 2);
+  return list.filter(w => rank(w) < 2 || card.status === 'ok').sort((a, b) => rank(a) - rank(b)).slice(0, 3).map(w => ({ ...w, code: source.line(w.file, w.line).trim() }));
+}
+
 // Memory that was not given back. A small note, not an error.
 function leaks(report, journey) {
   const m = /SUMMARY: AddressSanitizer: (\d+) byte\(s\) leaked in (\d+) allocation/.exec(report);
@@ -136,7 +168,7 @@ function leaks(report, journey) {
   const places = [];
   for (const part of report.split(/\n\s*\n/)) {
     if (!/^(Direct) leak of/m.test(part)) continue;
-    for (const f of part.matchAll(/#\d+ 0x[0-9a-f]+\s+\((.*?)\+0x([0-9a-f]+)\)/g)) { const p = journey.dwarf.place(parseInt(f[2], 16)); if (journey.files.has(p.file) && p.line) { places.push({ file: p.file, line: p.line, text: source.line(p.file, p.line).trim() }); break; } }
+    for (const f of part.matchAll(/#\d+ 0x[0-9a-f]+\s+\((.*?)\+0x([0-9a-f]+)\)/g)) { const p = journey.dwarf.place(journey.elf.addressIn(f[1], parseInt(f[2], 16))); if (journey.files.has(p.file) && p.line) { places.push({ file: p.file, line: p.line, text: source.line(p.file, p.line).trim() }); break; } }
   }
   return { bytes: Number(m[1]), blocks: Number(m[2]), places: places.slice(0, 5) };
 }
@@ -206,7 +238,7 @@ function openRun(folder) {
   const read = n => JSON.parse(fs.readFileSync(path.join(folder, n), 'utf8')), about = read('run.json'), card = read('card.json'), sources = read('sources.json');
   source.remember(sources);                                    // show the code as it was in this run, even if it was changed later
   const recording = path.join(folder, 'run.rec');
-  const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { root: about.root, own: ownFiles(about.root, about) });
+  const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { root: about.root, modules: about.modules, own: ownFiles(about.root, about) });
   useNames(about.hide);
   const text = n => (fs.existsSync(path.join(folder, n)) ? fs.readFileSync(path.join(folder, n), 'utf8') : '');
   return { about, card, sources, journey, folder, stderr: text('err.txt'), build: text('build.txt'), stdout: text('out.txt') };

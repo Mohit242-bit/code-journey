@@ -22,6 +22,7 @@ class Journey {
     const r = this.rec = new Recording(recording);
     if (this.elf.fixedPlace) r.base = 0;                       // then the addresses in the file are already the real ones
     r.low = r.base + this.elf.start; r.high = r.base + this.elf.end;
+    for (const m of options.modules || []) { const e = new Elf(m.file), shift = m.base - r.base; this.elf.add(e, shift, m.from); this.dwarf.add(e, shift); }      // the libraries of the project
     addQuietLines(r, this.elf, this.dwarf, (file, line) => !!file && this.isOwn(file) && !/^\s*(?:[{}\s;]*|(?:}\s*)?else\s*{?|do\s*{?|default\s*:|case\b[^:]*:)\s*$/.test(source.line(file, line)));
     this.places = r.codes.map(code => this.place(code));
     this.files = new Set(this.places.filter(p => p.own).map(p => p.file));
@@ -369,7 +370,7 @@ class Journey {
   }
   globalAt(a) {
     const x = a - this.rec.base;
-    if (x < 0 || x >= this.elf.end) return null;
+    if (!this.elf.inside(x)) return null;
     for (const u of this.dwarf.units) if (u.globals) for (const g of u.globals) { const t = typeOf(g), size = sizeOf(t); if (x >= g.addr && x < g.addr + size) return { name: g.name, type: t, addr: g.addr + this.rec.base, size, call: null, die: g }; }
     return null;
   }

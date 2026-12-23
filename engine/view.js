@@ -23,8 +23,13 @@ class View {
     this.story = new Story(this.j, run.card, run.about);
     this.trail = new Trail(this.j);
     this.fileOf = new Map([...this.j.files].map(f => [this.short(f), f]));
-    this.counts = new Map();
-    for (const s of this.j.steps) { let m = this.counts.get(s.file); if (!m) this.counts.set(s.file, m = new Map()); m.set(s.line, (m.get(s.line) || 0) + 1); }
+    this.counts = new Map(); this.stepsIn = new Map();         // how often did a line run? If it only goes on after a call, it is still the same time
+    for (const s of this.j.steps) {
+      let m = this.counts.get(s.file);
+      if (!m) this.counts.set(s.file, m = new Map());
+      const by = s.back >= 0 ? this.j.steps[this.j.calls[s.back].by] : null, goesOn = by && by.line === s.line && by.file === s.file;
+      m.set(s.line, (m.get(s.line) || 0) + (goesOn ? 0 : 1)); this.stepsIn.set(s.file, (this.stepsIn.get(s.file) || 0) + 1);
+    }
     this.born = this.stepOfPlace(run.card.born);
   }
   ask(question, p = {}) { if (!QUESTIONS.includes(question)) throw new Error('unknown question'); if (!this.j && question !== 'start') return null; return this[question](p); }
@@ -37,14 +42,14 @@ class View {
     const { run, card, j } = this, { about } = run, place = p => p && { ...p, file: this.short(p.file) };
     const out = {
       name: about.name, args: about.args, date: about.date, seconds: about.seconds, folder: about.root, expected: card.expected, output: run.stdout.slice(0, 20000), build: run.build || '',
-      card: { ...card, sources: undefined, stopped: place(card.stopped), born: place(card.born), chain: (card.chain || []).map(place), more: (card.more || []).map(place), notes: (card.notes || []).map(place), leaks: card.leaks && { ...card.leaks, places: card.leaks.places.map(place) } },
+      card: { ...card, sources: undefined, stopped: place(card.stopped), born: place(card.born), chain: (card.chain || []).map(place), more: (card.more || []).map(place), notes: (card.notes || []).map(place), warnings: (card.warnings || []).map(place), leaks: card.leaks && { ...card.leaks, places: card.leaks.places.map(place) } },
     };
     out.compare = this.compared();
     if (!j) return { ...out, steps: 0, files: card.stopped ? [{ name: this.short(card.stopped.file), lines: source.lines(card.stopped.file).length, steps: 0 }] : [], text: card.stopped ? source.lines(card.stopped.file) : [] };
     const lost = j.rec.lost, stop = card.stopped ? card.stopped.step : -1;
     return {
       ...out, steps: j.steps.length, calls: j.calls.filter(c => c.own).length, loops: j.loops.length, lost: lost > 0, threads: j.rec.threads > 1, first: stop >= 0 ? stop : 0, stop, born: this.born,
-      files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: source.lines(f).length, steps: [...this.counts.get(f).values()].reduce((a, b) => a + b, 0) })),
+      files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: source.lines(f).length, steps: this.stepsIn.get(f) })),
     };
   }
   // Was this run compared with another one? Then both runs know the result.

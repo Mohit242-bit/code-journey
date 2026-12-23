@@ -29,28 +29,30 @@ class Reader {
 }
 
 class Dwarf {
-  constructor(elf) {
-    this.info = elf.section('.debug_info'); this.abbrev = elf.section('.debug_abbrev'); this.strings = elf.section('.debug_str');
-    this.lineData = elf.section('.debug_line'); this.rangeData = elf.section('.debug_ranges');
-    this.abbrevs = new Map(); this.units = [];
-    for (let at = 0; at + 11 < this.info.length;) {
-      const r = new Reader(this.info, at), length = r.u32(), version = r.u16();
+  constructor(elf) { this.units = []; this.add(elf, 0); }
+
+  /** Adds the notes of one file. shift: this number is added to all its addresses, so that a program and its libraries can live in one list. */
+  add(elf, shift) {
+    const part = { info: elf.section('.debug_info'), abbrev: elf.section('.debug_abbrev'), strings: elf.section('.debug_str'), lineData: elf.section('.debug_line'), rangeData: elf.section('.debug_ranges'), abbrevs: new Map(), shift };
+    this.index = null;
+    for (let at = 0; at + 11 < part.info.length;) {
+      const r = new Reader(part.info, at), length = r.u32(), version = r.u16();
       if (version === 4) {
         const table = r.u32(); r.u8();
-        const unit = { start: at, end: at + 4 + length, table, first: r.at, dies: null, rows: null };
-        unit.die = this.die(new Reader(this.info, r.at), unit);
-        unit.spans = this.spans(unit.die);
+        const unit = { part, start: at, end: at + 4 + length, table, first: r.at, dies: null, rows: null };
+        unit.die = this.die(new Reader(part.info, r.at), unit);
+        unit.spans = this.spans(unit.die, part);
         this.units.push(unit);
       }
       at += 4 + length;
     }
   }
 
-  abbreviations(at) {
-    let t = this.abbrevs.get(at);
+  abbreviations({ part, table }) {
+    let t = part.abbrevs.get(table);
     if (t) return t;
-    this.abbrevs.set(at, t = []);
-    const r = new Reader(this.abbrev, at);
+    part.abbrevs.set(table, t = []);
+    const r = new Reader(part.abbrev, table);
     for (let code; (code = r.uleb());) {
       const a = t[code] = { tag: TAG[r.uleb()] || 'other', kids: r.u8(), attrs: [] };
       for (;;) { const name = r.uleb(), form = r.uleb(); if (!name && !form) break; a.attrs.push([ATTR[name], form]); }
@@ -60,9 +62,9 @@ class Dwarf {
 
   value(r, form, unit) {
     switch (form) {
-      case 0x01: return r.u64();                                              // address
+      case 0x01: return r.u64() + unit.part.shift;                                              // address
       case 0x08: return r.str();
-      case 0x0e: return text(this.strings, r.u32());
+      case 0x0e: return text(unit.part.strings, r.u32());
       case 0x0b: case 0x0c: case 0x11: { const v = r.u8(); return form === 0x11 ? unit.start + v : v; }
       case 0x05: case 0x12: { const v = r.u16(); return form === 0x12 ? unit.start + v : v; }
       case 0x06: case 0x17: return r.u32();
@@ -86,7 +88,7 @@ class Dwarf {
   die(r, unit) {
     const off = r.at, code = r.uleb();
     if (!code) return null;
-    const a = this.abbreviations(unit.table)[code], d = { off, tag: a.tag, hasKids: a.kids, kids: [], up: null };
+    const a = this.abbreviations(unit)[code], d = { off, tag: a.tag, hasKids: a.kids, kids: [], up: null };
     for (const [name, form] of a.attrs) {
       const v = this.value(r, form, unit);
       if (name) d[name] = v;
@@ -96,16 +98,16 @@ class Dwarf {
     return d;
   }
 
-  spans(d) {
+  spans(d, part) {
     if (d.high !== undefined) return [[d.low, d.high]];
     const out = [];
     if (d.ranges === undefined) return out;
-    const r = new Reader(this.rangeData, d.ranges);
-    for (let base = d.low || 0; ;) {
+    const r = new Reader(part.rangeData, d.ranges);
+    for (let base = d.low === undefined ? part.shift : d.low; ;) {
       const a = r.b.readBigUInt64LE(r.at), b = r.b.readBigUInt64LE(r.at + 8);
       r.at += 16;
       if (!a && !b) return out;
-      if (a === 0xffffffffffffffffn) base = Number(b); else out.push([base + Number(a), base + Number(b)]);
+      if (a === 0xffffffffffffffffn) base = Number(b) + part.shift; else out.push([base + Number(a), base + Number(b)]);
     }
   }
 
@@ -113,7 +115,7 @@ class Dwarf {
   load(unit) {
     if (unit.dies) return unit;
     unit.dies = new Map(); unit.functions = []; unit.globals = [];
-    const r = new Reader(this.info, unit.first), stack = [];
+    const r = new Reader(unit.part.info, unit.first), stack = [];
     while (r.at < unit.end) {
       const d = this.die(r, unit);
       if (!d) { stack.pop(); if (!stack.length) break; continue; }
@@ -122,7 +124,7 @@ class Dwarf {
       const up = stack[stack.length - 1];
       if (up) { d.up = up; up.kids.push(d); }
       if (d.tag === 'function' && d.high !== undefined) unit.functions.push(d);
-      if (d.tag === 'variable' && d.name && d.location && d.location[0] === 0x03) { d.addr = new Reader(d.location, 1).u64(); unit.globals.push(d); }
+      if (d.tag === 'variable' && d.name && d.location && d.location[0] === 0x03) { d.addr = new Reader(d.location, 1).u64() + unit.part.shift; unit.globals.push(d); }
       if (d.tag === 'variable' || d.tag === 'parameter') if (d.location && d.location[0] === 0x91) { const p = new Reader(d.location, 1); d.frame = p.sleb(); if (p.at < d.location.length) d.frame = undefined; }
       if (d.hasKids) stack.push(d);
     }
@@ -143,7 +145,7 @@ class Dwarf {
   // The address table: rows of [address, file, line, column], sorted.
   rows(unit) {
     if (unit.rows) return unit.rows;
-    const r = new Reader(this.lineData, unit.die.lines), end = r.u32() + unit.die.lines + 4, version = r.u16(), start = r.u32() + r.at, rows = unit.rows = [];
+    const r = new Reader(unit.part.lineData, unit.die.lines), end = r.u32() + unit.die.lines + 4, version = r.u16(), start = r.u32() + r.at, rows = unit.rows = [];
     if (version !== 4) return rows;
     const min = r.u8(); r.u8(); const isStatement = r.u8(); void isStatement;
     const base = r.b.readInt8(r.at++), range = r.u8(), first = r.u8(), args = [0];
@@ -158,7 +160,7 @@ class Dwarf {
       const op = r.u8();
       if (op >= first) { addr += Math.floor((op - first) / range) * min; line += base + (op - first) % range; row(line); continue; }
       switch (op) {
-        case 0: { const n = r.uleb(), next = r.at + n, sub = r.u8(); if (sub === 1) { row(0); addr = 0; file = 1; line = 1; col = 0; } else if (sub === 2) addr = r.u64(); r.at = next; break; }
+        case 0: { const n = r.uleb(), next = r.at + n, sub = r.u8(); if (sub === 1) { row(0); addr = 0; file = 1; line = 1; col = 0; } else if (sub === 2) addr = r.u64() + unit.part.shift; r.at = next; break; }
         case 1: row(line); break;
         case 2: addr += r.uleb() * min; break;
         case 3: line += r.sleb(); break;

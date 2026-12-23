@@ -58,7 +58,7 @@ class Story {
     if (!p) return { text: 'NULL', kind: 'null' };
     const to = typeOf(type), f = p - j.rec.base;
     if (isChar(to)) for (const x of j.elf.fixed) if (f >= x.addr && f < x.addr + x.size) {
-      const from = x.offset + f - x.addr, end = j.elf.bytes.indexOf(0, from), t = j.elf.bytes.toString('utf8', from, Math.min(end, from + 60));
+      const from = x.offset + f - x.addr, end = x.bytes.indexOf(0, from), t = x.bytes.toString('utf8', from, Math.min(end, from + 60));
       return { text: isSecret(name, t) ? '•••••• (hidden)' : quote(t, end > from + 60), kind: 'text' };
     }
     const open = [];

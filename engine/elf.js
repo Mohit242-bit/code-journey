@@ -19,13 +19,26 @@ class Elf {
     // the part of memory that belongs to the program file itself
     const parts = Number(b.readBigUInt64LE(32)), partSize = b.readUInt16LE(54), partCount = b.readUInt16LE(56);
     this.end = 0; this.start = Infinity; this.fixed = []; this.fixedPlace = b.readUInt16LE(16) === 2;      // fixedPlace: the program is always at the same address (-no-pie)
-                                 // fixed: parts that the program can only read. Their content is always as in the file
+    this.others = [];                                          // libraries of the project: [{elf, shift, from}]
+    // fixed: parts that the program can only read. Their content is always as in the file
     for (let i = 0; i < partCount; i++) {
       const p = parts + i * partSize;
-      if (b.readUInt32LE(p) === 1 && !(b.readUInt32LE(p + 4) & 3)) this.fixed.push({ addr: Number(b.readBigUInt64LE(p + 16)), offset: Number(b.readBigUInt64LE(p + 8)), size: Number(b.readBigUInt64LE(p + 32)) });
+      if (b.readUInt32LE(p) === 1 && !(b.readUInt32LE(p + 4) & 3)) this.fixed.push({ bytes: b, addr: Number(b.readBigUInt64LE(p + 16)), offset: Number(b.readBigUInt64LE(p + 8)), size: Number(b.readBigUInt64LE(p + 32)) });
       if (b.readUInt32LE(p) === 1) this.start = Math.min(this.start, Number(b.readBigUInt64LE(p + 16)));
       if (b.readUInt32LE(p) === 1) this.end = Math.max(this.end, Number(b.readBigUInt64LE(p + 16)) + Number(b.readBigUInt64LE(p + 40)));
     }
+  }
+
+  /** Puts a library into the same address space. shift: how far it lies behind the program. from: where the file was during the run. */
+  add(elf, shift, from) {
+    this.others.push({ elf, shift, from });
+    this.fixed.push(...elf.fixed.map(f => ({ ...f, addr: f.addr + shift })));
+  }
+  inside(addr) { return (addr >= 0 && addr < this.end) || this.others.some(o => addr >= o.shift + o.elf.start && addr < o.shift + o.elf.end); }
+  // The checks write places as (file+0x1234). This gives the address, or -1 for a library that is not ours.
+  addressIn(file, at) {
+    const o = this.others.find(x => x.from === file);
+    return o ? at + o.shift : at < this.end && !/\.so(\.|$)/.test(file) ? at : -1;
   }
 
   section(name) {
@@ -36,7 +49,8 @@ class Elf {
   // Where does every small block of code begin? The compiler made this list (-fsanitize-coverage=pc-table). first: the block is the start of a function.
   blocks() {
     const s = this.sections.get('__sancov_pcs'), out = [];
-    if (!s) return out;
+    for (const o of this.others) for (const x of o.elf.blocks()) out.push({ addr: x.addr + o.shift, first: x.first });
+    if (!s) return out.sort((x, y) => x.addr - y.addr);
     const at = new Float64Array(s.size / 8), rela = this.sections.get('.rela.dyn'), b = this.bytes;
     for (let i = 0; i < at.length; i++) at[i] = Number(b.readBigUInt64LE(s.offset + i * 8));
     if (rela) for (let p = rela.offset; p < rela.offset + rela.size; p += 24) { const to = Number(b.readBigUInt64LE(p)) - s.addr; if (to >= 0 && to < s.size && b.readUInt32LE(p + 8) === 8) at[to / 8] = Number(b.readBigUInt64LE(p + 16)); }
@@ -60,11 +74,12 @@ class Elf {
         if (s) for (let p = s.offset; p < s.offset + s.size; p += 24) if ([0, 2, 10].includes(this.bytes[p + 4] & 15)) this.names.add(text(this.bytes, this.list[s.link].offset + this.bytes.readUInt32LE(p)).split('@')[0]);
       }
     }
-    return this.names.has(name) || this.names.has('__wrap_' + name) || this.names.has('__interceptor_' + name) || this.names.has('__isoc99_' + name) || this.names.has('__isoc23_' + name);
+    return this.names.has(name) || this.names.has('__wrap_' + name) || this.names.has('__interceptor_' + name) || this.names.has('__isoc99_' + name) || this.names.has('__isoc23_' + name) || this.others.some(o => o.elf.hasFunction(name));
   }
 
   // Which function is at this address? Also works for functions without source code.
   functionAt(addr) {
+    if (addr >= this.end) { const o = this.others.find(x => addr >= x.shift + x.elf.start && addr < x.shift + x.elf.end); return o ? o.elf.functionAt(addr - o.shift) : ''; }
     if (!this.functions) {
       this.functions = [];
       const s = this.sections.get('.symtab');

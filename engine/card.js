@@ -412,7 +412,7 @@ class Card {
   frames(text) {
     const { j } = this;
     return [...text.matchAll(/#\d+ 0x[0-9a-f]+\s+\((.*?)\+0x([0-9a-f]+)\)/g)].map(m => {
-      const at = parseInt(m[2], 16), inside = at < j.elf.end && !/\.so(\.|$)/.test(m[1]), p = inside ? j.dwarf.place(at) : { file: '', line: 0, fn: '' };
+      const at = j.elf.addressIn(m[1], parseInt(m[2], 16)), inside = at >= 0, p = inside ? j.dwarf.place(at) : { file: '', line: 0, fn: '' };
       return { file: p.file, line: p.line, fn: p.fn || (inside ? j.elf.functionAt(at).replace(/^(__interceptor_|___interceptor_|__asan_)/, '') : ''), own: j.files.has(p.file) && !!p.line };
     });
   }

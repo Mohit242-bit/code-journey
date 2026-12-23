@@ -246,12 +246,17 @@ async function build(project, o = {}) {
         if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${wrapperForMake()}`, path.relative(place, program)], { cwd: place, env }, o.onLine);
       }
     }
+    if (project.kind !== 'files') { project.tree = tree; project.base = project.base || project.root; }
     project.libraries = project.kind === 'files' ? [] : [...new Set(find(tree, /\.so(\.\d+)*$/).map(f => path.dirname(f)))];
     const output = result.output.split(tree).join(base).split(source).join(base);
+    const name = path.basename(project.program), noRule = /No rule to make target ['`]([^']+)['`]/.exec(output), wrongName = project.kind !== 'files' && (result.code ? noRule && path.basename(noRule[1]) === name && !/ needed by /.test(output) : !program || !exists(program));
+    if (wrongName) { const all = programsIn(tree).map(f => path.relative(tree, f)); throw new BuildError(`The build does not make ${name}.${all.length ? ` It makes: ${all.slice(0, 8).join(', ')}` : ''}`, all.length ? '' : output); }
     if (result.code) throw new BuildError('The program could not be built.', output, failedCard(output, project.root));
-    if (!program || !exists(program)) throw new BuildError(`The build worked, but it did not make ${path.basename(project.program)}.`, output);
     return program;
   });
+}
+function programsIn(tree) {                                    // the programs that a build made, without its small helper files
+  return find(tree, /^[^.]+(\.out)?$/).filter(f => { if (!isProgram(f)) return false; try { return fs.statSync(f).mode & 0o100; } catch { return false; } });
 }
 function find(folder, name) {
   const out = [];
