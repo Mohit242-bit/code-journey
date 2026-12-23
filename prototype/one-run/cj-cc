@@ -1,0 +1,26 @@
+#!/bin/sh
+# cj-cc: stands in for the C compiler and builds a program that records itself.
+# Any build system can use it:   make CC=/path/to/cj-cc     or     cmake -DCMAKE_C_COMPILER=/path/to/cj-cc
+# CJ_MODE=check (default: all checks) | watch (plain variable places, good for the screen) | fast (no checks)
+D=$(dirname "$(readlink -f "$0")")
+link=1; for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM) link=0;; esac; done
+
+ASAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift-base,nonnull-attribute"
+RECORD="-fsanitize-coverage=edge,no-prune,trace-pc-guard,trace-loads,trace-stores -finstrument-functions"
+case ${CJ_MODE:-check} in
+  check) CHECKS=$ASAN ;;
+  watch) CHECKS="$ASAN -mllvm -asan-stack=0" ;;
+  fast)  CHECKS="" ;;
+  *) echo "cj-cc: CJ_MODE must be check, watch or fast" >&2; exit 2 ;;
+esac
+FLAGS="-w -gdwarf-4 -O0 -fno-omit-frame-pointer $CHECKS $RECORD"
+
+[ $link = 1 ] || exec clang "$@" $FLAGS
+
+# The recorder and, in fast mode, three small helpers that normally come with the checks.
+make_part() { [ "$2" -nt "$1" ] || { clang -O2 -g -fno-omit-frame-pointer -c "$1" -o "$2.$$" && mv "$2.$$" "$2"; } || exit 1; }
+make_part "$D/rec.c" "$D/rec.o"; PARTS="$D/rec.o"
+[ "$CJ_MODE" = fast ] && { make_part "$D/nochecks.c" "$D/nochecks.o"; PARTS="$PARTS $D/nochecks.o"; }
+
+WRAP=""; for f in malloc calloc realloc free __asan_memcpy __asan_memmove __asan_memset strcpy strncpy strcat fgets read fread qsort snprintf sprintf __isoc99_scanf __isoc99_fscanf __isoc99_sscanf; do WRAP="$WRAP,--wrap=$f"; done
+exec clang "$@" $FLAGS "-Wl$WRAP" $PARTS -lm -lpthread

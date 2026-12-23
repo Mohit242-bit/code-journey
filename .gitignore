@@ -1,0 +1,7 @@
+node_modules/
+.journey/
+*.vsix
+*.o
+*.rec
+*.rec.*
+__pycache__/

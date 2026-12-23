@@ -1,0 +1,6 @@
+*.o
+*.o.*
+*.rec
+*.rec.blob
+*.rec.writers
+__pycache__/

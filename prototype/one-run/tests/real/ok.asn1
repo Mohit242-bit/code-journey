@@ -1,0 +1,10 @@
+Certificate ::= SEQUENCE {
+	version  [0] INTEGER DEFAULT,
+	serial   INTEGER ({ note_serial }),
+	names    SEQUENCE OF Name,
+	key      BIT STRING ({ note_key })
+}
+Name ::= SEQUENCE {
+	id    OBJECT IDENTIFIER ({ note_oid }),
+	value ANY OPTIONAL
+}
