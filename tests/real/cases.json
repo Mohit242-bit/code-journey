@@ -1109,5 +1109,63 @@
   "files": {},
   "expected": "plain",
   "note": "planted: names run into each other, wrong output"
+ },
+ {
+  "name": "ok_fixdep",
+  "set": 6,
+  "program": "fixdep",
+  "edits": [],
+  "right": null,
+  "which": 1,
+  "args": [
+   "in.d",
+   "main.o",
+   "cc main.c"
+  ],
+  "files": {
+   "in.d": {
+    "text": "main.o: main.c \\\n main.h util.h \\\n main.h\n"
+   },
+   "main.c": {
+    "text": "#ifdef CONFIG_FAST\nint fast;\n#endif\n#ifdef CONFIG_NET_MODULE\nint net;\n#endif\n"
+   },
+   "main.h": {
+    "text": "#if CONFIG_FAST && CONFIG_SIZE > 3\n#endif"
+   },
+   "util.h": {
+    "text": "int util; /* CONFIG_SIZE */\n"
+   }
+  },
+  "expected": "plain",
+  "note": "nothing planted: the card must say no error",
+  "file": null
+ },
+ {
+  "name": "ok_fdt",
+  "set": 6,
+  "program": "fdt",
+  "edits": [],
+  "right": null,
+  "which": 1,
+  "args": [],
+  "files": {},
+  "expected": "plain",
+  "note": "nothing planted: the card must say no error",
+  "file": null
+ },
+ {
+  "name": "ok_tree",
+  "set": 6,
+  "program": "tree",
+  "edits": [],
+  "right": null,
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "nothing planted: the card must say no error",
+  "file": null
  }
 ]

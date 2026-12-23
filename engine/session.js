@@ -15,7 +15,7 @@ const source = require('./source');
 const words = require('./words');
 const { useNames } = require('./secrets');
 
-const KEEP_RUNS = 10;
+const KEEP_RUNS = 10, KEEP_DAYS = 7;
 
 /**
  * @param {object} o
@@ -173,7 +173,11 @@ function savedRuns(root) {
   if (!fs.existsSync(f)) return [];
   return fs.readdirSync(f).filter(x => fs.existsSync(path.join(f, x, 'run.json'))).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(x => path.join(f, x));
 }
-function forgetOld(home) { for (const f of savedRuns(path.dirname(home)).slice(KEEP_RUNS)) fs.rmSync(f, { recursive: true, force: true }); }
+// A recording can hold secret values, so it does not stay for ever: only the last ten, and none older than a week.
+function forgetOld(home) {
+  const old = Date.now() - KEEP_DAYS * 86400e3;
+  savedRuns(path.dirname(home)).forEach((f, i) => { if (i >= KEEP_RUNS || (i && fs.statSync(path.join(f, 'run.json')).mtimeMs < old)) fs.rmSync(f, { recursive: true, force: true }); });
+}
 
 /** Opens a saved run again. */
 function openRun(folder) {

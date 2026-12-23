@@ -1,6 +1,6 @@
 'use strict';
 // Starts a real VS Code with our extension and runs suite.js inside it. Its settings and extensions live in a temporary folder.
-//   node tests/window/run.js [picture.png]      SHOW=1: with a window on the screen
+//   node tests/window/run.js [picture.png]      SHOW=1: with a window on the screen.  EXTENSION=folder: test an unpacked .vsix
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
@@ -17,7 +17,7 @@ fs.writeFileSync(path.join(work, 'user/User/settings.json'), JSON.stringify({ 's
 
 const env = { ...process.env, CJ_RESULT: result, XDG_CONFIG_HOME: path.join(work, 'config') };
 for (const k of Object.keys(env)) if (/^(VSCODE_|ELECTRON_)/.test(k)) delete env[k];
-const args = [project, `--extensionDevelopmentPath=${root}`, `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`, `--user-data-dir=${path.join(work, 'user')}`, `--extensions-dir=${path.join(work, 'ext')}`, '--disable-extensions', '--no-sandbox', '--disable-gpu', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--window-size=1500,900', `--remote-debugging-port=${port}`, ...(process.env.SHOW ? [] : ['--ozone-platform=headless'])];
+const args = [project, `--extensionDevelopmentPath=${process.env.EXTENSION || root}`, `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`, `--user-data-dir=${path.join(work, 'user')}`, `--extensions-dir=${path.join(work, 'ext')}`, '--disable-extensions', '--no-sandbox', '--disable-gpu', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--window-size=1500,900', `--remote-debugging-port=${port}`, ...(process.env.SHOW ? [] : ['--ozone-platform=headless'])];
 const p = spawn(binary, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 const screen = connect();

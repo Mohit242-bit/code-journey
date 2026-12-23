@@ -6,6 +6,10 @@ You need Linux, Node 18 or newer and clang 14 or newer. There is nothing to inst
 npm test
 ```
 
+`npm test` runs in about a minute. Two more tests need more: `npm run window` (starts a hidden VS Code) and `node tests/big/run.js` (makes a project with 236,000 lines).
+
+Nobody has to install packages, and there are none. Please keep it like that.
+
 **Good first tasks**
 
 - **Teach the tool a library function.** If a function writes into memory and the tool does not know it, add one line to `recorder/library.def`. The top of that file explains how.

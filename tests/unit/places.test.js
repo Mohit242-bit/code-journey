@@ -30,6 +30,14 @@ test('a Makefile that uses ../include', async () => {
   assert.equal((await follow({ targets: ['./a'], cwd: path.join(cwd, 'src'), input: '' })).card.status, 'ok');
   assert.deepEqual(fs.readdirSync(path.join(cwd, 'include')), ['x.h']);
 });
+test('old recordings are deleted: more than ten, or older than a week', async () => {
+  const cwd = write({ 'a.c': CRASH }), runs = path.join(cwd, '.journey/runs'), names = () => fs.readdirSync(runs);
+  await follow({ targets: ['a.c'], cwd, input: '', deep: false });
+  const [first] = names(), old = new Date(Date.now() - 8 * 86400e3);
+  fs.utimesSync(path.join(runs, first, 'run.json'), old, old);
+  await follow({ targets: ['a.c'], cwd, input: '', deep: false });
+  assert.equal(names().length, 1); assert.ok(!names().includes(first) || names()[0] !== first);
+});
 test('a saved run can be opened when the file is gone', async () => {
   const cwd = write({ 'a.c': CRASH }), { folder } = await follow({ targets: ['a.c'], cwd, input: '' });
   fs.rmSync(path.join(cwd, 'a.c'));

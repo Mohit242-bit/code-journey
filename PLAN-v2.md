@@ -1,6 +1,19 @@
 # Plan, version 2: see what your code does, and find the bug fast
 
-Written on 23 December 2026. This is a **proposal**. Your first plan, `PLAN.md`, is unchanged. If you say yes, this file becomes the main plan, and `PLAN.md` stays as the old one (its two appendices are still used, see 4.8).
+Written on 23 December 2026. This is the **main plan** since 23 December 2026 ("continue with all work"). Your first plan, `PLAN.md`, is unchanged (its two appendices are still used, see 4.8).
+
+**Where we are (23 December 2026):** Phases 0 to 4 are built and tested, except the parts that need you: the name, Redis/cJSON/Lua (downloads), the speed test with friends, the video, and publishing.
+
+**What I changed while building, and why:**
+
+| In this plan | Now | Why |
+|---|---|---|
+| TypeScript | plain JavaScript, with types written as comments | no build step and nothing to install: `git clone`, and it runs |
+| tree-sitter reads the C code | two small files of our own (`engine/source.js`, `engine/syntax.js`) | no download, no compiled part. They only have to understand single statements |
+| LLVM tools read names and types | our own reader (`engine/elf.js`, `engine/dwarf.js`) | much faster, and only clang is needed |
+| TanStack Virtual, dagre, Shiki | about 100 lines of our own | the whole extension is about 150 KB |
+| Values of names like `token` and `key` are always hidden | `password`, `secret`, `api_key` and so on: always. `token` and `key`: only if the text looks like a secret | in C programs `key` and `token` are very often harmless (a dictionary, a parser). Hiding them all made the tool useless there. More names: `"hide"` in `journey.json` |
+| Phase after phase, with a "yes" between | Phases 0 to 4 in one go | you asked for it |
 
 "Tested" means I ran it on this computer. "Not tested" means I only thought about it. The test code is in `prototype/one-run/`.
 

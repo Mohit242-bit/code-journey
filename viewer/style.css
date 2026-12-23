@@ -70,3 +70,5 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding:9px 14px
 .diffs{display:grid;gap:10px;max-height:60vh;overflow:auto}.diff{border:1px solid var(--line);border-radius:9px;padding:8px 10px;display:grid;grid-template-columns:1fr 1fr;gap:6px}.diff>div{grid-column:1/-1;display:grid}.diff.made{border-color:var(--amber)}.diff small{color:var(--dim)}.diff button{display:grid;text-align:left;gap:1px;padding:5px 8px;min-width:0}.diff button span{overflow:hidden;text-overflow:ellipsis}
 [data-part=data] .box.first,[data-part=data] .box.side{max-width:none;margin-bottom:6px}@media(max-width:640px){.box.first,.box.side{max-width:none}}
 .box.side{margin-left:10px}[data-part=data] .box.side{margin-left:0}[data-part=data] .card>.all{display:block!important}
+/* the demo page */
+.demobar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 14px;background:var(--amberbg);font-size:13px}.demobar button{border:1px solid var(--line);border-radius:7px;padding:3px 10px;background:var(--panel)}.demo body{grid-template-rows:auto auto auto minmax(0,1fr) auto}.demo #search{display:none}

@@ -13,12 +13,14 @@ The main plan is `PLAN-v2.md`. `PLAN.md` is the first plan of the owner: never c
 ## Folders
 - `recorder/` `cj-cc` (stands in for the C compiler), `recorder.c` (linked into the program), `library.def` (library functions that write memory: one line each)
 - `engine/` `build` → `run` → `recording` → `journey` (steps, calls, loops, memory) → `card` (uses `trail`, `words`, `values`). `session` puts them together. `elf` and `dwarf` read names and types from the program file.
-- `viewer/` the screen (browser and VS Code use the same files), `cli/` the command `cj`, `extension/` VS Code
+- `engine/compare.js` walks through two runs at the same time (`lines` = which old line is which new line, `git` = takes an older version out of git, only reads)
+- `viewer/` the screen (browser and VS Code use the same files), `cli/` the command `cj`, `extension/` VS Code (`worker.js` does the work in its own thread, `pack.js` makes the .vsix). `docs/make-demo.js` makes the demo page `docs/demo`
 - `tests/unit` normal tests, `tests/bugs` 57 programs with one planted bug each, `tests/odd` 15 healthy unusual programs, `tests/real` bugs in real programs that are only read from this computer
+- `tests/window` a hidden real VS Code, `tests/big` a project with 236,000 lines
 - `prototype/` the first test code. Not used any more.
 
 ## Commands
-- `npm test` everything. `npm run unit`, `npm run bugs`, `npm run odd`, `node tests/real/card.js`
+- `npm test` everything. `npm run unit`, `npm run bugs`, `npm run odd`, `npm run window`, `node tests/real/card.js`, `node tests/real/compare.js`
 - `node cli/cj.js run file.c arguments`
 - On a busy computer: `JOBS=2 nice -n 10 npm test`
 
@@ -26,4 +28,6 @@ The main plan is `PLAN-v2.md`. `PLAN.md` is the first plan of the owner: never c
 - Plain JavaScript (CommonJS) without a build step and without any package. Types are written as JSDoc.
 - `DEBUGINFOD_URLS` must stay empty for every program that we start: otherwise some tools ask a server on the internet.
 - The event before a write is recorded BEFORE the write happens. The value is filled in at the next event (`finish_write`).
+- `engine/source.js` holds the texts of ONE version at a time. Before reading names of another run: `source.remember(run.sources)`.
+- After a change in `viewer/`: `node docs/make-demo.js`, because the demo page has copies.
 - A rule for the card may only be added if it is true for programs in general. The score tests must not get worse.

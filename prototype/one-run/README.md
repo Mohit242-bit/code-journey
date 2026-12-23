@@ -1,6 +1,6 @@
 # One run: the test code behind the new plan
 
-This is **test code**. It shows that the idea works. It is not the product, and it will be written again as clean code in Phase 1 of `PLAN-v2.md`.
+This is **test code**. It shows that the idea works. It is not the product, and it was written again as clean code (`recorder/`, `engine/`). The test programs moved to `tests/bugs` and `tests/odd` of the main folder, so `test.sh` does not find them here any more.
 
 It runs a C program **one time**, writes down every read and every write of the memory, and then works out where a bad value was born. There is no AI in it, only the compiler's own reports and fixed rules.
 

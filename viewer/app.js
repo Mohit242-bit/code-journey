@@ -1,10 +1,10 @@
 'use strict';
 // The screen: remembers where we are in the run, asks the engine, and lets draw.js draw.
 (() => {
-  // How to ask: the browser page asks our small server, VS Code asks the extension.
+  // How to ask: the browser page asks our small server, VS Code asks the extension, and the demo page has all answers in a file.
   const code = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null, part = document.body.dataset.part || '', waiting = new Map();
   let asked = 0;
-  const send = message => (code ? new Promise((ok, no) => { const id = ++asked; waiting.set(id, { ok, no }); code.postMessage({ ...message, id }); }) : fetch('ask', { method: 'POST', body: JSON.stringify(message) }).then(a => a.json().then(x => { if (!a.ok) throw new Error(x.error); return x; })));
+  const send = message => (window.DEMO ? Promise.resolve().then(() => window.DEMO(message)) : code ? new Promise((ok, no) => { const id = ++asked; waiting.set(id, { ok, no }); code.postMessage({ ...message, id }); }) : fetch('ask', { method: 'POST', body: JSON.stringify(message) }).then(a => a.json().then(x => { if (!a.ok) throw new Error(x.error); return x; })));
   const ask = (question, what) => send({ question, run: S.run, with: what }).then(x => { $('gone') && $('gone').remove(); return x; }, e => { if (e instanceof TypeError) lost(); throw e; });
   function lost() { if (!$('gone')) document.body.prepend(h('div', { id: 'gone', class: 'gone-note' }, 'The tool is not running any more. Type "cj open" again, and use the new address.')); }
 
