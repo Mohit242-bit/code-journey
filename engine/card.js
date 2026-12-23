@@ -154,7 +154,7 @@ class Card {
     // Where did it end? In the function that printed the last error, or else in the last function that was still open.
     const said = j.errors.filter(i => j.callOf[i] >= 0 && j.stepOf[i] >= 0).at(-1), open = j.stack.filter(c => c.own && c.step >= 0).at(-1);
     const step = j.steps[said !== undefined ? j.stepOf[said] : open ? open.step : end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
-    card.stopped = this.spot(event);
+    card.stopped = { file: step.file, line: step.line };
     let check = null;
     for (let s = j.steps.indexOf(step); s >= 0 && !check; s--) if (j.steps[s].call === call && isCheck(j.steps[s])) check = j.steps[s];
     let from = check ? check.line : 0, to = from;

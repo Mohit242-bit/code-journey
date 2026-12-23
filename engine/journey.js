@@ -41,15 +41,24 @@ class Journey {
   // Where did event i happen? Line 0 (made by the compiler) becomes the line of the function.
   at(i) {
     const p = this.places[this.rec.where[i]];
+    if (this.rec.kind[i] === ENTER && this.stepOf[i] >= 0) { const s = this.steps[this.stepOf[i]]; return { ...p, file: s.file, line: s.line, die: this.calls[s.call].die }; }      // a step that only calls a function
     if (p.line) return p;
     const c = this.calls[this.callOf[i]];
     return c ? { ...p, file: p.file || c.file, line: c.line } : p;
   }
   // The line that called this function.
   siteOf(call) {
-    if (!call.sitePlace) call.sitePlace = call.from ? this.place(call.from) : NOWHERE;
+    if (!call.sitePlace) call.sitePlace = this.siteAt(call.from);
     return call.sitePlace;
   }
+  siteAt(code) {
+    this.sites = this.sites || new Map();
+    let p = this.sites.get(code);
+    if (!p) this.sites.set(code, p = code ? this.place(code) : NOWHERE);
+    return p;
+  }
+  // The call in which event i happened. For a step that only calls a function: the caller.
+  callAt(i) { return this.rec.kind[i] === ENTER && this.stepOf[i] >= 0 ? this.steps[this.stepOf[i]].call : this.callOf[i]; }
   nameOf(i) {                                                  // the name in the source at event i
     const p = this.places[this.rec.where[i]];
     if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
@@ -86,7 +95,16 @@ class Journey {
       }
       if (k === BLOCK && i + 1 < n && kind[i + 1] === ENTER && this.places[where[i + 1]].die === place.die) continue;      // reported just before its function begins
       if (k === ENTER) {
-        const up = stack[stack.length - 1], call = {
+        const up = stack[stack.length - 1];
+        if (up && up.own && addr[i]) {          // put(&words, "one", 1): this line reads nothing, so it has no step yet
+          const site = this.siteAt(addr[i]), now = this.steps[up.step];
+          if (site.own && site.line && site.die === up.die && (!now || now.line !== site.line || now.file !== site.file)) {
+            this.stepOf[i] = up.step = this.steps.length;
+            this.steps.push({ event: i, call: up.id, file: site.file, line: site.line, back: up.back, freed: 0 });
+            up.back = -1;
+          }
+        }
+        const call = {
           id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
           at: i, end: -1, frame: r.number(i), depth: stack.length, by: up ? up.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
         };
@@ -271,6 +289,7 @@ class Journey {
   endOf(n) {
     const { kind, thread, n: count } = this.rec;
     let i = this.steps[n].event;
+    if (kind[i] === ENTER) return i - 1;
     while (i + 1 < count && !(!thread[i + 1] && (kind[i + 1] === ENTER || kind[i + 1] === LEAVE || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
     return i;
   }
@@ -382,12 +401,13 @@ class Journey {
 
   // All events of step n, without those of the functions that it called.
   eventsOf(n) {
-    const s = this.steps[n], out = [], stop = n + 1;
-    void stop;
+    const s = this.steps[n], out = [];
     for (let i = s.event, end = this.callEnd(s.call); i <= end; i++) {
-      if (this.stepOf[i] === n) out.push(i);
+      const enter = this.rec.kind[i] === ENTER && !this.rec.thread[i] && this.callOf[i] !== s.call;
+      if (enter && this.stepOf[i] > n && this.steps[this.stepOf[i]].call === s.call) break;
+      if (this.stepOf[i] === n && !enter) out.push(i);
       else if (this.stepOf[i] > n && this.callOf[i] === s.call) break;
-      else if (this.rec.kind[i] === ENTER && !this.rec.thread[i] && this.callOf[i] !== s.call) { const c = this.calls[this.callOf[i]]; if (c.end < 0) break; i = c.end; }
+      else if (enter) { const c = this.calls[this.callOf[i]]; if (c.end < 0) break; i = c.end; }
     }
     return out;
   }

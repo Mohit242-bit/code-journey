@@ -206,8 +206,8 @@ class Trail {
   // Why was this line reached? The check around it. And if a value was set early and the function then ended early: the line where it ended.
   reason(i) {
     const { j, r } = this, out = this.decided(i);
-    if (i < 0 || j.callOf[i] < 0) return out;
-    const call = j.calls[j.callOf[i]], last = call.end >= 0 ? call.last : -1;
+    if (i < 0 || j.callAt(i) < 0) return out;
+    const call = j.calls[j.callAt(i)], last = call.end >= 0 ? call.last : -1;
     if (r.kind[i] === STORE && last >= 0 && j.steps[last].line !== j.at(i).line) {
       let q = last;                                            // the last line with "return", before the end of the function
       while (q > call.first && !(j.steps[q].call === call.id && /\breturn\b/.test(source.line(j.steps[q].file, j.steps[q].line)))) q--;
@@ -260,7 +260,7 @@ class Trail {
         if (u.event !== undefined && way.length) for (const c of this.couldChange(way[0].event, u.event, j.nameOf(u.event))) { add(c); queue.push({ event: c.event, far: x.far + 1.5 }); }
       }
       const at = j.at(x.event), checks = this.decided(x.event);
-      for (const k of this.guards(at.file, at.line).slice(0, 3)) if (!checks.some(d => d.place.line === k)) { const event = this.lastEventOn(j.callOf[x.event], at.file, k, x.event); if (event >= 0) checks.push({ event, kind: 'decided', made: false, place: { file: at.file, line: k } }); }
+      for (const k of this.guards(at.file, at.line).slice(0, 3)) if (!checks.some(d => d.place.line === k)) { const event = this.lastEventOn(j.callAt(x.event), at.file, k, x.event); if (event >= 0) checks.push({ event, kind: 'decided', made: false, place: { file: at.file, line: k } }); }
       checks.forEach((d, q) => { add(d); if (d.event >= 0) queue.push({ event: d.event, far: x.far + 1.5 + q }); });
     }
     return out;
@@ -283,10 +283,10 @@ class Trail {
     }
     if (!out.length) { const g = this.guards(at.file, at.line)[0]; if (g) out.push(g); }
     if (!out.length) {
-      const done = j.loops.filter(l => l.call === j.callOf[i] && j.steps[l.rounds[l.rounds.length - 1]].event < i && l.line !== at.line);
+      const done = j.loops.filter(l => l.call === j.callAt(i) && j.steps[l.rounds[l.rounds.length - 1]].event < i && l.line !== at.line);
       if (done.length) out.push(done[done.length - 1].line);
     }
-    return out.map(k => ({ event: this.lastEventOn(j.callOf[i], at.file, k, i), kind: 'decided', made: false, place: { file: at.file, line: k } }));
+    return out.map(k => ({ event: this.lastEventOn(j.callAt(i), at.file, k, i), kind: 'decided', made: false, place: { file: at.file, line: k } }));
   }
   // Checks above this line that could have left the function or the round before we came here: if (x) return;
   guards(file, line) {

@@ -97,10 +97,16 @@ class Picture {
       return isSecret(name, t.text) ? { text: '•••••• (hidden)', kind: 'text' } : { text: quote(t.text, t.open && all > 80), kind: 'text' };
     }
     if (depth > 2) return { text: `[${n}]`, kind: 'plain' };
+    const dims = lengths(type);
+    if (dims.length > 1 && dims[0]) {                          // a table: a list of rows
+      const row = all / dims[0], rows = Array.from({ length: Math.min(dims[0], 3) }, (_, i) => this.row(addr + i * row, item, dims.slice(1).reduce((a, b) => a * b, 1), name).slice(0, 4).map(x => (x.kind === 'unset' ? '–' : x.text)));
+      return { text: `[${rows.map(r => `[${r.join(', ')}${row / size > 4 ? ', …' : ''}]`).join(', ')}${dims[0] > 3 ? ', …' : ''}]`, kind: 'plain' };
+    }
     const shown = Array.from({ length: Math.min(n, 5) }, (_, i) => this.value(addr + i * size, item, name, depth + 1));
     if (shown.length && shown.every(x => x.kind === 'unset')) return { text: 'not set yet', kind: 'unset' };
     return { text: `[${shown.map(x => (x.kind === 'unset' ? '–' : x.text)).join(', ')}${n > 5 ? ', …' : ''}]`, kind: 'plain' };
   }
+  row(addr, item, count, name) { const size = sizeOf(item); return Array.from({ length: Math.min(count, 16) }, (_, i) => ({ name: String(i), addr: addr + i * size, size, isNew: this.isNew(addr + i * size, size), ...this.value(addr + i * size, item, name, 1) })); }
   struct(addr, type, name, depth) {
     if (depth > 2) return { text: `{${nameOf(type)}}`, kind: 'plain' };
     const f = this.fields(addr, type, depth + 1);
@@ -141,6 +147,7 @@ class Picture {
     const { j } = this;
     if (k) return this.open[k - 1].from ? this.open[k - 1].from - j.rec.base - 1 : 0;
     let e = this.end;
+    if (j.rec.kind[j.steps[this.n].event] === 4) return j.rec.addr[j.steps[this.n].event] - j.rec.base - 1;          // the step only calls a function
     while (e > j.steps[this.n].event && !(j.stepOf[e] === this.n && j.places[j.rec.where[e]].line)) e--;
     return j.rec.codes[j.rec.where[e]] - j.rec.base - 1;
   }
@@ -194,16 +201,17 @@ class Picture {
     for (const v of this.varsOf(c, this.codeOf(0))) if (v.type.tag === 'base' && v.size >= 2 && v.size <= 8) { const x = this.value(v.addr, v.type); if (x.kind === 'plain' && /^-?\d+$/.test(x.text)) out.set(v.name, Number(x.text)); }
     return out;
   }
-  boxes(names, addr, item, count, ints, size) {
+  boxes(names, addr, item, count, ints, size, whole) {
     const marks = {}, text = ints ? functionText(this.open[0]) : '';
     if (ints) for (const m of text.matchAll(/\b(\w+)\s*\[([^[\]]+)\]/g)) {
       const at = names.includes(m[1]) || this.pointsTo(m[1], addr) ? calculate(m[2], ints) : null;
       if (at !== null && at >= 0 && at < count && /[A-Za-z_]/.test(m[2])) { const l = marks[at] = marks[at] || []; if (!l.includes(m[2].trim())) l.push(m[2].trim()); }
     }
-    const hot = Object.keys(marks).map(Number), from = hot.length && Math.min(...hot) >= BOXES ? Math.max(0, Math.min(...hot) - 5) : 0, cells = [];
-    for (let i = from; i < Math.min(count, from + BOXES); i++) { const at = addr + i * size, v = item.tag === 'array' ? this.list(at, item, names[0], 1) : this.value(at, item, names[0], 1); cells.push({ i, text: v.text, kind: v.kind, addr: at, size, isNew: this.isNew(at, size), marks: marks[i] || [] }); }
+    const rowsOf = whole && whole.tag === 'array' && lengths(whole).length > 1 ? size / sizeOf(item) : 0, hot = Object.keys(marks).map(Number), from = hot.length && Math.min(...hot) >= BOXES ? Math.max(0, Math.min(...hot) - 5) : 0, cells = [];
+    for (let i = from; i < Math.min(count, from + BOXES); i++) { const at = addr + i * size, v = rowsOf ? { text: '', kind: 'plain' } : this.value(at, item, names[0], 1); cells.push({ i, text: v.text, kind: v.kind, addr: at, size, isNew: this.isNew(at, size), marks: marks[i] || [] }); }
     let table = null;
-    if (item.tag === 'struct' && members(item).length <= 6) table = { columns: members(item).map(m => m.name || ''), rows: cells.map(c => this.fields(c.addr, item, 1).map(f => ({ text: f.text, kind: f.kind, isNew: f.isNew, addr: f.addr, size: f.size }))) };
+    if (rowsOf) table = { columns: Array.from({ length: Math.min(rowsOf, 16) }, (_, i) => String(i)), more: Math.max(0, rowsOf - 16), rows: cells.map(c => this.row(c.addr, item, rowsOf, names[0])) };
+    else if (item.tag === 'struct' && members(item).length <= 6) table = { columns: members(item).map(m => m.name || ''), more: 0, rows: cells.map(c => this.fields(c.addr, item, 1).map(f => ({ text: f.text, kind: f.kind, isNew: f.isNew, addr: f.addr, size: f.size }))) };
     return { names, addr, count, from, cells, table };
   }
   pointsTo(name, addr) {

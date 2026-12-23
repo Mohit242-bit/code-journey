@@ -260,6 +260,9 @@ class Story {
       if (this.startsOnly(n)) return out;
     }
     const at = out.length, text = this.text(n).trim(), writes = this.writes(n), calls = this.callsOf(n).filter(c => c.own), c = this.check(n), prints = this.prints(n);
+    // if (x) y = 3; on one line: first the check, then what happened
+    const later = c && c.s.kind !== 'for' && c.s.kind !== 'while' && writes.concat(prints.out ? [{ event: j.eventsOf(n).at(-1) }] : []).some(w => { const p = j.places[j.rec.where[w.event]]; return p.file === s.file && (inside(c.s.body, position(p.file, p.line, p.col)) || inside(c.s.other, position(p.file, p.line, p.col))); });
+    if (later && !calls.length) this.tellCheck(say, c, n, picture);
     for (const w of writes.slice(0, 3)) this.tellWrite(say, w, n, old, picture);
     if (writes.length > 3) say(`${writes.length - 3} more values changed.`);
     if (prints.out) say('It prints ', code(short(quote(prints.out), 90)), '.');
@@ -268,7 +271,7 @@ class Story {
     if (calls.length && !(c && c.ok !== null && c.to >= 0 && !c.loop && c.s.kind === 'if' && !/\(/.test(textOf(c.s, c.s.cond)))) {
       const k = calls[0], args = this.argsOf(k, picture);
       say('It calls ', code(k.fn), ...(args.length ? [' with ', ...list(args.slice(0, 4).map(a => code(pair(a))))] : []), calls.length > 1 ? `, and then ${calls.length === 2 ? code(calls[1].fn)[1] : calls.length - 1 + ' more'}.` : '.');
-    } else if (c) this.tellCheck(say, c, n, picture);
+    } else if (c && !(later && !calls.length)) this.tellCheck(say, c, n, picture);
     if (out.length > at) return out;
     const m = /\breturn\b\s*(.*?)\s*;/.exec(text);
     if (m) { const v = this.resultOf(call, picture), up = call.parent >= 0 ? j.calls[call.parent] : null; if (call.end >= 0 && !call.left && (this.next[n] < 0 || v)) say(code(call.fn), ...(m[1] && v ? [' gives back ', code(plainPointer(v.text))] : [' ends']), ...(up && up.own ? [', and we go back to ', code(up.fn), '.'] : ['.'])); if (out.length > at) return out; }
@@ -301,6 +304,7 @@ class Story {
     let v = null;
     if (r.kind[w.event] === COPY) { const x = picture.open.length ? j.variableAt(w.addr, picture.stack) : null; if (x && x.addr === w.addr) v = picture.value(x.addr, x.type, x.name); else { const t = picture.memory.text(w.addr, 60); v = t && /^[\x20-\x7e\n\t]+$/.test(t.text) && !isSecret(w.name, t.text) ? { text: quote(t.text, t.open), kind: 'text' } : null; } } else v = this.value(w.event, picture);
     if (!v) { say(code(w.name), ' changes.'); return; }
+    v = { ...v, text: short(v.text, 110) };
     const before = this.isNew(w.name, n) ? null : old.get(w.addr), alloc = this.allocIn(n);
     if (v.kind === 'pointer' && alloc && r.number(w.event) === alloc.addr) { say(code(w.name), ' now points to ', bytes(alloc.size), ' of new memory.'); return; }
     if (v.kind === 'pointer') { say(code(w.name), ' now points to ', code(plainPointer(v.text)), '.'); return; }
@@ -308,7 +312,12 @@ class Story {
     else if (before && before.text === v.text) say(code(w.name), ' stays ', code(v.text), '.');
     else say(code(w.name), ' is now ', code(v.text), '.');
   }
-  isNew(name, n) { const s = this.j.steps[n], c = this.j.calls[s.call]; return !!c.die && variables(c.die).some(v => v.name === name && v.die.line === s.line); }      // the variable begins on this line
+  // Does the variable begin on this line? In "for (int i = 0; …; i++)" it only begins in the first round.
+  isNew(name, n) {
+    const s = this.j.steps[n], c = this.j.calls[s.call];
+    if (!c.die || !variables(c.die).some(v => v.name === name && v.die.line === s.line)) return false;
+    return !this.loopsAt(n).some(l => l.line === s.line && l.rounds[0] < n);
+  }
   allocIn(n) { const { j } = this; for (let e = j.steps[n].event, end = j.endOf(n); e <= end; e++) if (j.rec.kind[e] === ALLOC && !j.rec.thread[e]) return { addr: j.rec.addr[e], size: j.rec.number(e) }; return null; }
 
   tellCheck(say, c, n, picture) {
