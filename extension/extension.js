@@ -49,6 +49,7 @@ class Part {
   async hear(m) {
     const { journey } = this;
     if (m.ready) { if (journey.now) this.send({ open: journey.now.run, at: journey.n }); return; }
+    if (m.shown !== undefined) { journey.seen[this.name] = m.shown; return; }
     if (m.moved) return journey.moved(m.moved, this);
     if (!m.id) return;
     try { this.send({ id: m.id, answer: m.question === 'runs' ? [] : await journey.ask(m.question, m.with, m.run) }); } catch (e) { this.send({ id: m.id, error: e.message }); }
@@ -63,7 +64,7 @@ class Path {
   reset() { this.calls = new Map(); this.groups = new Map(); this.changed.fire(undefined); }
   async getChildren(node) {
     const { journey } = this;
-    if (!journey.now) return [];
+    if (!journey.now || !journey.info || !journey.info.steps) return [];
     if (node && node.group) return this.make(node.ids.slice(0, 2000), node, node.fn);
     const out = [];
     for (const g of await journey.ask('kids', { id: node ? node.id : -1 })) {
@@ -124,7 +125,7 @@ class Runs {
 
 class Journey {
   constructor(context) {
-    this.context = context; this.now = null; this.n = 0; this.step = null; this.lastRoot = null; this.changedFiles = new Set();
+    this.context = context; this.now = null; this.n = 0; this.step = null; this.lastRoot = null; this.changedFiles = new Set(); this.seen = {};
     this.log = vscode.window.createOutputChannel('Code Journey');
     this.engine = new Engine({ allow: c => this.allow(c), news: m => this.news(m) });
     this.parts = [new Part('data', this), new Part('story', this)];
@@ -192,15 +193,14 @@ class Journey {
   // ---------------------------------------------------------------- opening a run
 
   async open(root, run) {
-    this.now = { root, run }; this.lastRoot = root; this.changedFiles.clear();
+    this.info = null; this.now = { root, run }; this.lastRoot = root; this.changedFiles.clear();
     const info = this.info = await this.ask('start');
     const flag = (k, v) => vscode.commands.executeCommand('setContext', 'codeJourney.' + k, v);
     await flag('open', info.steps > 0); await flag('failed', info.stop >= 0);
     this.path.reset(); this.runs.changed.fire(undefined);
     this.n = info.first; this.step = null;
-    this.parts.forEach(p => p.send({ open: run }));
-    await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});
-    await vscode.commands.executeCommand('codeJourney.story.focus').then(undefined, () => {});
+    this.parts.forEach(p => p.send({ open: run, at: info.first }));
+    for (const v of ['path', 'data', 'story']) await vscode.commands.executeCommand(`codeJourney.${v}.focus`).then(undefined, () => {});
     if (info.steps) await this.go(info.first);
     else if (info.card.stopped) { await this.show(info.card.stopped.file, info.card.stopped.line, false); this.paint(); }
     this.status.text = info.steps ? '' : `$(error) ${info.card.why}`; this.status.show();

@@ -13,7 +13,7 @@
 
   // ---------------------------------------------------------------- opening a run
 
-  async function openRun(id, first = -1) {
+  async function openRun(id, first = -1, told = false) {
     stop(); close();
     Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null });
     const info = S.info = await ask('start');
@@ -28,7 +28,7 @@
     $('range').max = info.steps - 1;
     $('error').hidden = info.stop < 0;
     const start = /^#(\d+)$/.exec(location.hash);
-    await go(first >= 0 ? first : start ? Math.min(info.steps - 1, start[1] - 1) : info.first);
+    await go(first >= 0 ? first : start ? Math.min(info.steps - 1, start[1] - 1) : info.first, false, told);
     drawTime(true);
   }
   // The build failed, or there is no recording: show the file and the message.
@@ -46,24 +46,25 @@
   // ---------------------------------------------------------------- moving
 
   let busy = false, wish = null;
-  /** Goes to step n. If many wishes come while one is on the way, only the last one counts. */
-  async function go(n, keepFile) {
+  /** Goes to step n. If many wishes come while one is on the way, only the last one counts.
+   *  told: VS Code told us to go there, so we do not have to tell it back. */
+  async function go(n, keepFile, told) {
     if (!S.info || !S.info.steps || !(n >= 0)) return;
     n = Math.max(0, Math.min(S.info.steps - 1, Math.floor(n)));
-    if (busy) { wish = [n, keepFile]; return; }
+    if (busy) { wish = [n, keepFile, told]; return; }
     busy = true;
     try {
       const run = S.run, x = await ask('step', { n });
-      if (run === S.run) { S.n = n; S.now = x; S.roundsFrom = null; if (!keepFile) S.file = x.file; await draw(); }
+      if (run === S.run) { S.n = n; S.now = x; S.roundsFrom = null; if (!keepFile) S.file = x.file; await draw(told); }
     } finally { busy = false; }
     if (wish) { const w = wish; wish = null; await go(...w); }
   }
-  async function draw() {
+  async function draw(told) {
     const x = S.now;
     drawSentence($('say'), x.say);
     $('count').textContent = `${number(x.n + 1)} / ${number(S.info.steps)}`;
     $('range').value = x.n; $('back').disabled = x.n === 0; $('next').disabled = x.n === S.info.steps - 1;
-    if (code) code.postMessage({ moved: { n: x.n, file: x.file, line: x.line, notes: x.notes, loops: x.loops, call: x.call, way: x.way } }); else history.replaceState(null, '', '#' + (x.n + 1));
+    if (code) { code.postMessage({ shown: x.n }); if (!told && !wish) code.postMessage({ moved: { n: x.n, file: x.file, line: x.line, notes: x.notes, loops: x.loops, call: x.call, way: x.way } }); } else history.replaceState(null, '', '#' + (x.n + 1));
     if (part === 'data') { drawData($('data'), x.data, act); drawWatch(); return drawOutput(); }              // in VS Code every view only draws its own part
     if (part === 'story') { drawTime(); return drawLoop(); }
     if (!S.files.has(S.file)) await loadFile(S.file);
@@ -96,7 +97,7 @@
     const sign = is(c.stopped) && c.status !== 'ok' ? '✕ ' : is(c.born) ? '● ' : '';
     return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.dark.has(i))),
       loop ? h('span', { class: 'pill' }, h('button', { 'aria-label': 'Round before', on: { click: e => { e.stopPropagation(); step(loop.back); } } }, '‹'), loop.done ? `${plural(loop.count, 'round')}, done` : `round ${number(loop.round + 1)}${loop.cut ? '' : ` of ${number(loop.count)}`}`, h('button', { 'aria-label': 'Next round', on: { click: e => { e.stopPropagation(); step(loop.next); } } }, '›')) : null,
-      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? 'it stopped here' : 'look here first') : null);
+      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? 'it stopped here' : 'the compiler stops here') : 'look here first') : null);
   });
   const short = n => (n < 1000 ? n : n < 1e6 ? Math.floor(n / 100) / 10 + 'k' : Math.floor(n / 1e5) / 10 + 'M');
   function drawTabs() {
@@ -297,7 +298,7 @@
   let sized = 0;
   new ResizeObserver(() => { clearTimeout(sized); sized = setTimeout(() => { codeRows.paint(); pathRows.paint(); pathRows2.paint(); if (S.now) { drawData($('data'), S.now.data, act); drawWatch(); drawTime(); } }, 60); }).observe(document.body);
 
-  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.open) openRun(m.open, m.at); else if (m.go !== undefined && m.go !== S.n) step(m.go); });
+  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.open) openRun(m.open, m.at, true); else if (m.go !== undefined) { stop(); go(m.go, false, true); } });
   for (const side of ['left', 'right']) { const x = store.get(side); if (x) document.documentElement.style.setProperty('--' + side, x + 'px'); }
   if (code) {                                                  // VS Code tells us its colours with a class on the page
     const follow = () => theme(/vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark');
