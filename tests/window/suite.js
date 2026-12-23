@@ -48,6 +48,14 @@ exports.run = async () => {
   });
   await check('a healthy program', async () => { await j.start({ line: 'sort.c', cwd: folder }); assert.equal(j.info.card.status, 'ok'); assert.equal(j.n, 0); await run('go', 14); });
   await check('a program that cannot be built', async () => { await j.start({ line: 'broken.c', cwd: folder }); assert.deepEqual(await j.path.getChildren(), []); assert.equal(j.info.card.status, 'build_failed'); assert.equal(j.info.card.stopped.line, 3); });
+  await check('Python: the button at the top, the way of the value, the mouse', async () => {
+    const py = await vscode.workspace.openTextDocument(path.join(folder, 'school.py')); await vscode.window.showTextDocument(py);
+    await j.run(py.uri); assert.equal(j.info.name, 'school.py'); assert.equal(j.info.card.status, 'crash'); assert.equal(j.step.line, 5); assert.equal(j.info.card.born.line, 8);
+    const hover = await vscode.commands.executeCommand('vscode.executeHoverProvider', py.uri, new vscode.Position(4, 11)); assert.match(hover.flatMap(h => h.contents.map(c => c.value)).join('\n'), /total = 0/);
+    const lens = await (async () => { await run('go', (await j.ask('nearest', { name: 'school.py', line: 4, n: 0 })).n); return vscode.commands.executeCommand('vscode.executeCodeLensProvider', py.uri, 20); })(); assert.ok(lens.some(l => /Next round/.test(l.command.title)));
+    const roots = await j.path.getChildren(), kids = await j.path.getChildren(roots[0]); assert.deepEqual(kids.map(k => k.fn), ['average', 'average']);
+    await vscode.window.showTextDocument(doc);
+  });
   await check('a changed file is not painted over', async () => {
     await j.start({ line: 'bill.c milk butter', cwd: folder });
     const e = new vscode.WorkspaceEdit(); e.insert(doc.uri, new vscode.Position(0, 0), '\n'); await vscode.workspace.applyEdit(e);

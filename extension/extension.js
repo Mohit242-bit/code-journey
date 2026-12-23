@@ -11,6 +11,8 @@ const { languageOf, targetOf } = require('../engine/tape/languages');
 
 /** Can this file be started? In C and C++ it needs main(). In Python and the others every file can be started */
 const KNOWN = ['c', 'cpp', 'python', 'javascript', 'java'];
+// Is this typed command about the program in this file? "./bill butter" fits to every C file, "bill.c butter" only to bill.c
+function fits(line, doc, folder) { const { targets } = targetOf(splitWords(line)), files = targets.filter(t => /\.\w+$/.test(t)); return files.length ? files.some(t => path.resolve(folder, t) === doc.uri.fsPath) : /^(c|cpp)$/.test(doc.languageId) === !languageOf(targets); }
 function canStart(doc) { if (/^(c|cpp)$/.test(doc.languageId)) return /\bmain\s*\(/.test(doc.getText()); const l = languageOf([doc.uri.fsPath]); return !!l && (!l.canStart || l.canStart(doc.getText())); }
 
 const VIEWER = path.join(__dirname, '../viewer');
@@ -156,10 +158,10 @@ class Journey {
   async allow(commands) { return (await vscode.window.showWarningMessage('journey.json wants to run these commands. Allow them for this project?', { modal: true, detail: commands.join('\n') }, 'Allow')) === 'Allow'; }
   news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] || m.state }); }
 
-  /** What to run: the last command of this folder, or the C file in the editor. */
+  /** What to run: the last command of this folder if it belongs to this file, or the file in the editor. */
   async run(uri) {
     const editor = vscode.window.activeTextEditor, doc = uri instanceof vscode.Uri ? await vscode.workspace.openTextDocument(uri) : editor && editor.document, folder = this.folderOf(doc), last = this.context.workspaceState.get('last');
-    if (last && last.cwd === folder && (!doc || !canStart(doc) || last.file === doc.uri.fsPath || !last.file)) return this.start(last);
+    if (last && last.cwd === folder && (!doc || !canStart(doc) || last.file === doc.uri.fsPath || (!last.file && fits(last.line, doc, folder)))) return this.start(last);
     if (doc && canStart(doc)) {
       const dir = path.dirname(doc.uri.fsPath), managed = /^(c|cpp)$/.test(doc.languageId) && ['Makefile', 'makefile', 'GNUmakefile', 'CMakeLists.txt', 'journey.json'].some(f => fs.existsSync(path.join(dir, f)) || fs.existsSync(path.join(folder, f)));
       if (!managed) return this.start({ line: path.relative(folder, doc.uri.fsPath), cwd: folder, file: doc.uri.fsPath });
