@@ -1,39 +1,40 @@
 'use strict';
-// Makes the demo page docs/demo: three small programs were recorded, and every answer that the screen can ask for is in one file.
+// Makes the demo page docs/demo: seven small runs in four languages were recorded, and every answer that the screen can ask for is in one file.
 // So the page works on any web server, without the tool.     node docs/make-demo.js
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { follow, openRun } = require('../engine/session');
 const { compare } = require('../engine/compare');
-const { View } = require('../engine/view');
+const { viewOf } = require('../engine/view');
 
 const out = path.join(__dirname, 'demo'), viewer = path.join(__dirname, '../viewer'), work = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-demo-')), cwd = path.join(work, 'shop');
 process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 
 function answers(folder) {
-  const v = new View(openRun(folder)), all = {}, texts = new Map(), list = [];
+  const v = viewOf(openRun(folder)), j = v.j || v.p, all = {}, texts = new Map(), list = [];
   const put = (question, what, x) => { const t = JSON.stringify(x); if (!texts.has(t)) { texts.set(t, list.length); list.push(t); } all[question + JSON.stringify(what)] = texts.get(t); };
   const start = { ...v.ask('start'), folder: '' }, n = start.steps, seen = new Set();
   put('start', {}, start); put('time', {}, v.ask('time', { width: 2000 }));
   for (const f of start.files) put('file', { name: f.name }, v.ask('file', { name: f.name }));
   put('kids', { id: -1 }, v.ask('kids', { id: -1 }));
-  for (const c of v.j.calls) { put('kids', { id: c.id }, v.ask('kids', { id: c.id })); put('label', { id: c.id }, v.ask('labels', { ids: [c.id] })[0]); }
-  for (const l of v.j.loops) for (let from = 0; from <= v.story.count(l); from += 40) put('rounds', { id: l.id, from }, v.ask('rounds', { id: l.id, from, count: 40 }));
+  for (const c of j.calls) { put('kids', { id: c.id }, v.ask('kids', { id: c.id })); put('label', { id: c.id }, v.ask('labels', { ids: [c.id] })[0]); }
+  for (const l of j.loops) for (let from = 0; from <= (v.j ? v.story.count(l) : l.rounds.length); from += 40) put('rounds', { id: l.id, from }, v.ask('rounds', { id: l.id, from, count: 40 }));
   for (let k = 0; k < n; k++) {
     const s = v.ask('step', { n: k });
     put('step', { n: k }, s);
     const look = x => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(look); if (x.addr && x.size) { const id = `${k}:${x.addr}:${x.size}`; if (!seen.has(id)) { seen.add(id); for (const q of ['who', 'history']) try { put(q, { addr: x.addr, size: x.size, n: k }, v.ask(q, { addr: x.addr, size: x.size, n: k })); } catch { /* the screen does not ask this */ } } } Object.values(x).forEach(look); };
     look(s.data);
   }
-  return { all, list, steps: v.j.steps.map(s => [v.short(s.file), s.line]) };
+  return { all, list, steps: j.steps.map(s => [v.short(s.file), s.line]) };
 }
 
 (async () => {
   fs.cpSync(path.join(__dirname, 'examples'), cwd, { recursive: true });
   const crash = await follow({ targets: ['bill.c'], args: ['milk', 'butter'], cwd, input: '' }), sort = await follow({ targets: ['sort.c'], cwd, input: '' }), tree = await follow({ targets: ['tree.c'], cwd, input: '' });
+  const [python, script, java] = await Promise.all([follow({ targets: ['school.py'], cwd, input: '' }), follow({ targets: ['basket.js'], cwd, input: '', expected: '6' }), follow({ targets: ['Phones.java'], cwd, input: '' })]);
   const both = await compare({ mode: 'inputs', targets: ['bill.c'], cwd, good: ['bread'], bad: ['butter'] });
-  const show = [[crash.folder, 'A crash'], [sort.folder, 'Sorting, no error'], [tree.folder, 'A tree'], [both.b.folder, 'Compare two inputs']], data = {};
+  const show = [[crash.folder, 'C: a crash'], [python.folder, 'Python: a crash'], [script.folder, 'JavaScript: a wrong result'], [java.folder, 'Java: a crash'], [sort.folder, 'C: sorting, no error'], [tree.folder, 'C: a tree'], [both.b.folder, 'C: compare two inputs']], data = {};
   for (const f of [...show.map(x => x[0]), both.a.folder]) data[path.basename(f)] = answers(f);
   const about = f => { const r = JSON.parse(fs.readFileSync(path.join(f, 'run.json'), 'utf8')), c = JSON.parse(fs.readFileSync(path.join(f, 'card.json'), 'utf8')); return { id: path.basename(f), name: r.name, args: r.args, date: r.date, status: c.status, why: c.why || '' }; };
   fs.mkdirSync(out, { recursive: true });

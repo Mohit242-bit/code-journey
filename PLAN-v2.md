@@ -2,6 +2,8 @@
 
 Written on 23 December 2026. This is the **main plan** since 23 December 2026 ("continue with all work"). Your first plan, `PLAN.md`, is unchanged (its two appendices are still used, see 4.8).
 
+**New since then (you asked for all languages):** C++, Python, JavaScript and Java work on the same screen. See "Phase 6 and 8" below for how each one is built and how good it is. Phase 5 (servers, Redis, very long programs) is still open.
+
 **Where we are (23 December 2026):** Phases 0 to 4 are built and tested, except the parts that need you: the name, Redis/cJSON/Lua (downloads), the speed test with friends, the video, and publishing.
 
 **What I changed while building, and why:**
@@ -488,7 +490,18 @@ One phase at a time. After each one I stop and wait for your "yes".
 **Do:** light recording, "look closer", servers (start, send one request, stop), search in the path, only own folders recorded.
 **Done when:** it works on Redis and on one project that we have never seen before. Write down what fails.
 
-### Phase 6. Python
+### Phase 6. Python: built, and JavaScript, Java and C++ too
+
+| Language | Recorder | First try on 10 new programs | All small programs |
+|---|---|---|---|
+| Python | changes the program in memory while it is loaded (not `sys.monitoring`: that shows lines, but not the values inside a line) | 7 of 10 | 48 of 71 first, 1 missed |
+| JavaScript | the same way, with our own reader of the language | 7 of 10 | 73 of 90 first, 2 missed |
+| Java | a changed copy, compiled with the compiler of Java itself | 7 of 10 | 63 of 82 first, 4 missed |
+| C++ | the C recorder, plus names, containers and exceptions of C++ | not measured again | 16 of 28 first, 5 missed |
+
+Three languages share one engine (`engine/tape/`). A new language needs only a recorder and a file with its words.
+
+The first plan for this phase was:
 
 **Do:** a recorder with `sys.monitoring` (Python 3.12 or newer) that answers the same questions as in part 7. The screen stays the same.
 **Done when:** at least 7 of 8 Python programs give the right line. Most people who may like this project use Python, so this step matters for downloads.
@@ -499,7 +512,7 @@ One phase at a time. After each one I stop and wait for your "yes".
 
 ### Phase 8. More
 
-C++, Mac, ARM, then JavaScript or Java. One at a time.
+Mac, ARM, TypeScript, Go. One at a time. (C++, JavaScript and Java are done, see phase 6.)
 
 ### How we test honestly
 

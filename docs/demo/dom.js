@@ -36,21 +36,47 @@ class Rows {
   }
 }
 
-const KEYS = new Set('if else for while do return switch case break continue goto struct union enum static const sizeof typedef extern inline volatile register int char long short void double float unsigned signed bool _Bool NULL true false default'.split(' '));
-// Colours a line of C. `open`: does the line begin inside a comment?
-function paint(text, open) {
-  const out = [], put = (c, t) => out.push(c ? h('span', { class: c }, t) : t);
-  let p = 0;
-  if (open) { const e = text.indexOf('*/'); if (e < 0) return [h('span', { class: 'c' }, text)]; put('c', text.slice(0, e + 2)); p = e + 2; }
-  const r = /("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\/\*.*?(?:\*\/|$)|\/\/.*|^\s*#\s*\w+)|\b(\d[\w.]*)\b|([A-Za-z_]\w*)/g;
-  r.lastIndex = p;
-  for (let m; (m = r.exec(text));) {
-    if (m.index > p) put('', text.slice(p, m.index));
-    p = r.lastIndex;
-    if (m[1]) put('s', m[0]); else if (m[2]) put('c', m[0]); else if (m[3]) put('n', m[0]); else if (KEYS.has(m[4])) put('k', m[0]); else out.push(h('span', { class: text[p] === '(' ? 'f' : 'id' }, m[0]));
+// How the code of a language looks: its own words, its comments, and texts that go over many lines
+const C_WORDS = 'if else for while do return switch case break continue goto struct union enum static const sizeof typedef extern inline volatile register int char long short void double float unsigned signed bool _Bool NULL true false default', JAVA_WORDS = 'abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new null package private protected public record return sealed short static super switch synchronized this throw throws transient true false try var void volatile while yield permits';
+const look = (words, line, long) => ({ words: new Set(words.split(' ')), line, long });
+const LOOKS = [
+  [/\.(cc|cpp|cxx|c\+\+|C|hh|hpp|hxx)$/, look(C_WORDS + ' class public private protected virtual override final template typename namespace using new delete this auto nullptr try catch throw constexpr explicit friend mutable noexcept operator', '//', { '/*': '*/' })],
+  [/\.pyw?$/, look('False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield self', '#', { '"""': '"""', "'''": "'''" })],
+  [/\.[cm]?js$/, look('async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield', '//', { '/*': '*/', '`': '`' })],
+  [/\.java$/, look(JAVA_WORDS, '//', { '/*': '*/', '"""': '"""' })],
+  [/./, look(C_WORDS, '//', { '/*': '*/' })],
+];
+const lookOf = file => LOOKS.find(([ending]) => ending.test(file || '.c'))[1];
+let NOTHING = 'NULL';                                           // how the language of this run writes "no object"
+
+const TOKEN = /("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|(?<=(?:^|[=(,:!&|?{}[;]|return)\s*)\/(?![*/])(?:[^\\/[]|\\.|\[(?:[^\]\\]|\\.)*\])+\/[a-z]*)|(\d[\w.]*)|([\p{L}_$][\p{L}\p{N}_$]*)/yu;
+/** Cuts one line into [colour, text]. open: the sign that ends the comment or the text in which this line begins, or ''. Gives back the same for the next line. */
+function cutLine(text, look, open, put) {
+  let p = 0, plain = 0;
+  const end = () => { if (p > plain) put('', text.slice(plain, p)); };
+  while (p < text.length || open) {
+    if (open) {
+      const e = text.indexOf(open, p), to = e < 0 ? text.length : e + open.length;
+      if (to > p) put(open === '*/' ? 'c' : 's', text.slice(p, to));
+      p = plain = to;
+      if (e < 0) return open;
+      open = '';
+      continue;
+    }
+    const long = Object.keys(look.long).find(k => text.startsWith(k, p));
+    if (long) { end(); const e = text.indexOf(look.long[long], p + long.length), to = e < 0 ? text.length : e + look.long[long].length; put(long === '/*' ? 'c' : 's', text.slice(p, to)); p = plain = to; if (e < 0) return look.long[long]; continue; }
+    if (text.startsWith(look.line, p)) { end(); put('c', text.slice(p)); return ''; }
+    if (text[p] === '#' && look.line === '//' && !text.slice(0, p).trim()) { const m = /#\s*\w+/.exec(text.slice(p)); if (m) { end(); put('c', m[0]); p = plain = p + m[0].length; continue; } }
+    TOKEN.lastIndex = p;
+    const m = TOKEN.exec(text);
+    if (!m) { p++; continue; }
+    end();
+    p = plain = TOKEN.lastIndex;
+    put(m[1] ? 's' : m[2] ? 'n' : look.words.has(m[3]) ? 'k' : text[p] === '(' ? 'f' : 'id', m[0]);
   }
-  if (p < text.length) put('', text.slice(p));
-  return out;
+  end();
+  return '';
 }
-// Which lines begin inside a comment?
-function comments(lines) { const out = new Set(); let open = false; lines.forEach((t, i) => { if (open) out.add(i); const bare = t.replace(/"(?:[^"\\]|\\.)*"/g, '""'); let p = 0; for (;;) { if (open) { const e = bare.indexOf('*/', p); if (e < 0) break; open = false; p = e + 2; } else { const a = bare.indexOf('/*', p), l = bare.indexOf('//', p); if (a < 0 || (l >= 0 && l < a)) break; open = true; p = a + 2; } } }); return out; }
+const paint = (text, look, open) => { const out = []; cutLine(text, look, open || '', (c, t) => out.push(c ? h('span', { class: c }, t) : t)); return out; };
+/** Which lines begin inside a comment or a long text? line -> the sign that ends it */
+function comments(lines, look) { const out = new Map(); let open = ''; lines.forEach((t, i) => { if (open) out.set(i, open); open = cutLine(t, look, open, () => {}); }); return out; }
