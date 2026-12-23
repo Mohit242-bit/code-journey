@@ -66,7 +66,7 @@ test('how is a project built?', () => {
   assert.equal(detect(['./bill'], write({ 'CMakeLists.txt': '' })).kind, 'cmake');
   const plain = write({ 'bill.c': 'int main(void) {}', 'list.c': 'int f;', 'other.c': 'int main(void) {}' });
   assert.deepEqual(detect(['./bill'], plain).files.map(f => path.basename(f)), ['bill.c', 'list.c']);
-  assert.throws(() => detect(['x.py'], plain), /There is no program x.py/);
+  assert.throws(() => detect(['x.py'], plain), /There is no file x.py/);
   assert.throws(() => detect(['./nothing'], write({ 'a.txt': '' })), /There is no program ..nothing/);
 });
 

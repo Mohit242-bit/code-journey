@@ -43,7 +43,7 @@ function printCard(card, { cwd, journey, output, brief }) {
       for (const x of list) out.push(`    ${c.blue(at(x).padEnd(wide))}  ${cut(clean(x.text), 48).padEnd(48)}  ${c.dim(clean(x.why || ''))}`);
       if (card.more.length > 6) out.push(c.dim(`    and ${card.more.length - 6} more: cj open`));
     }
-    if (card.trail === 'lost') out.push('', c.yellow('  I lost the trail here. I do not know where this value came from.'), c.dim('  Compare can help: cj compare --good <input that works> --bad <this input> <program>'));
+    if (card.trail === 'lost') out.push('', c.yellow('  I lost the trail here. I do not know where this value came from.'), ...(card.language ? [] : [c.dim('  Compare can help: cj compare --good <input that works> --bad <this input> <program>')]));
     if (card.status === 'build_failed' && output) out.push('', ...clean(output).split('\n').slice(0, 25).map(l => c.dim('  ' + l)));
   }
   // In simple words, for people who see this for the first time

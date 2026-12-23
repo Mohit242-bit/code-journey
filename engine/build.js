@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync, execFileSync } = require('child_process');
+const { LANGUAGES, languageOf, rootOf } = require('./tape/languages');
 
 const WRAPPER = path.resolve(__dirname, '../recorder/cj-cc'), WRAPPER_PLUS = path.resolve(__dirname, '../recorder/cj-c++'), RECORDER = ['cj-c++', 'plus.h', 'recorder.c', 'library.def', 'recorder-plus.cc', 'library-plus.def'].map(f => path.join(path.dirname(WRAPPER), f));
 const SOURCE = /\.(?:c|cc|cpp|cxx|c\+\+|C)$/, PLUS = /\.(?:cc|cpp|cxx|c\+\+|C)$/;             // files with C or C++, and only those with C++
@@ -74,7 +75,9 @@ function ownFolder(root) {
  *  @param {string[]} targets  "./bill", or one or more .c files and options for the compiler, for example -lcurl */
 function detect(targets, cwd = process.cwd()) {
   const files = targets.filter(t => SOURCE.test(t)).map(t => path.resolve(cwd, t));
-  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift)$/.test(t))) throw new BuildError('I cannot follow this language yet. I know C and C++.');
+  const language = languageOf(targets);
+  if (language) return tapeProject(language, targets, cwd);
+  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift|php|ts|tsx|jsx)$/.test(t))) throw new BuildError(`I cannot follow this language yet. I know C, C++ and ${Object.values(LANGUAGES).map(l => l.name).join(', ')}.`);
   if (files.length) {
     for (const f of files) if (!exists(f)) throw new BuildError(`There is no file ${path.relative(cwd, f)}${near(f)}`);
     const root = path.dirname(files[0]);
@@ -112,6 +115,16 @@ function detect(targets, cwd = process.cwd()) {
   if (!main) throw new BuildError(`I do not know how to build ${path.basename(program)}. Give me the .c file (cj run bill.c), or write a journey.json with "build" and "run".`);
   const all = [main, ...beside.filter(f => f !== main && PLUS.test(f) === PLUS.test(main) && !hasMain(f))].map(f => path.join(start, f)), plus = PLUS.test(main);
   return { kind: 'files', root: start, files: all, plus, program, commands: [`${plus ? 'c++' : 'cc'} ${all.map(f => path.basename(f)).join(' ')}`] };
+}
+// main.py: nothing is built. The program is started with a recorder of its own.
+function tapeProject(language, targets, cwd) {
+  const file = (language.fileOf && language.fileOf(targets, cwd)) || path.resolve(cwd, targets.find(t => language.files.test(t)));
+  if (!exists(file)) throw new BuildError(`There is no file ${path.relative(cwd, file)}${near(file)}`);
+  const root = rootOf(file, language.signs), tool = language.find(root);
+  if (!tool) throw new BuildError(language.missing);
+  let settings;
+  try { settings = JSON.parse(fs.readFileSync(path.join(root, 'journey.json'), 'utf8')); } catch { settings = {}; }
+  return { kind: 'script', language: language.id, name: language.name, root, files: [file], target: [file], tool, settings, shown: path.relative(root, file), program: file, commands: [], ...(language.project ? language.project(file, root, targets, cwd) : {}) };
 }
 const isFolder = f => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
 const hasMainIn = f => { try { return /\bmain\s*\(/.test(fs.readFileSync(f, 'utf8')); } catch { return false; } };

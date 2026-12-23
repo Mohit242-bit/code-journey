@@ -40,6 +40,7 @@ async function follow(o) {
 async function work(o, made) {
   const cwd = o.cwd || process.cwd(), state = o.onState || (() => {}), project = detect(o.targets, cwd), settings = project.settings || {};
   if (project.kind === 'own') await askOnce(project, o.allow);
+  if (project.language) return tape(o, project, cwd, made);
   const old = o.version ? o.version(project) : null, how = old ? { source: old.source, folder: old.folder } : {};
   if (old) project.top = old.top;
   const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = made.folder = newFolder(home);
@@ -118,6 +119,21 @@ async function work(o, made) {
   save(folder, about, card, journey);
   forgetOld(home);
   return { card, folder, project, about, result, journey };
+}
+
+// Python and other languages with objects: they have a recorder of their own, see engine/tape
+async function tape(o, project, cwd, made) {
+  const { followTape, textsOf } = require('./tape/session');
+  if (o.version) throw new BuildError(`I cannot compare two versions of a ${project.name} program yet. This works for C and C++.`);
+  const home = ownFolder(project.root), folder = made.folder = newFolder(home), args = o.args && o.args.length ? o.args : project.args || [];
+  const about = { version: 1, name: project.shown, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), hide: project.settings && project.settings.hide, expected: o.expected };
+  const r = await followTape(o, project, about, folder);
+  if (!r.card) throw new BuildError(`The program could not start.`, r.result.stderr);
+  if (r.output) fs.writeFileSync(path.join(folder, 'build.txt'), r.output, { mode: 0o600 });
+  const file = r.card.stopped && r.card.stopped.file;
+  write(folder, about, r.card, r.journey ? textsOf(r.journey) : file ? { [file]: source.lines(file).join('\n') } : {});
+  forgetOld(home);
+  return { ...r, folder, project, about };
 }
 
 // The libraries of the project that the program used: we keep them too, because the next build changes them.
@@ -209,11 +225,14 @@ function newFolder(home) {
   }
 }
 function save(folder, about, card, journey) {
-  const sources = {}, texts = {};
-  for (const f of journey ? journey.files : card.stopped ? [card.stopped.file] : []) { const t = source.lines(f).join('\n'); texts[f] = t; sources[f] = crypto.createHash('sha256').update(t).digest('hex').slice(0, 16); }
-  card.input = about.args; card.sources = sources;
-  const write = (name, x) => fs.writeFileSync(path.join(folder, name), JSON.stringify(x, null, 1), { mode: 0o600 });
-  write('sources.json', texts); write('card.json', card); write('run.json', about);
+  const texts = {};
+  for (const f of journey ? journey.files : card.stopped ? [card.stopped.file] : []) texts[f] = source.lines(f).join('\n');
+  write(folder, about, card, texts);
+}
+function write(folder, about, card, texts) {
+  card.input = about.args; card.sources = Object.fromEntries(Object.entries(texts).map(([f, t]) => [f, crypto.createHash('sha256').update(t).digest('hex').slice(0, 16)]));
+  const put = (name, x) => fs.writeFileSync(path.join(folder, name), JSON.stringify(x, null, 1), { mode: 0o600 });
+  put('sources.json', texts); put('card.json', card); put('run.json', about);
 }
 /** All saved runs of a project, the newest first. */
 function savedRuns(root) {
@@ -238,10 +257,11 @@ function forgetOld(home) {
 function openRun(folder) {
   const read = n => JSON.parse(fs.readFileSync(path.join(folder, n), 'utf8')), about = read('run.json'), card = read('card.json'), sources = read('sources.json');
   source.remember(sources);                                    // show the code as it was in this run, even if it was changed later
+  const text = n => (fs.existsSync(path.join(folder, n)) ? fs.readFileSync(path.join(folder, n), 'utf8') : '');
+  if (about.language) { const { read: play } = require('./tape/session'); useNames(about.hide); return { about, card, sources, journey: card.status === 'build_failed' || !fs.existsSync(path.join(folder, 'run.tape')) ? null : play(folder, about.language), folder, stderr: text('err.txt'), build: text('build.txt'), stdout: text('out.txt') }; }
   const recording = path.join(folder, 'run.rec');
   const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { root: about.root, modules: about.modules, own: ownFiles(about.root, about) });
   useNames(about.hide);
-  const text = n => (fs.existsSync(path.join(folder, n)) ? fs.readFileSync(path.join(folder, n), 'utf8') : '');
   return { about, card, sources, journey, folder, stderr: text('err.txt'), build: text('build.txt'), stdout: text('out.txt') };
 }
 

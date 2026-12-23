@@ -20,6 +20,11 @@ function waitsForInput(pid) {
   try { return /^0 0x0 /.test(fs.readFileSync(`/proc/${pid}/syscall`, 'utf8')); } catch { return false; }
 }
 
+/** In MB */
+function usedMemory(pid) {
+  try { return Number(fs.readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]) * 4096 / 2 ** 20; } catch { return 0; }
+}
+
 /** The program can start other processes. We know them by their environment: it names the file of this run. */
 function family(recording) {
   const out = [], mark = Buffer.from(`CJ_FILE=${recording}\0`);
@@ -40,6 +45,7 @@ function family(recording) {
  * @param {number} [o.seconds]        stop after this time
  * @param {number} [o.events]         how many events to keep
  * @param {number} [o.memory]         stop if the program uses more than so many MB
+ * @param {boolean} [o.watch]         look at its memory from outside (a program in C watches itself)
  * @param {boolean} [o.first]         keep the beginning of the run, not the end
  * @param {object} [o.env]
  * @param {(text: string, isError: boolean) => void} [o.onOutput]
@@ -54,7 +60,7 @@ function run(o) {
 
   return new Promise((resolve, reject) => {
     const started = Date.now(), out = [], err = [];
-    let kept = 0, timedOut = false, waiting = false, asleep = 0, busy = 0, stopping = false, byHand = false;
+    let tooMuch = 0, kept = 0, timedOut = false, waiting = false, asleep = 0, busy = 0, stopping = false, byHand = false;
     const typed = [], person = o.terminal || o.stream;
     const child = spawn(o.program, o.args || [], { cwd: o.cwd, env, argv0: o.name || o.program, stdio: [o.terminal ? 'inherit' : 'pipe', 'pipe', 'pipe'] });
     const noise = /^AddressSanitizer:DEADLYSIGNAL\n?/gm;        // the checks say this on their own. It is not from the program
@@ -71,9 +77,10 @@ function run(o) {
     if (o.onStart) o.onStart(() => { if (!stopping) { byHand = true; if (asleep) waiting = true; else timedOut = true; stop(); } });
 
     // The clock only runs while the program works, not while it waits for a person.
-    const limit = (o.seconds || 10) * 1000, tick = 50;
+    const limit = (o.seconds || 10) * 1000, tick = 50, most = o.memory || (o.watch ? mostMemory() : 0);
     const clock = setInterval(() => {
       if (stopping) return;
+      if (o.watch && usedMemory(child.pid) > most) { tooMuch = most; stop(); return; }
       if (waitsForInput(child.pid)) { asleep += tick; if (!person && asleep >= 1000) { waiting = true; stop(); } return; }
       asleep = 0; busy += tick;
       if (Math.max(busy, person ? 0 : Date.now() - started) >= limit) { timedOut = true; stop(); }
@@ -93,7 +100,7 @@ function run(o) {
       if (signal === 'SIGINT' && !stopping) { stopping = true; if (asleep) waiting = true; else timedOut = true; }                 // the user pressed Ctrl+C
       const text = l => Buffer.concat(l).toString();
       const result = {
-        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, waiting, byUser: byHand || signal === 'SIGINT', left, input: o.stream ? Buffer.concat(typed) : o.input, seconds: (Date.now() - started) / 1000,
+        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, tooMuch, waiting, byUser: byHand || signal === 'SIGINT', left, input: o.stream ? Buffer.concat(typed) : o.input, seconds: (Date.now() - started) / 1000,
         stdout: text(out), stderr: text(err).replace(noise, ''), report: readReport(report, child.pid), recording: fs.existsSync(recording) ? recording : null,
       };
       if (result.recording) shorten(recording);

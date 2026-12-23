@@ -239,6 +239,8 @@ function compareRuns(a, b, { labels, mode, again = null }) {
 
 // ---------------------------------------------------------------- the three ways to compare
 
+function onlyC(language) { if (language) throw new BuildError(`I cannot compare two runs of a ${require('./tape/languages').LANGUAGES[language].name} program yet. This works for C and C++.`); }
+
 /**
  * @param {object} o   like follow(), and:
  * @param {'inputs'|'before'|'run'} o.mode
@@ -248,6 +250,7 @@ function compareRuns(a, b, { labels, mode, again = null }) {
  * @param {string} [o.run]       the folder of a saved run
  */
 async function compare(o) {
+  if (o.mode !== 'run') onlyC(require('./build').detect(o.targets, o.cwd || process.cwd()).language);
   const state = o.onState || (() => {}), go = async (what, more) => {
     const r = await follow({ ...o, onState: s => state(s, what), first: true, deep: false, onOutput: undefined, onBuild: undefined, ...more });
     if (r.card.status === 'build_failed') throw Object.assign(new BuildError(`${what === 'before' ? 'The older version' : 'The program'} could not be built: ${r.card.why}`), { output: r.output });
@@ -269,7 +272,7 @@ async function compare(o) {
     a = await go('before', twice); b = await go('now', { args, input });
     labels = [`before (${name})`, 'now'];
   } else {
-    a = openRun(o.run); a.id = path.basename(o.run);
+    a = openRun(o.run); a.id = path.basename(o.run); onlyC(a.about.language);
     if (!a.journey) throw new BuildError('That run has no recording.');
     if (a.journey.rec.lost) throw new BuildError('The beginning of that run was not kept, because it was very long. So it cannot be compared.');
     const file = path.join(o.run, 'input.txt');

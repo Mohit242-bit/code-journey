@@ -21,7 +21,8 @@
     document.title = `${[info.name, ...info.args].join(' ')} – Code Journey`;
     $('info').textContent = info.steps ? `${plural(info.steps, 'step')}, ${plural(info.calls, 'call')}, ${plural(info.loops, 'loop')}` : '';
     if (info.lost) $('info').textContent += '. A long run: only the last part was kept';
-    if (info.threads) $('info').textContent += '. Only the main thread is shown';
+    NOTHING = info.nothing || 'NULL';
+    if (info.threads && !info.language) $('info').textContent += '. Only the main thread is shown';
     if (info.compare) drawCompare($('card'), info, act); else drawCard($('card'), info, act);
     if (!info.steps) return drawNoRun(info);
     document.body.classList.remove('norun');
@@ -36,11 +37,11 @@
   function drawNoRun(info) {
     document.body.classList.add('norun');
     const f = info.files[0];
-    S.file = f ? f.name : ''; S.opened = f ? [f.name] : []; S.files.set(S.file, { name: S.file, lines: info.text, counts: {}, dark: comments(info.text) });
+    S.file = f ? f.name : ''; S.opened = f ? [f.name] : []; S.files.set(S.file, { name: S.file, lines: info.text, counts: {}, look: lookOf(S.file), dark: comments(info.text, lookOf(S.file)) });
     drawTabs(); codeRows.set(info.text.length);
     if (info.card.stopped) codeRows.show(info.card.stopped.line - 1, true);
-    pathRows.set(0); $('rounds').replaceChildren(); $('say').textContent = 'The program was not started, because it could not be built.'; $('count').textContent = '';
-    $('data').replaceChildren(h('div', { class: 'frame' }, h('h3', {}, 'What the compiler says'), h('div', { class: 'printed' }, info.build || info.card.why || '')));
+    pathRows.set(0); $('rounds').replaceChildren(); $('say').textContent = info.language === 'python' ? 'The program was not started, because Python cannot read this file.' : 'The program was not started, because it could not be built.'; $('count').textContent = '';
+    $('data').replaceChildren(h('div', { class: 'frame' }, h('h3', {}, S.info.language ? 'What is wrong' : 'What the compiler says'), h('div', { class: 'printed' }, info.build || info.card.why || '')));
     $('output').replaceChildren();
   }
 
@@ -74,7 +75,7 @@
     drawData($('data'), x.data, act); drawWatch(); drawOutput(); drawTime(); drawLoop();
     await drawPath();
   }
-  async function loadFile(name) { const f = await ask('file', { name }); f.dark = comments(f.lines); S.files.set(name, f); }
+  async function loadFile(name) { const f = await ask('file', { name }); f.look = lookOf(name); f.dark = comments(f.lines, f.look); S.files.set(name, f); }
   async function openFile(name, line) { if (!S.files.has(name)) await loadFile(name); S.file = name; drawTabs(); codeRows.set(S.files.get(name).lines.length); codeRows.show((line || S.now.line) - 1, true); }
 
   function play() {
@@ -96,9 +97,9 @@
     const kind = `ln${times ? ' ran' : ' quiet'}${is(c.stopped) && c.status !== 'ok' ? ' stop' : is(c.born) ? ' born' : ''}${now ? ' now' : ' old'}`, text = [];
     if (note) note.forEach((t, k) => text.push(k ? ', ' : '', t.text, t.answer === undefined ? null : h('span', { class: t.answer ? 'yes' : 'no' }, `${t.text ? '  ' : ''}${t.answer ? 'yes' : 'no'}`)));
     const sign = is(c.stopped) && c.status !== 'ok' ? '✕ ' : is(c.born) ? '● ' : '';
-    return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.dark.has(i))),
+    return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.look, f.dark.get(i))),
       loop ? h('span', { class: 'pill' }, h('button', { 'aria-label': 'Round before', on: { click: e => { e.stopPropagation(); step(loop.back); } } }, '‹'), loop.done ? `${plural(loop.count, 'round')}, done` : `round ${number(loop.round + 1)}${loop.cut ? '' : ` of ${number(loop.count)}`}`, h('button', { 'aria-label': 'Next round', on: { click: e => { e.stopPropagation(); step(loop.next); } } }, '›')) : null,
-      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? 'it stopped here' : 'the compiler stops here') : 'look here first') : null);
+      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? 'it stopped here' : S.info.language ? 'here it cannot be read' : 'the compiler stops here') : 'look here first') : null);
   });
   const short = n => (n < 1000 ? n : n < 1e6 ? Math.floor(n / 100) / 10 + 'k' : Math.floor(n / 1e5) / 10 + 'M');
   function drawTabs() {
@@ -228,7 +229,7 @@
   const place = async (p, n) => { stop(); if (n >= 0) { await go(n); if (S.now.file !== p.file || S.now.line !== p.line) await openFile(p.file, p.line); } else { const x = await ask('nearest', { name: p.file, line: p.line, n: S.n }).catch(() => ({ n: -1 })); if (x.n >= 0) await go(x.n); else await openFile(p.file, p.line).catch(() => {}); } };
   const act = {
     go: step, place, close, who,
-    thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : 'NULL', kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
+    thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : NOTHING, kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
     rounds: from => { S.roundsFrom = from; drawLoop(); },
     whole: near => pop(drawWay(S.info, act), near),
     differences: near => pop(drawDifferences(S.info, act), near),

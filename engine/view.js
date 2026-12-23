@@ -302,4 +302,7 @@ function value(q) {
   return null;
 }
 
-module.exports = { View };
+/** The view of an opened run: C and C++ here, the languages with objects in engine/tape */
+const viewOf = run => (run.about.language ? new (require('./tape/view').TapeView)(run) : new View(run));
+
+module.exports = { View, viewOf };

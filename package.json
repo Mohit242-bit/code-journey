@@ -3,7 +3,7 @@
   "displayName": "Code Journey",
   "version": "0.1.0",
   "private": true,
-  "description": "See how your C program runs, and where a bad value came from. No AI, nothing leaves your computer.",
+  "description": "See how your program runs, and where a bad value came from. For C, C++ and Python. No AI, nothing leaves your computer.",
   "publisher": "code-journey",
   "license": "MIT",
   "keywords": ["c", "debug", "visualizer", "crash", "learn"],
@@ -56,11 +56,11 @@
       "codeJourneyData": [{ "id": "codeJourney.data", "name": "Journey", "type": "webview" }]
     },
     "viewsWelcome": [
-      { "view": "codeJourney.path", "contents": "See every step of your C program, and where a bad value came from.\n[Run with Journey](command:codeJourney.run)\n[Choose the program and its words…](command:codeJourney.runWith)\n[Compare two runs…](command:codeJourney.compare)\nNothing leaves your computer." }
+      { "view": "codeJourney.path", "contents": "See every step of your program, and where a bad value came from.\n[Run with Journey](command:codeJourney.run)\n[Choose the program and its words…](command:codeJourney.runWith)\n[Compare two runs…](command:codeJourney.compare)\nNothing leaves your computer." }
     ],
     "menus": {
-      "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId == c", "group": "navigation@9" }],
-      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId == c", "group": "navigation@9" }],
+      "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" }],
+      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" }],
       "view/title": [
         { "command": "codeJourney.back", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@1" },
         { "command": "codeJourney.next", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@2" },

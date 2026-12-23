@@ -5,7 +5,7 @@ const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
 const { openRun, savedRuns } = require('../engine/session');
-const { View } = require('../engine/view');
+const { viewOf } = require('../engine/view');
 const source = require('../engine/source');
 
 const FILES = { '': ['index.html', 'text/html'], 'style.css': ['style.css', 'text/css'], 'dom.js': ['dom.js', 'text/javascript'], 'draw.js': ['draw.js', 'text/javascript'], 'app.js': ['app.js', 'text/javascript'] };
@@ -24,7 +24,7 @@ class Desk {
     if (!folder) throw new Error('This run is not here any more.');
     if (this.views.has(id)) { const v = this.views.get(id); source.remember(v.run.sources); return v; }
     if (this.views.size > 1) this.views.delete(this.views.keys().next().value);        // a big recording needs memory: keep only two
-    const v = new View(openRun(folder));
+    const v = viewOf(openRun(folder));
     this.views.set(id, v);
     return v;
   }

@@ -6,20 +6,23 @@ const path = require('path');
 const readline = require('readline');
 const { BuildError, upwards } = require('../engine/build');
 const { follow, savedRuns } = require('../engine/session');
+const { targetOf } = require('../engine/tape/languages');
 const { printCard, c } = require('./print');
 
 const HELP = `
-  ${c.bold('cj')} shows how your C program runs, and where a bad value came from.
+  ${c.bold('cj')} shows how your program runs, and where a bad value came from. For C, C++ and Python.
 
   cj run ./bill butter            build, run once, show the card
   cj run bill.c butter            the same, straight from the source file
   cj run a.c b.c -lcurl -- butter      more than one file, and options for the compiler
+  cj run main.py butter           Python. The same: cj run python3 main.py butter
+  cj run python3 -m shop butter   a module of Python
   cj run                          do the last run again
   cj open                         show the last run in the browser, step by step
   cj compare --good bread --bad butter ./bill      one input works, the other does not
   cj compare ./bill butter                         my code now, and my last commit in git
   cj compare --before HEAD~3 ./bill butter         my code now, and an older commit
-  cj compare --run 1                               the last saved run, and a new one
+  cj compare --run 1                               the last saved run, and a new one   (compare: only C and C++)
   cj doctor                       is everything here that the tool needs?
   cj forget                       delete all saved recordings of this project
 
@@ -46,10 +49,8 @@ function options(words, known) {
     if (!known[name]) o[name] = true;
     else { o[name] = given !== undefined ? given : words[++i]; if (o[name] === undefined) throw new BuildError(`--${name} needs a value`); }
   }
-  const rest = words.slice(i), split = rest.indexOf('--');
-  o.targets = split >= 0 ? rest.slice(0, split) : rest.slice(0, 1);
-  o.args = split >= 0 ? rest.slice(split + 1) : rest.slice(1);
-  return o;
+  const rest = words.slice(i);
+  return Object.assign(o, targetOf(rest));                     // "cj run python3 main.py 5" is the same as "cj run main.py 5"
 }
 
 function ask(question) {
