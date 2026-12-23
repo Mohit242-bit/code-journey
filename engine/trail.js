@@ -59,7 +59,8 @@ class Trail {
     if (!r.codes[r.where[w]]) return [{ event: w, kind: 'outside', made: true }];
     if (r.kind[w] === COPY) {
       if (w && r.kind[w - 1] === FROM) { const more = this.who(r.addr[w - 1] + a - r.addr[w], w - 1, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
-      return [{ event: w, kind: 'library', made: true }];
+      const p = j.at(w), c = source.callAt(p.file, p.line, j.places[r.where[w]].col);
+      return [{ event: w, kind: 'library', made: true, name: c && !j.isOwnFunction(c.name) ? c.name : null }];
     }
     const place = j.places[r.where[w]], call = j.callOf[w] >= 0 ? j.calls[j.callOf[w]] : null, value = r.big(w), size = r.size[w];
     if (!place.line || (call && !place.col)) return this.fromCaller(w, call, value, depth);
@@ -70,8 +71,8 @@ class Trail {
     if (/(\+\+|--|[-+*/%&|^]=)/.test(source.line(here.file, here.line).slice(Math.max(0, place.col - 1), place.col + 2))) math = true;
     const first = parts[0], library = this.libraryIn(right, call);
     if (first && first.call !== undefined && library) return [{ event: w, kind: 'library_gave', made: true, name: library }];                          // our function was only its helper (bsearch, qsort)
-    if (first && first.call !== undefined && !math) return [{ event: w, kind: 'returned', made: false, call: first.call }, ...this.returned(first.call, w, size, value, depth)];
-    if (first && !math && r.big(first.event) === value) return [{ event: w, kind: 'copied', made: false }, ...this.who(r.addr[first.event], first.event, depth + 1)];
+    if (first && first.call !== undefined && !math) return [{ event: w, kind: 'returned', made: false, call: first.call }, ...this.returned(first.call, w, size, value, depth, a - r.addr[w])];
+    if (first && !math && r.big(first.event) === value) return [{ event: w, kind: 'copied', made: false }, ...this.who(r.addr[first.event] + a - r.addr[w], first.event, depth + 1)];
     if (math && value === 0n) {                                // 0 came out of a calculation: go on with the part that is 0
       for (const x of parts) {
         if (x.call !== undefined) { if (right.includes('*')) return [{ event: w, kind: 'made', made: false }, ...this.returned(x.call, w, size, 0n, depth + 1)]; continue; }
@@ -98,12 +99,13 @@ class Trail {
   }
 
   // The value came out of a function: go on at its last return.
-  returned(id, w, size, value, depth = 0) {
+  // inside: which byte of the value do we follow? A small struct is given back as one big value.
+  returned(id, w, size, value, depth = 0, inside = 0) {
     const { j, r } = this, { callOf, calls } = j, call = calls[id], end = call.end < 0 ? w : call.end;
     let q = end - 1;
     while (q > call.at && !(callOf[q] === id && (r.kind[q] === LOAD || r.kind[q] === BLOCK || r.kind[q] === STORE))) q--;
     const mask = size < 8 ? (1n << BigInt(8 * size)) - 1n : ~0n;
-    if (r.kind[q] === LOAD && (value === null || BigInt.asUintN(64, r.big(q) & mask) === value) && !this.returnsMath(q)) { const more = this.who(r.addr[q], q, depth + 1); return more.length ? more : [{ event: q, kind: 'made', made: true }]; }
+    if (r.kind[q] === LOAD && (value === null || BigInt.asUintN(64, r.big(q) & mask) === value) && !this.returnsMath(q)) { const more = this.who(r.addr[q] + inside, q, depth + 1); return more.length ? more : [{ event: q, kind: 'made', made: true }]; }
     if (value === 0n || value === null) {                      // for example: return n * fact(n - 1), and fact gave 0
       const at = j.at(q), kids = [];
       if (/\breturn\b.*\*/.test(source.line(at.file, at.line))) for (let c = id + 1; c < calls.length && calls[c].at < end; c++) if (calls[c].parent === id && calls[c].end >= 0) kids.push(c);

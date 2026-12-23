@@ -13,8 +13,10 @@ const NOWHERE = { fn: '', file: '', line: 0, col: 0, die: null, own: false };
 const CELL = 64;
 
 class Journey {
-  /** @param {string} program  @param {string} recording */
-  constructor(program, recording) {
+  /** @param {string} program  @param {string} recording
+   *  @param {{own?: (file: string) => boolean}} [options]  own: does this file belong to the project? */
+  constructor(program, recording, options = {}) {
+    this.options = options;
     this.elf = new Elf(program);
     this.dwarf = new Dwarf(this.elf);
     const r = this.rec = new Recording(recording);
@@ -32,7 +34,7 @@ class Journey {
   }
   exists(file) {
     this.known = this.known || new Map();
-    if (!this.known.has(file)) this.known.set(file, fs.existsSync(file));
+    if (!this.known.has(file)) this.known.set(file, fs.existsSync(file) && (!this.options.own || this.options.own(file)));
     return this.known.get(file);
   }
 
@@ -157,15 +159,16 @@ class Journey {
         break;
       }
       case STORE: {
-        const q = s.loose.findIndex(x => x.size === r.size[i] && r.lo[x.event] === r.lo[i] && r.hi[x.event] === r.hi[i]);
-        m.write(a, r.bytes(i), q >= 0 ? s.loose[q].states : null);
-        if (q >= 0) s.loose.splice(q, 1);
+        const q = s.loose.length ? s.loose.findIndex(x => x.size === r.size[i] && r.lo[x.event] === r.lo[i] && r.hi[x.event] === r.hi[i]) : -1;
+        if (q < 0) { m.put(a, Math.min(8, r.size[i]), r.lo[i], r.hi[i]); break; }
+        m.write(a, r.bytes(i), s.loose[q].states);
+        s.loose.splice(q, 1);
         break;
       }
       case LOAD: {
-        const bytes = r.bytes(i);
-        if (m.notSet(a, bytes.length) && !this.learned.has(i)) { s.loose.push({ event: i, size: r.size[i], states: m.snapshotOf(a, bytes.length).states }); if (s.loose.length > 16) s.loose.shift(); break; }
-        m.write(a, bytes);                                     // now we know it, even if a library wrote it without telling us
+        const size = Math.min(8, r.size[i]);
+        if (m.notSet(a, size) && !this.learned.has(i)) { s.loose.push({ event: i, size: r.size[i], states: m.snapshotOf(a, size).states }); if (s.loose.length > 16) s.loose.shift(); break; }
+        m.put(a, size, r.lo[i], r.hi[i]);                                  // now we know it, even if a library wrote it without telling us
       }
     }
   }

@@ -1,0 +1,17 @@
+{
+  "name": "code-journey",
+  "version": "0.1.0",
+  "private": true,
+  "description": "See how your C program runs, and where a bad value came from. No AI, nothing leaves your computer.",
+  "license": "MIT",
+  "bin": { "cj": "cli/cj.js" },
+  "engines": { "node": ">=18" },
+  "os": ["linux"],
+  "files": ["cli", "engine", "recorder", "viewer"],
+  "scripts": {
+    "test": "node --test tests/unit && node tests/odd.js && node tests/bugs.js",
+    "unit": "node --test tests/unit",
+    "bugs": "node tests/bugs.js --all",
+    "odd": "node tests/odd.js"
+  }
+}

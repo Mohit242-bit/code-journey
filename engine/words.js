@@ -38,7 +38,7 @@ function stop(s, name, value) {
     case 'never': return s.name ? `${s.name} gets no value here` : 'this memory gets no value here';
     case 'start': return `${s.name} has this value from the start`;
     case 'filled': return `filled by ${s.name}()`;
-    case 'library': return `written by a library function`;
+    case 'library': return s.name === 'calloc' ? 'calloc() set it to 0 here' : s.name ? `written by ${s.name}()` : 'written by a library function';
     case 'library_gave': return `given back by the library function ${s.name}()`;
     case 'outside': return 'came from outside the program';
     case 'long_ago': return 'set here, long before the end';

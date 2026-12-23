@@ -15,13 +15,13 @@ function readInto(fd, buffer, position) {
 
 class Recording {
   constructor(path) {
-    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(40);
+    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(56);
     try {
       readInto(fd, head, 0);
       const h = i => Number(head.readBigUInt64LE(i * 8));
       if (head.readBigUInt64LE(0) !== MAGIC) throw new Error('This is not a recording of this version. Please run the program again.');
       const capacity = h(1), total = h(2);
-      this.base = h(3); this.threads = h(4); this.total = total;
+      this.base = h(3); this.threads = h(4); this.touched = h(5) !== 0; this.asked = h(6) !== 0; this.total = total;
       const n = this.n = Math.min(total, capacity);
       this.lost = total - n;                                   // how many of the oldest events were overwritten
       const raw = Buffer.from(new ArrayBuffer(n * BYTES));
@@ -71,4 +71,9 @@ class Recording {
   text(i) { const at = this.addr[i]; return this.data.toString('utf8', at, at + this.number(i)); }           // for PRINT
 }
 
-module.exports = { Recording, KIND };
+// Looks into a recording while the program is still running.
+function quickLook(file) {
+  try { const fd = fs.openSync(file, 'r'), b = Buffer.alloc(56); fs.readSync(fd, b, 0, 56, 0); fs.closeSync(fd); return { events: Number(b.readBigUInt64LE(16)), touched: b.readBigUInt64LE(40) !== 0n }; } catch { return { events: 0, touched: false }; }
+}
+
+module.exports = { Recording, KIND, quickLook };

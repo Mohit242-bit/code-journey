@@ -42,7 +42,7 @@ class Card {
   // ---------------------------------------------------------------- the kinds of failures
 
   checker(complaint, memory) {
-    const { card, r, j, last } = this, all = this.run.report, message = complaint ? complaint[3] : memory[1];
+    const { card, r, j, last, trail } = this, all = this.run.report, message = complaint ? complaint[3] : memory[1];
     const stacks = all.split(/\n\s*\n/), frames = this.frames(stacks.find(s => /^\s*#0 /m.test(s)) || ''), own = frames.filter(f => f.own);
     card.status = 'crash'; card.detail = message; card.why = words.failure(message, all);
     if (/address 0x[0-9a-f]{1,3}\b|zero page/.test(all) && /SEGV/.test(message)) card.why = words.failure('null pointer');
@@ -54,8 +54,10 @@ class Card {
     if (/stack-overflow/.test(message)) return this.tooDeep();
 
     const made = stackAfter('allocated by thread')[0], from = [];
+    let offset = null, room = null;
     if (/heap-buffer-overflow/.test(message) && made) {        // two origins: where the room was made, and where the place was calculated
       const region = /(\d+)-byte region \[(0x[0-9a-f]+)/.exec(all), block = region && j.blockAt(Number(region[2]));
+      if (block && last >= 0) { offset = r.addr[last] - block.addr; room = block; }
       this.add([{ kind: 'room', made: false, place: made, event: block ? block.at : -1 }], false);
       if (block) {
         const size = this.trail.reads(block.at).find(x => x.event !== undefined && (r.number(x.event) === block.size || (block.size === 1 && r.number(x.event) === 0)));
@@ -84,6 +86,16 @@ class Card {
     if (/integer overflow|shift/.test(message)) return this.add([{ kind: 'made', made: true, place: card.stopped, event: last }]);
     const index = /index (-?\d+)/.exec(message);
     if (index) return this.follow(pick(x => value(x) === BigInt.asUintN(8 * Math.min(8, r.size[x]), BigInt(index[1]))));
+    if (offset !== null) {                                     // which of the numbers in this line was the place inside the block?
+      const step = Math.min(8, r.size[last]), number = x => r.number(x), index = pick(x => x !== last && number(x) * step === offset);
+      if (index.length) {
+        const way = trail.who(r.addr[index[0]], index[0]), origin = way.find(s => s.made), size = from.find(s => s.kind === 'size');
+        // malloc(n) and then p[n]: the same number made both, so the room is one too small. The same if a library counted what it wrote.
+        const same = origin && size && origin.event === size.event && offset === room.size, counted = origin && origin.kind === 'library_gave' && offset === room.size;
+        if (same || counted) card.born = this.placeOf({ place: made, event: room.at });
+        return this.follow(index);
+      }
+    }
     const small = pick(x => r.size[x] === 4 && x !== last);
     if (/overflow|SEGV|underflow/.test(message)) return this.follow(small.length ? small : pick(isPointer));
     return this.follow(near.slice(0, 1));
@@ -156,10 +168,11 @@ class Card {
     const { card, j, r, last } = this;
     card.status = 'never_ends'; card.why = 'the program did not end';
     if (last < 0) return;
-    // the loop that goes round is in the function that was open the longest without a new step count: take the outermost open call with a busy loop
     const call = j.callOf[last], recent = [];
     for (let s = j.steps.length - 1; s >= 0 && recent.length < 60; s--) if (j.steps[s].call === call) recent.unshift(s);
-    const loops = j.loops.filter(l => l.call === call), loop = loops.length ? loops.reduce((a, b) => b.rounds[b.rounds.length - 1] > a.rounds[a.rounds.length - 1] ? b : a) : null;
+    const loops = j.loops.filter(l => l.call === call), newest = loops.length ? loops.reduce((a, b) => (b.rounds.at(-1) > a.rounds.at(-1) ? b : a)) : null;
+    // A long recording can begin in the middle of a round. So the top of the loop is the first line with "while" or "for" among the lines that repeat.
+    const top = newest && recent.map(s => j.steps[s]).filter(s => /^\s*(?:}\s*)?(?:while|for|do)\b/.test(source.line(s.file, s.line))).sort((a, b) => a.line - b.line)[0], loop = top || newest;
     card.stopped = loop ? { file: loop.file, line: loop.line } : this.spot(last);
     const values = new Map();
     if (loop) for (const s of recent) if (j.steps[s].line === loop.line) for (const e of j.eventsOf(s)) if (r.kind[e] === LOAD) { const n = j.nameOf(e); if (!values.has(n)) values.set(n, new Map()); values.get(n).set(r.big(e), e); }
@@ -225,9 +238,14 @@ class Card {
       card.bad.push({ name: j.nameOf(e), value: this.value(e) });
       const way = trail.who(r.addr[e], e);
       if (!way.length) continue;
-      const first = !card.born, origin = way.find(s => s.made) || way[way.length - 1];
+      const first = !card.born || !card.chain.some(c => c.main), origin = way.find(s => s.made) || way[way.length - 1];
       this.add(way, true, j.nameOf(e), this.value(e));
-      if (first) this.add([...trail.parts(origin.event), ...trail.decided(origin.event), ...trail.parts(e)], false);
+      if (first) {
+        // If nobody ever wrote this place, then the question is: why did we look there? So we go on from the last line that we know.
+        const from = origin.event >= 0 && origin.kind !== 'never' ? origin.event : Math.max(-1, ...way.filter(s => s.event >= 0 && r.kind[s.event] !== KIND.ALLOC && s !== origin).map(s => s.event));
+        this.add([...trail.parts(from), ...trail.decided(from), ...trail.parts(e)], false);
+        card.chain.forEach(c => { c.main = true; });
+      }
     }
     if (!card.born) { card.born = card.stopped; if (!card.chain.length) card.trail = 'lost'; }
   }
@@ -259,10 +277,15 @@ class Card {
   }
 
   finish() {
-    const { card, j } = this, end = p => p && { ...p, text: source.line(p.file, p.line).trim() }, seen = new Set();
+    const { card, j } = this, end = p => p && { ...p, text: source.line(p.file, p.line).trim() };
     card.stopped = end(card.stopped); card.born = end(card.born);
     if (card.stopped) card.stopped.step = this.stepOfStop();
-    card.chain = card.chain.filter(c => { const k = c.file + ':' + c.line + (c.made ? '!' : ''); if (seen.has(k)) return false; seen.add(k); return true; }).map(c => ({ ...c, text: source.line(c.file, c.line).trim() }));
+    const places = new Map();                                  // every line once. If the value was made there, say that
+    for (const x of card.chain) {
+      const k = x.file + ':' + x.line, old = places.get(k);
+      if (!old) places.set(k, { ...x, text: source.line(x.file, x.line).trim() }); else if (x.made && !old.made) Object.assign(old, x);
+    }
+    card.chain = [...places.values()].map(({ main, ...x }) => (void main, x));
     card.path = []; const last = this.last >= 0 ? j.callOf[this.last] : -1;
     for (let c = last; c >= 0; c = j.calls[c].parent) if (j.calls[c].own) card.path.unshift({ fn: j.calls[c].fn, file: j.calls[c].file, line: j.calls[c].line });
     if (card.path.length > 40) card.path = [...card.path.slice(0, 5), ...card.path.slice(-5)];

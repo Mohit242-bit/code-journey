@@ -1,0 +1,184 @@
+'use strict';
+// One complete run from the outside: build, run once, read, make the card, save everything in .journey/runs/<time>.
+// The terminal command, the browser page and the VS Code extension all start here.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { detect, build, findClang, ownFolder, BuildError, inside } = require('./build');
+const { run } = require('./run');
+const { Journey } = require('./journey');
+const { makeCard } = require('./card');
+const { quickLook } = require('./recording');
+const { secondCheck } = require('./second-check');
+const source = require('./source');
+const words = require('./words');
+
+const KEEP_RUNS = 10;
+
+/**
+ * @param {object} o
+ * @param {string[]} o.targets     "./bill" or .c files
+ * @param {string[]} [o.args]
+ * @param {string} [o.cwd]
+ * @param {string} [o.input]  @param {boolean} [o.terminal]  @param {NodeJS.ReadableStream} [o.stream]
+ * @param {string} [o.expected]    what the program should print
+ * @param {number} [o.seconds]
+ * @param {boolean} [o.deep]       true: always do the second check. false: never
+ * @param {(commands: string[], file: string) => Promise<boolean>} [o.allow]   asked before commands from a journey.json run for the first time
+ * @param {(what: string) => void} [o.onState]  @param {(text: string) => void} [o.onBuild]  @param {(text: string, isError: boolean) => void} [o.onOutput]
+ */
+async function follow(o) {
+  const cwd = o.cwd || process.cwd(), state = o.onState || (() => {}), project = detect(o.targets, cwd), settings = project.settings || {};
+  if (project.kind === 'own') await askOnce(project, o.allow);
+  const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = newFolder(home);
+  const small = project.kind === 'files', name = o.targets[0] && !/\.c$/.test(o.targets[0]) ? o.targets[0] : './' + path.basename(project.program);
+  const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected };
+
+  state('build');
+  let program, second = null;
+  try {
+    if (small && o.deep !== false) second = build(project, { checks: 'memory' }).catch(() => null);
+    program = await build(project, { onLine: o.onBuild });
+  } catch (e) {
+    if (second) await second;
+    if (!(e instanceof BuildError) || !e.card) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
+    save(folder, about, e.card);
+    return { card: e.card, folder, project, about, output: e.output, journey: null };
+  }
+  about.program = path.join(folder, 'program');                // the next build makes a new file, so this run keeps its own
+  try { fs.linkSync(program, about.program); } catch { fs.copyFileSync(program, about.program); }
+
+  state('run');
+  const options = { args, cwd, name, input: o.input, seconds: o.seconds || settings.stop_after_seconds || 10 };
+  // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
+  let normal = null;
+  const slow = setTimeout(() => {
+    if (o.deep === false || o.terminal || o.stream || quickLook(path.join(folder, 'run.rec')).touched) return;
+    normal = build(project, { checks: 'none' }).then(p => run({ ...options, input: o.input === undefined ? '' : o.input, program: p, folder: path.join(folder, 'plain'), seconds: options.seconds - 1.5 })).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
+  }, 1000);
+  const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput });
+  clearTimeout(slow);
+  if (!result.recording) throw new BuildError('The program ran, but it made no recording. Was it built with cj-cc?');
+  about.seconds = result.seconds; about.first = !!o.first;
+  if (result.input !== undefined) fs.writeFileSync(path.join(folder, 'input.txt'), result.input, { mode: 0o600 });
+  fs.writeFileSync(path.join(folder, 'out.txt'), result.stdout, { mode: 0o600 });
+  fs.writeFileSync(path.join(folder, 'err.txt'), result.stderr, { mode: 0o600 });
+
+  state('read');
+  source.forget();
+  const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) }), card = makeCard(journey, { ...result, expected: o.expected });
+  card.leaks = leaks(result.report, journey);
+  card.engine = `clang ${findClang().version}, full recording`;
+
+  // May we run it again? Not if it changed something outside, and not if a person typed something that we did not see.
+  const again = o.deep !== false && !journey.rec.touched && (!journey.rec.asked || result.input !== undefined), repeat = { ...options, input: result.input === undefined ? '' : result.input };
+  if (['used_before_set', 'wrong_output', 'ok'].includes(card.status) && (small || o.deep || card.status === 'used_before_set')) {
+    if (again || o.deep) {
+      state('second check');
+      const p = await (second || build(project, { checks: 'memory' }).catch(() => null)), found = p && await secondCheck(p, { ...repeat, folder: path.join(folder, 'second') });
+      fs.rmSync(path.join(folder, 'second'), { recursive: true, force: true });
+      if (found) useSecond(card, found, journey, result, o);
+      else if (card.status === 'used_before_set') card.sure = false;
+    } else if (card.status === 'used_before_set') card.sure = false;
+  } else if (second) await second;
+  const plain = await normal;
+  if (card.status === 'never_ends' && plain && !plain.timedOut && !plain.waiting) {
+    card.status = 'too_slow'; card.bad = []; card.chain = [];
+    card.why = `the normal program ends after ${plain.seconds.toFixed(1)} seconds, but recording makes it slower. Give it more time, for example: --seconds ${Math.max(60, 2 * options.seconds)}`;
+  }
+  save(folder, about, card, journey);
+  forgetOld(home);
+  return { card, folder, project, about, result, journey };
+}
+
+// What the second check found goes on the card.
+function useSecond(card, found, journey, result, o) {
+  if (found.fine) {
+    if (card.status !== 'used_before_set') return;
+    Object.assign(card, { status: 'ok', why: undefined, stopped: null, born: null, bad: [], chain: [], trail: 'complete' });       // our own idea was wrong: a library set the value
+    if (o.expected !== undefined && result.stdout.trim() !== o.expected.trim()) card.status = 'wrong_output';
+    return;
+  }
+  const end = p => ({ file: p.file, line: p.line, text: source.line(p.file, p.line).trim() }), old = card.status === 'used_before_set' ? card.chain : [];
+  const known = old.find(c => c.kind === 'never'), start = known || found.way.find(w => w.kind === 'never');
+  if (known) found.way = found.way.filter(w => w.kind !== 'never');
+  if (card.status === 'wrong_output') card.also = card.why;
+  card.status = 'used_before_set'; card.sure = true; card.trail = 'complete';
+  card.stopped = { ...end(found.used), step: -1 };
+  const name = card.bad.length && old.length ? card.bad[0].name : start && start.name;
+  card.why = `${name || 'a value'} was used here, but nobody ever set it`;
+  if (!old.length) card.bad = name ? [{ name, value: 'never set' }] : [];
+  const chain = [...old, ...found.way.map(w => ({ ...end(w), kind: w.kind, why: words.stop({ kind: w.kind, name: w.name }, w.name || 'the value'), made: w.kind === 'never', step: -1 }))], seen = new Set();
+  card.chain = chain.filter(c => { const k = c.file + ':' + c.line; if (seen.has(k)) return false; seen.add(k); return true; });
+  card.born = start ? end(start) : card.born || card.stopped;
+  for (const p of [card.stopped, ...card.chain]) if (p.step < 0) p.step = journey.steps.findLastIndex(s => s.file === p.file && s.line === p.line);
+}
+
+// Memory that was not given back. A small note, not an error.
+function leaks(report, journey) {
+  const m = /SUMMARY: AddressSanitizer: (\d+) byte\(s\) leaked in (\d+) allocation/.exec(report);
+  if (!m) return null;
+  const places = [];
+  for (const part of report.split(/\n\s*\n/)) {
+    if (!/^(Direct) leak of/m.test(part)) continue;
+    for (const f of part.matchAll(/#\d+ 0x[0-9a-f]+\s+\((.*?)\+0x([0-9a-f]+)\)/g)) { const p = journey.dwarf.place(parseInt(f[2], 16)); if (journey.files.has(p.file) && p.line) { places.push({ file: p.file, line: p.line, text: source.line(p.file, p.line).trim() }); break; } }
+  }
+  return { bytes: Number(m[1]), blocks: Number(m[2]), places: places.slice(0, 5) };
+}
+
+// ---------------------------------------------------------------- which files belong to the project?
+
+function ownFiles(root, settings) {
+  const own = (settings.own || []).map(pattern), skip = (settings.skip || []).map(pattern);
+  if (!own.length && !skip.length) return undefined;
+  return file => { const f = path.relative(root, file); return inside(root, file) && (!own.length || own.some(p => p.test(f))) && !skip.some(p => p.test(f)); };
+}
+const pattern = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/?/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\u0001/g, '.*') + '$');
+
+// ---------------------------------------------------------------- trust
+
+// journey.json holds commands. A project from the internet could hold bad ones. So we show them and ask, once for each text.
+async function askOnce(project, allow) {
+  const file = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'code-journey', 'allowed.json');
+  const key = crypto.createHash('sha256').update(project.root + '\0' + project.commands.join('\0')).digest('hex');
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* nothing allowed yet */ }
+  if (list.includes(key)) return;
+  if (!allow || !(await allow(project.commands, path.join(project.root, 'journey.json')))) throw new BuildError('Stopped: the commands in journey.json were not allowed.');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify([...list, key]), { mode: 0o600 });
+}
+
+// ---------------------------------------------------------------- saved runs
+
+const runsFolder = home => path.join(home, 'runs');
+function newFolder(home) {
+  const base = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+  for (let n = 0; ; n++) { const f = path.join(runsFolder(home), base + (n ? '-' + n : '')); if (!fs.existsSync(f)) { fs.mkdirSync(f, { recursive: true, mode: 0o700 }); return f; } }
+}
+function save(folder, about, card, journey) {
+  const sources = {}, texts = {};
+  for (const f of journey ? journey.files : card.stopped ? [card.stopped.file] : []) { const t = source.lines(f).join('\n'); texts[f] = t; sources[f] = crypto.createHash('sha256').update(t).digest('hex').slice(0, 16); }
+  card.input = about.args; card.sources = sources;
+  const write = (name, x) => fs.writeFileSync(path.join(folder, name), JSON.stringify(x, null, 1), { mode: 0o600 });
+  write('sources.json', texts); write('card.json', card); write('run.json', about);
+}
+/** All saved runs of a project, the newest first. */
+function savedRuns(root) {
+  const f = runsFolder(path.join(root, '.journey'));
+  if (!fs.existsSync(f)) return [];
+  return fs.readdirSync(f).filter(x => fs.existsSync(path.join(f, x, 'run.json'))).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(x => path.join(f, x));
+}
+function forgetOld(home) { for (const f of savedRuns(path.dirname(home)).slice(KEEP_RUNS)) fs.rmSync(f, { recursive: true, force: true }); }
+
+/** Opens a saved run again. */
+function openRun(folder) {
+  const read = n => JSON.parse(fs.readFileSync(path.join(folder, n), 'utf8')), about = read('run.json'), card = read('card.json'), sources = read('sources.json');
+  source.remember(sources);                                    // show the code as it was in this run, even if it was changed later
+  const recording = path.join(folder, 'run.rec');
+  const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { own: ownFiles(about.root, about) });
+  return { about, card, sources, journey, folder, stdout: fs.existsSync(path.join(folder, 'out.txt')) ? fs.readFileSync(path.join(folder, 'out.txt'), 'utf8') : '' };
+}
+
+module.exports = { follow, savedRuns, openRun, ownFiles, pattern };

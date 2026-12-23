@@ -21,6 +21,7 @@ function waitsForInput(pid) {
  * @param {string} [o.name]    how the user calls the program, for example ./bill
  * @param {string|Buffer} [o.input]   what the program gets on its standard input
  * @param {boolean} [o.terminal]      connect the program directly to our own terminal
+ * @param {NodeJS.ReadableStream} [o.stream]   or send it this stream, for example our own standard input
  * @param {number} [o.seconds]        stop after this time
  * @param {number} [o.events]         how many events to keep
  * @param {boolean} [o.first]         keep the beginning of the run, not the end
@@ -37,6 +38,7 @@ function run(o) {
   return new Promise((resolve, reject) => {
     const started = Date.now(), out = [], err = [];
     let kept = 0, timedOut = false, waiting = false, asleep = 0, busy = 0, stopping = false;
+    const typed = [], person = o.terminal || o.stream;
     const child = spawn(o.program, o.args || [], { cwd: o.cwd, env, argv0: o.name || o.program, stdio: [o.terminal ? 'inherit' : 'pipe', 'pipe', 'pipe'] });
     const collect = (list, isError) => chunk => {
       if (kept < MOST_OUTPUT) { list.push(chunk); kept += chunk.length; }
@@ -44,23 +46,26 @@ function run(o) {
     };
     child.stdout.on('data', collect(out, false));
     child.stderr.on('data', collect(err, true));
-    if (child.stdin) { child.stdin.on('error', () => {}); if (o.input !== undefined) child.stdin.end(o.input); }
+    if (child.stdin) { child.stdin.on('error', () => {}); if (o.stream) { o.stream.on('data', d => typed.push(d)); o.stream.pipe(child.stdin); } else if (o.input !== undefined) child.stdin.end(o.input); }
+    const stop = () => { stopping = true; child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
 
     // The clock only runs while the program works, not while it waits for a person.
     const limit = (o.seconds || 10) * 1000, tick = 50;
     const clock = setInterval(() => {
       if (stopping) return;
-      if (waitsForInput(child.pid)) { asleep += tick; if (!o.terminal && asleep >= 1000) { waiting = stopping = true; child.kill('SIGKILL'); } return; }
+      if (waitsForInput(child.pid)) { asleep += tick; if (!person && asleep >= 1000) { waiting = true; stop(); } return; }
       asleep = 0; busy += tick;
-      if (Math.max(busy, o.terminal ? 0 : Date.now() - started) >= limit) { timedOut = stopping = true; child.kill('SIGKILL'); }
+      if (Math.max(busy, person ? 0 : Date.now() - started) >= limit) { timedOut = true; stop(); }
     }, tick);
 
     child.on('error', e => { clearInterval(clock); reject(e); });
     child.on('close', (code, signal) => {
       clearInterval(clock);
+      if (o.stream) { o.stream.unpipe(); o.stream.pause(); }
+      if (signal === 'SIGINT' && !stopping) { stopping = true; if (asleep) waiting = true; else timedOut = true; }                 // the user pressed Ctrl+C
       const text = l => Buffer.concat(l).toString();
       const result = {
-        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, waiting, seconds: (Date.now() - started) / 1000,
+        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, waiting, byUser: signal === 'SIGINT', input: o.stream ? Buffer.concat(typed) : o.input, seconds: (Date.now() - started) / 1000,
         stdout: text(out), stderr: text(err), report: readReport(report, child.pid), recording: fs.existsSync(recording) ? recording : null,
       };
       if (result.recording) shorten(recording);

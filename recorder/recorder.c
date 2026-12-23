@@ -38,7 +38,8 @@
 enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM };
 
 typedef struct { uint64_t head, addr, value; } Event;          // head = code address:48 | kind:4 | log2(size):3 | thread:9
-typedef struct { uint64_t magic, capacity, next, base, threads; } Header;
+typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked; } Header;
+// touched: the program changed something outside, for example a file.  asked: it read from its standard input
 typedef struct { uint64_t when, head; } Writer;                // the last write to one place in memory
 
 extern char __executable_start;
@@ -268,6 +269,30 @@ SCAN(__wrap___isoc23_scanf, vscanf, (const char *f, ...), (f, ap))
 SCAN(__wrap___isoc23_fscanf, vfscanf, (FILE *s, const char *f, ...), (s, f, ap))
 SCAN(__wrap___isoc23_sscanf, vsscanf, (const char *s, const char *f, ...), (s, f, ap))
 
+// Does this program change something outside of itself? Then we must not simply run it a second time.
+static void touched(void) { if (RECORDING) header->touched = 1; }
+FILE *__real_fopen(const char *, const char *);
+FILE *__wrap_fopen(const char *path, const char *mode) { if (strpbrk(mode, "wa+")) touched(); return __real_fopen(path, mode); }
+int __wrap_open(const char *path, int flags, ...) {
+    va_list ap;
+    va_start(ap, flags);
+    mode_t mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(ap, mode_t) : 0;
+    va_end(ap);
+    if ((flags & O_ACCMODE) != O_RDONLY || flags & O_CREAT) touched();
+    return openat(AT_FDCWD, path, flags, mode);
+}
+#define TOUCH(ret, name, params, args) \
+    ret __real_##name params; \
+    ret __wrap_##name params { touched(); return __real_##name args; }
+TOUCH(int, socket, (int a, int b, int c), (a, b, c))
+TOUCH(int, system, (const char *c), (c))
+TOUCH(FILE *, popen, (const char *c, const char *m), (c, m))
+TOUCH(pid_t, fork, (void), ())
+TOUCH(int, unlink, (const char *p), (p))
+TOUCH(int, remove, (const char *p), (p))
+TOUCH(int, rename, (const char *a, const char *b), (a, b))
+TOUCH(int, mkdir, (const char *p, mode_t m), (p, m))
+
 // ---------------------------------------------------------------- what the program prints
 
 static ssize_t printed(void *cookie, const char *text, size_t n) {
@@ -281,13 +306,14 @@ static ssize_t printed(void *cookie, const char *text, size_t n) {
 // For everything that was read in the part that is left: who wrote it, if that was long ago?
 static void save_old_writers(void) {
     static int done;
-    if (!header || !writers || done || off) return;
+    if (!header || done || off) return;
     done = 1;
+    if (stdin && stdin->_IO_read_base) header->asked = 1;
     finish_write();
     off = 1;
     uint64_t n = header->next, oldest = n > mask + 1 ? n - mask - 1 : 0;
-    if (!oldest) return;
-    FILE *f = fopen(writers_path, "w");
+    if (!oldest || !writers) return;
+    FILE *f = __real_fopen(writers_path, "w");
     if (!f) return;
     for (uint64_t i = oldest; i < n; i++) {
         Event *e = &events[i & mask];
@@ -300,7 +326,7 @@ static void save_old_writers(void) {
     }
     fclose(f);
 }
-static void on_abort(int sig) { save_old_writers(); signal(sig, SIG_DFL); raise(sig); }
+static void on_end(int sig) { save_old_writers(); signal(sig, SIG_DFL); raise(sig); }
 
 // Before main: write down the start values of global variables and fixed texts, and the arguments.
 __attribute__((constructor(101))) static void begin(int argc, char **argv) {
@@ -332,5 +358,6 @@ __attribute__((constructor(101))) static void begin(int argc, char **argv) {
     if (f) { setvbuf(f, 0, _IONBF, 0); stdout = f; }
     if (__sanitizer_set_death_callback) __sanitizer_set_death_callback(save_old_writers);
     atexit(save_old_writers);
-    signal(SIGABRT, on_abort);
+    int ends[] = { SIGABRT, SIGINT, SIGTERM };                 // the program can still set its own handlers later
+    for (int i = 0; i < 3; i++) if (signal(ends[i], on_end) == SIG_IGN) signal(ends[i], SIG_IGN);
 }

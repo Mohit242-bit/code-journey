@@ -5,7 +5,7 @@ const UNKNOWN = 0, KNOWN = 1, NOT_SET = 2;
 const PAGE = 4096;
 
 class Memory {
-  constructor(low, high) { this.low = low; this.high = high; this.pages = new Map(); this.owner = {}; }     // low..high: the program file. What we do not know there is 0
+  constructor(low, high) { this.low = low; this.high = high; this.pages = new Map(); this.owner = {}; this.hot = -1; this.hotPage = null; }     // low..high: the program file. What we do not know there is 0
 
   // A cheap copy. Pages are shared until one side writes.
   copy() {
@@ -32,6 +32,14 @@ class Memory {
     }
   }
 
+  // The quick way for one simple value of 1 to 8 bytes. Most events come through here.
+  put(addr, size, lo, hi) {
+    const at = addr % PAGE, number = (addr - at) / PAGE;
+    if (at + size > PAGE) { const b = Buffer.alloc(8); b.writeUInt32LE(lo, 0); b.writeUInt32LE(hi, 4); this.write(addr, b.subarray(0, size)); return; }
+    const p = this.hot === number && this.hotPage.owner === this.owner ? this.hotPage : (this.hot = number, this.hotPage = this.page(number)), { data, state } = p;
+    for (let i = 0; i < size; i++) { data[at + i] = i < 4 ? lo >>> (8 * i) : hi >>> (8 * i - 32); state[at + i] = KNOWN; }
+  }
+
   mark(addr, size, state) {
     for (let i = 0, end = Math.min(size, 1 << 20); i < end;) {
       const at = (addr + i) % PAGE, n = Math.min(PAGE - at, end - i);
@@ -52,7 +60,17 @@ class Memory {
     for (let i = 0; i < size; i++) { if (this.state(addr + i) !== KNOWN) return null; out[i] = this.byte(addr + i); }
     return out;
   }
-  notSet(addr, size) { for (let i = 0; i < size; i++) if (this.state(addr + i) === NOT_SET) return true; return false; }
+  notSet(addr, size) {
+    const at = addr % PAGE, number = (addr - at) / PAGE;
+    if (at + size <= PAGE) {
+      const p = this.pages.get(number);
+      if (!p) return false;
+      for (let i = 0; i < size; i++) if (p.state[at + i] === NOT_SET) return true;
+      return false;
+    }
+    for (let i = 0; i < size; i++) if (this.state(addr + i) === NOT_SET) return true;
+    return false;
+  }
   snapshotOf(addr, size) {
     const data = new Uint8Array(size), states = new Uint8Array(size);
     for (let i = 0; i < size; i++) { data[i] = this.byte(addr + i); states[i] = this.state(addr + i); }

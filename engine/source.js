@@ -11,6 +11,7 @@ function lines(file) {
 }
 const line = (file, n) => lines(file)[n - 1] || '';
 const forget = () => cache.clear();
+function remember(texts) { cache.clear(); for (const [f, t] of Object.entries(texts)) cache.set(f, t.split('\n')); }      // use these texts, not the files on the disk
 
 const PATH = '[A-Za-z_]\\w*(?:\\s*(?:->|\\.)\\s*[A-Za-z_]\\w*|\\[[^\\[\\]]*\\])*';
 const AT_START = new RegExp('^' + PATH), BEFORE_MEMBER = new RegExp(PATH + '\\s*(?:->|\\.)\\s*$');
@@ -70,4 +71,4 @@ function rightSide(file, n, col) {
 }
 const indent = t => t.length - t.trimStart().length;
 
-module.exports = { lines, line, forget, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };
+module.exports = { lines, line, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };

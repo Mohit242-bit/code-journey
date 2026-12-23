@@ -30,6 +30,13 @@ class Elf {
     return s ? this.bytes.subarray(s.offset, s.offset + s.size) : Buffer.alloc(0);
   }
 
+  // The libraries that this program needs, for example libz.so.1
+  needs() {
+    const d = this.section('.dynamic'), names = this.section('.dynstr'), out = [];
+    for (let p = 0; p + 16 <= d.length; p += 16) if (Number(d.readBigUInt64LE(p)) === 1) out.push(text(names, Number(d.readBigUInt64LE(p + 8))));
+    return out;
+  }
+
   // Which function is at this address? Also works for functions without source code.
   functionAt(addr) {
     if (!this.functions) {

@@ -1,0 +1,620 @@
+[
+ {
+  "name": "u_file_missing",
+  "set": 1,
+  "program": "unifdef",
+  "edits": [
+   [
+    "\t\tif (input == NULL)\n\t\t\terr(2, \"can't open %s\", filename);\n",
+    ""
+   ]
+  ],
+  "right": "input = fopen(filename, \"rb\");",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "no_such_file.h"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: check after fopen removed"
+ },
+ {
+  "name": "u_undef_symbol",
+  "set": 1,
+  "program": "unifdef",
+  "edits": [
+   [
+    "} else if (value[sym] == NULL) {\n\t\t\t*valp = 0;\n\t\t\tlt = LT_FALSE;\n\t\t} else {",
+    "} else {"
+   ]
+  ],
+  "right": "value[symind] = NULL;",
+  "which": 1,
+  "args": [
+   "-UBAR",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#if BAR > 2\nint a;\n#endif\nint b;\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: check for undefined symbols removed"
+ },
+ {
+  "name": "u_deep_nesting",
+  "set": 1,
+  "program": "unifdef",
+  "edits": [
+   [
+    "\tif (depth > MAXDEPTH-1)\n\t\tabort(); /* bug */\n\tif (depth == MAXDEPTH-1)\n\t\terror(\"Too many levels of nesting\");\n",
+    ""
+   ]
+  ],
+  "right": "\tdepth += 1;",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef A0\n#ifdef A1\n#ifdef A2\n#ifdef A3\n#ifdef A4\n#ifdef A5\n#ifdef A6\n#ifdef A7\n#ifdef A8\n#ifdef A9\n#ifdef A10\n#ifdef A11\n#ifdef A12\n#ifdef A13\n#ifdef A14\n#ifdef A15\n#ifdef A16\n#ifdef A17\n#ifdef A18\n#ifdef A19\n#ifdef A20\n#ifdef A21\n#ifdef A22\n#ifdef A23\n#ifdef A24\n#ifdef A25\n#ifdef A26\n#ifdef A27\n#ifdef A28\n#ifdef A29\n#ifdef A30\n#ifdef A31\n#ifdef A32\n#ifdef A33\n#ifdef A34\n#ifdef A35\n#ifdef A36\n#ifdef A37\n#ifdef A38\n#ifdef A39\n#ifdef A40\n#ifdef A41\n#ifdef A42\n#ifdef A43\n#ifdef A44\n#ifdef A45\n#ifdef A46\n#ifdef A47\n#ifdef A48\n#ifdef A49\n#ifdef A50\n#ifdef A51\n#ifdef A52\n#ifdef A53\n#ifdef A54\n#ifdef A55\n#ifdef A56\n#ifdef A57\n#ifdef A58\n#ifdef A59\n#ifdef A60\n#ifdef A61\n#ifdef A62\n#ifdef A63\n#ifdef A64\n#ifdef A65\n#ifdef A66\n#ifdef A67\n#ifdef A68\n#ifdef A69\nint x;\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n#endif\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: limit check removed"
+ },
+ {
+  "name": "u_prefix_match",
+  "set": 1,
+  "program": "unifdef",
+  "edits": [
+   [
+    "\treturn ((unsigned char)*s);\n",
+    "\treturn (0);\n"
+   ]
+  ],
+  "right": "\treturn (0);",
+  "which": -1,
+  "args": [
+   "-DFOOBAR",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef FOO\nint foo_on;\n#else\nint foo_off;\n#endif\n"
+   }
+  },
+  "expected": "#ifdef FOO",
+  "note": "planted: names are compared only at the beginning"
+ },
+ {
+  "name": "a_no_room_for_end",
+  "set": 1,
+  "program": "asn1",
+  "edits": [
+   [
+    "malloc(tokens[tix].size + 1);",
+    "malloc(tokens[tix].size);"
+   ]
+  ],
+  "right": "malloc(tokens[tix].size);",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: one byte too few"
+ },
+ {
+  "name": "a_wrong_token",
+  "set": 1,
+  "program": "asn1",
+  "edits": [
+   [
+    "types[t].name = &token_list[n];",
+    "types[t].name = &token_list[n + 1];"
+   ]
+  ],
+  "right": "types[t].name = &token_list[n + 1];",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: remembers the token after the name"
+ },
+ {
+  "name": "a_forgot_children",
+  "set": 1,
+  "program": "asn1",
+  "edits": [
+   [
+    "element->children = parse_type(&cursor, end, NULL);",
+    "parse_type(&cursor, end, NULL);"
+   ]
+  ],
+  "right": "\t\t\tparse_type(&cursor, end, NULL);",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: result is not stored"
+ },
+ {
+  "name": "a_REAL_dense",
+  "set": 1,
+  "program": "asn1",
+  "edits": [],
+  "right": "token_list = tokens = calloc((end - buffer) / 2, sizeof(struct token));",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": {
+    "text": "A::={{{{{{{{{{{{{{{{{{{{{{{{"
+   }
+  },
+  "expected": null,
+  "note": "NOT planted: array too small for many short tokens"
+ },
+ {
+  "name": "a_REAL_empty_file",
+  "set": 1,
+  "program": "asn1",
+  "edits": [],
+  "right": "for (n = 0; n < nr_tokens - 1; n++)",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": {
+    "text": ""
+   }
+  },
+  "expected": null,
+  "note": "NOT planted: 0 - 1 is a huge number here"
+ },
+ {
+  "name": "ok_unifdef",
+  "set": 1,
+  "program": "unifdef",
+  "edits": [],
+  "right": "",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "-UBAR",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef FOO\nint foo_on;\n#else\nint foo_off;\n#endif\n#if BAR > 2\nint bar_big;\n#elif defined(FOOBAR)\nint foobar_on;\n#endif\nint always;\n"
+   }
+  },
+  "expected": null,
+  "note": "healthy program, must say: no error"
+ },
+ {
+  "name": "ok_asn1",
+  "set": 1,
+  "program": "asn1",
+  "edits": [],
+  "right": "",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "healthy program, must say: no error"
+ },
+ {
+  "name": "k_short_alloc",
+  "set": 2,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "xmalloc(sizeof(*sym) + len + 1);",
+    "xmalloc(sizeof(*sym) + len);"
+   ]
+  ],
+  "right": "xmalloc(sizeof(*sym) + len);",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": null,
+  "note": "planted: one byte too few"
+ },
+ {
+  "name": "k_len_off",
+  "set": 2,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "\tlen++;\n\n\tsym",
+    "\tlen += 0;\n\n\tsym"
+   ]
+  ],
+  "right": "\tlen += 0;",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": "plain",
+  "note": "planted: length is one too small, wrong output"
+ },
+ {
+  "name": "k_relative_base",
+  "set": 2,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "relative_base = table[0]->addr;",
+    "relative_base = table[table_cnt - 1]->addr;"
+   ]
+  ],
+  "right": "relative_base = table[table_cnt - 1]->addr;",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": null,
+  "note": "planted: last address instead of first, program reports it itself with exit(1)"
+ },
+ {
+  "name": "k_free_used",
+  "set": 2,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "\t\t\tif (pos != i)\n\t\t\t\ttable[pos] = table[i];\n",
+    ""
+   ]
+  ],
+  "right": "free(table[i]);",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": null,
+  "note": "planted: freed entry stays in the table"
+ },
+ {
+  "name": "k_markers",
+  "set": 2,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "markers_cnt = (table_cnt + 255) / 256;",
+    "markers_cnt = table_cnt / 256;"
+   ]
+  ],
+  "right": "markers_cnt = table_cnt / 256;",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": null,
+  "note": "planted: rounded down, so the array has no room"
+ },
+ {
+  "name": "u_swapped",
+  "set": 2,
+  "program": "unifdef",
+  "edits": [
+   [
+    "lt = op->fn(valp, lt, *valp, rt, val);",
+    "lt = op->fn(valp, lt, val, rt, *valp);"
+   ]
+  ],
+  "right": "lt = op->fn(valp, lt, val, rt, *valp);",
+  "which": 1,
+  "args": [
+   "-DBAR=5",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#if BAR > 2\nint big;\n#else\nint small;\n#endif\n"
+   }
+  },
+  "expected": "plain",
+  "note": "planted: two arguments swapped, wrong output"
+ },
+ {
+  "name": "u_one_more",
+  "set": 2,
+  "program": "unifdef",
+  "edits": [
+   [
+    "for (symind = 0; symind < nsyms; ++symind) {",
+    "for (symind = 0; symind <= nsyms; ++symind) {"
+   ]
+  ],
+  "right": "for (symind = 0; symind <= nsyms; ++symind) {",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef BAR\nint a;\n#endif\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: loop goes one too far"
+ },
+ {
+  "name": "a_wrong_end",
+  "set": 2,
+  "program": "asn1",
+  "edits": [
+   [
+    "types[t].name = &token_list[n + 1];",
+    "types[t].name = &token_list[n];"
+   ]
+  ],
+  "right": "types[t].name = &token_list[n];",
+  "which": -1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: end mark one too early, program reports it itself with exit(1)"
+ },
+ {
+  "name": "a_next_not_set",
+  "set": 2,
+  "program": "asn1",
+  "edits": [
+   [
+    "\t\taction->next = NULL;\n",
+    ""
+   ]
+  ],
+  "right": "action = malloc(sizeof(struct action));",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: next is never set"
+ },
+ {
+  "name": "u3_unnest",
+  "set": 3,
+  "program": "unifdef",
+  "edits": [
+   [
+    "\tdepth -= 1;",
+    "\tdepth -= 2;"
+   ]
+  ],
+  "right": "\tdepth -= 2;",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef FOO\nint a;\n#endif\nint b;\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: goes two levels up"
+ },
+ {
+  "name": "u3_wrong_index",
+  "set": 3,
+  "program": "unifdef",
+  "edits": [
+   [
+    "\tsymname[symind] = sym;",
+    "\tsymname[nsyms] = sym;"
+   ]
+  ],
+  "right": "symname[nsyms] = sym;",
+  "which": 1,
+  "args": [
+   "-DFOO",
+   "in.h"
+  ],
+  "files": {
+   "in.h": {
+    "text": "#ifdef FOO\nint a;\n#endif\n"
+   }
+  },
+  "expected": null,
+  "note": "planted: wrong index variable"
+ },
+ {
+  "name": "a3_size",
+  "set": 3,
+  "program": "asn1",
+  "edits": [
+   [
+    "tokens[tix].size = q - p;",
+    "tokens[tix].size = q - p + 1;"
+   ]
+  ],
+  "right": "tokens[tix].size = q - p + 1;",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: names one letter too long"
+ },
+ {
+  "name": "a3_skip_number",
+  "set": 3,
+  "program": "asn1",
+  "edits": [
+   [
+    "\t\t\telement->class = ASN1_CONT;\n\t\t\tbreak;",
+    "\t\t\telement->class = ASN1_CONT;\n\t\t\tcursor++; /* wrong */\n\t\t\tbreak;"
+   ]
+  ],
+  "right": "cursor++; /* wrong */",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: one step too many"
+ },
+ {
+  "name": "a3_buffer_end",
+  "set": 3,
+  "program": "asn1",
+  "edits": [
+   [
+    "malloc(st.st_size + 1)",
+    "malloc(st.st_size)"
+   ]
+  ],
+  "right": "malloc(st.st_size)",
+  "which": 1,
+  "args": [
+   "in.asn1",
+   "o.c",
+   "o.h"
+  ],
+  "files": {
+   "in.asn1": "ok.asn1"
+  },
+  "expected": null,
+  "note": "planted: no room for the end mark"
+ },
+ {
+  "name": "k3_start_one",
+  "set": 3,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "\tpos = 0;",
+    "\tpos = 1;"
+   ]
+  ],
+  "right": "\tpos = 1;",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": "plain",
+  "note": "planted: counting starts at 1, wrong output"
+ },
+ {
+  "name": "k3_loop_learn",
+  "set": 3,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "for (i = 0; i < len - 1; i++)\n\t\ttoken_profit[ symbol[i] + (symbol[i + 1] << 8) ]++;",
+    "for (i = 0; i <= len - 1; i++)\n\t\ttoken_profit[ symbol[i] + (symbol[i + 1] << 8) ]++;"
+   ]
+  ],
+  "right": "for (i = 0; i <= len - 1; i++)",
+  "which": 1,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": "plain",
+  "note": "planted: counts one pair too many, wrong output"
+ },
+ {
+  "name": "k3_wrong_field",
+  "set": 3,
+  "program": "kallsyms",
+  "edits": [
+   [
+    "ar->end = addr;",
+    "ar->start = addr;"
+   ]
+  ],
+  "right": "ar->start = addr;",
+  "which": 2,
+  "args": [
+   "in.map"
+  ],
+  "files": {
+   "in.map": "in.map"
+  },
+  "expected": "plain",
+  "note": "planted: wrong field, wrong output"
+ }
+]

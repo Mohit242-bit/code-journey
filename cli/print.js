@@ -1,0 +1,51 @@
+'use strict';
+// Draws the card in the terminal.
+const path = require('path');
+
+const colour = (process.stdout.isTTY && !process.env.NO_COLOR) || process.env.FORCE_COLOR;
+const paint = n => t => (colour ? `\x1b[${n}m${t}\x1b[0m` : t);
+const c = { bold: paint(1), dim: paint(2), red: paint(31), green: paint(32), yellow: paint(33), blue: paint(36) };
+
+const TITLES = {
+  crash: 'CRASH', stopped_itself: 'STOPPED ITSELF', wrong_output: 'WRONG RESULT', never_ends: 'NEVER ENDS', too_slow: 'TOO SLOW', waits_for_input: 'WAITS FOR INPUT',
+  used_before_set: 'USED BEFORE IT WAS SET', build_failed: 'BUILD FAILED', ok: 'NO ERROR',
+};
+
+// Texts from the program can hold control characters. Never let them reach the terminal.
+const clean = t => String(t).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?').replace(/\t/g, '  ');
+const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+
+/** @param {object} card  @param {{cwd: string, journey: any, output?: string}} more */
+function printCard(card, { cwd, journey, output }) {
+  const out = [''], where = p => `${path.relative(cwd, p.file) || p.file}:${p.line}`, width = Math.max(60, Math.min(process.stdout.columns || 100, 140));
+  const title = card.status === 'ok' ? c.green(c.bold(TITLES.ok)) : c.red(c.bold(TITLES[card.status]));
+  if (card.status === 'ok') {
+    const own = journey.calls.filter(x => x.own).length;
+    out.push(`  ${title}   ${number(journey.steps.length)} steps, ${number(own)} ${own === 1 ? 'call' : 'calls'}, ${number(journey.loops.length)} ${journey.loops.length === 1 ? 'loop' : 'loops'}`);
+  } else {
+    out.push(`  ${title}   ${clean(card.why)}`);
+    if (card.also) out.push(c.dim(`  It also ${clean(card.also)}`));
+    if (card.stopped) out.push('', `  ${c.blue(where(card.stopped))}   ${cut(clean(card.stopped.text), width - 30)}`);
+    for (const b of card.bad) out.push(`      ${clean(b.name)} = ${c.red(clean(b.value))}${b.note ? c.dim('  ' + b.note) : ''}`);
+    if (card.status === 'used_before_set' && card.sure === false) out.push(c.yellow('  The second check could not run, so this is not certain.'));
+    if (card.chain.length) {
+      out.push('', `  ${c.bold(card.status === 'never_ends' ? 'These lines run again and again' : 'How it got there')}${card.born && card.status !== 'never_ends' ? c.dim('   (★ look here first)') : ''}`);
+      const places = card.chain.map(where), wide = Math.min(34, Math.max(...places.map(p => p.length))), code = Math.min(48, Math.max(...card.chain.map(x => clean(x.text).length)));
+      card.chain.forEach((x, i) => {
+        const star = card.born && x.file === card.born.file && x.line === card.born.line && card.status !== 'never_ends';
+        out.push(`  ${star ? c.yellow('★') : ' '} ${c.blue(places[i].padEnd(wide))}  ${cut(clean(x.text), code).padEnd(code)}  ${card.status === 'never_ends' ? '' : c.dim(clean(x.why))}`);
+      });
+    }
+    if (card.trail === 'lost') out.push('', c.yellow('  I lost the trail here. I do not know where this value came from.'), c.dim('  Compare can help: cj compare --good <input that works> --bad <this input> <program>'));
+    if (card.status === 'build_failed' && output) out.push('', ...clean(output).split('\n').slice(0, 25).map(l => c.dim('  ' + l)));
+  }
+  for (const n of card.notes.slice(0, 3)) out.push(c.dim(`  Note  ${where(n)}  ${clean(n.text)}`));
+  if (card.leaks) out.push(c.dim(`  Note  ${number(card.leaks.bytes)} bytes in ${card.leaks.blocks} ${card.leaks.blocks === 1 ? 'block were' : 'blocks were'} never given back${card.leaks.places.length ? ', for example from ' + where(card.leaks.places[0]) : ''}`));
+  if (journey && journey.rec.lost) out.push(c.dim(`  Note  this was a long run. Only the last ${number(journey.steps.length)} steps were kept.`));
+  if (card.status !== 'build_failed') out.push('', c.dim('  cj open   shows every step in the browser'));
+  out.push('');
+  console.log(out.join('\n').replace(/[ \t]+$/gm, ''));
+}
+const number = n => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
+
+module.exports = { printCard, c, clean };

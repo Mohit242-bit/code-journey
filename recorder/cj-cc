@@ -1,20 +1,29 @@
 #!/bin/sh
 # cj-cc stands in for the C compiler. It builds a program that records itself.
 #   make CC=/path/to/cj-cc        cmake -DCMAKE_C_COMPILER=/path/to/cj-cc
-# Settings: CJ_CLANG = which clang to use, CJ_CACHE = folder for the ready-made recorder,
-#           CJ_MAP = old=new, writes other folder names into the program (needed when we build a copy)
+# Settings (environment variables):
+#   CJ_CHECKS   empty = checks and recorder, memory = only the second check (was every value set?), none = a normal program
+#   CJ_CLANG    which clang to use
+#   CJ_CACHE    folder for the ready-made recorder
+#   CJ_MAP      old=new, writes other folder names into the program (needed when we build a copy)
 here=$(dirname "$(readlink -f "$0")")
 clang=${CJ_CLANG:-clang}
 cache=${CJ_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/code-journey}
 
 link=1
-for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dumpversion|-v|-print-*) link=0 ;; esac; done
+for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dumpversion|-dumpmachine|-v|-print-*) link=0 ;; -shared|-r) link=library ;; esac; done
 
-checks="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift-base,nonnull-attribute -mllvm -asan-stack=0"
-record="-fsanitize-coverage=edge,no-prune,trace-pc-guard,trace-loads,trace-stores -finstrument-functions"
-flags="-gdwarf-4 -O0 -fno-omit-frame-pointer -fno-lto -U_FORTIFY_SOURCE $record"
+# Old code that gcc accepts must also work here. The normal build of the project already shows the warnings.
+quiet="-w -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -Wno-unused-command-line-argument"
+case "$CJ_CHECKS" in
+  memory) exec "$clang" "$@" -gdwarf-4 -O0 -fno-omit-frame-pointer -U_FORTIFY_SOURCE $quiet ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -fsanitize=memory -fsanitize-memory-track-origins=2 ;;
+  none) exec "$clang" "$@" -g -O0 $quiet ;;
+esac
+flags="-gdwarf-4 -O0 -fno-omit-frame-pointer -fno-lto -U_FORTIFY_SOURCE $quiet
+  -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift-base,nonnull-attribute -mllvm -asan-stack=0
+  -fsanitize-coverage=edge,no-prune,trace-pc-guard,trace-loads,trace-stores -finstrument-functions"
 
-[ $link = 1 ] || exec "$clang" "$@" $flags $checks ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -Wno-unused-command-line-argument
+[ $link = 1 ] || exec "$clang" "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"}      # a library finds the recorder in the program that loads it
 
 # The recorder is built once and kept. Its name holds a checksum, so a new version never meets an old file.
 sum=$( { cat "$here/recorder.c" "$here/library.def"; "$clang" --version; } | cksum | tr ' ' '-')
@@ -23,4 +32,4 @@ if [ ! -f "$recorder" ]; then
   mkdir -p "$cache" && "$clang" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/recorder.c" -o "$recorder.$$" && mv "$recorder.$$" "$recorder" || exit 1
 fi
 wrap=$(awk -F'[(,)]' '/^(FILL|COPYFN)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
-exec "$clang" "$@" $flags $checks ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -Wno-unused-command-line-argument "-Wl$wrap" "$recorder" -lm -lpthread
+exec "$clang" "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -rdynamic "-Wl$wrap" "$recorder" -lm -lpthread
