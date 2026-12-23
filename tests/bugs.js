@@ -12,12 +12,12 @@ const { run } = require('../engine/run');
 const { Journey } = require('../engine/journey');
 const { makeCard } = require('../engine/card');
 
-const root = path.resolve(__dirname, '..'), wrapper = path.join(root, 'recorder/cj-cc');
+const root = path.resolve(__dirname, '..'), wrapper = path.join(root, 'recorder/cj-cc'), C = /\.c(pp)?$/;
 
-const build = (file, to) => new Promise((ok, no) => execFile(wrapper, ['-o', to, file], (e, _, err) => (e ? no(new Error(err.slice(0, 300))) : ok())));
+const build = (file, to) => new Promise((ok, no) => execFile(/\.cpp$/.test(file) ? wrapper.replace(/cj-cc$/, 'cj-c++') : wrapper, ['-o', to, file], (e, _, err) => (e ? no(new Error(err.slice(0, 300))) : ok())));
 
 async function one(file, work) {
-  const name = path.basename(file, '.c'), folder = path.join(work, name), text = fs.readFileSync(file, 'utf8'), first = text.split('\n')[0];
+  const name = path.basename(file).replace(C, ''), folder = path.join(work, name), text = fs.readFileSync(file, 'utf8'), first = text.split('\n')[0];
   const right = text.split('\n').findIndex(l => l.includes('/*CAUSE*/')) + 1;
   const input = (/IN (\S+)/.exec(first) || [])[1], expected = (/OUT (\S+)/.exec(first) || [])[1];
   fs.mkdirSync(folder, { recursive: true });
@@ -38,13 +38,15 @@ async function inParallel(list, jobs, work) {
   return out;
 }
 
-async function score({ sets = ['set1', 'set2', 'set3', 'set4'], only = [], jobs = Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2) } = {}) {
+const SETS = ['set1', 'set2', 'set3', 'set4', 'cpp1'];
+async function score({ sets = SETS, only = [], jobs = Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2) } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-bugs-')), out = {};
   try {
     fs.writeFileSync(path.join(work, 'first.c'), 'int main(void) { return 0; }\n');
     await build(path.join(work, 'first.c'), path.join(work, 'first'));                    // builds the recorder once, before the parallel part
+    if (sets.some(s => s.startsWith('cpp'))) { fs.writeFileSync(path.join(work, 'first.cpp'), 'int main() { return 0; }\n'); await build(path.join(work, 'first.cpp'), path.join(work, 'first')); }
     for (const set of sets) {
-      const files = fs.readdirSync(path.join(__dirname, 'bugs', set)).filter(f => f.endsWith('.c') && (!only.length || only.includes(f.slice(0, -2))));
+      const files = fs.readdirSync(path.join(__dirname, 'bugs', set)).filter(f => C.test(f) && (!only.length || only.includes(f.replace(C, ''))));
       out[set] = await inParallel(files, jobs, f => one(path.join(__dirname, 'bugs', set, f), path.join(work, set)));
     }
   } finally { if (!process.env.KEEP) fs.rmSync(work, { recursive: true, force: true }); else console.log('working folder:', work); }
@@ -54,7 +56,7 @@ async function score({ sets = ['set1', 'set2', 'set3', 'set4'], only = [], jobs 
 module.exports = { score, inParallel, build };
 
 if (require.main === module) {
-  const words = process.argv.slice(2).filter(a => !a.startsWith('--')), sets = words.filter(w => /^set\d$/.test(w)), only = words.filter(w => !/^set\d$/.test(w));
+  const words = process.argv.slice(2).filter(a => !a.startsWith('--')), isSet = w => /^(set|cpp)\d$/.test(w), sets = words.filter(isSet), only = words.filter(w => !isSet(w));
   score({ sets: sets.length ? sets : undefined, only }).then(result => {
     const count = (l, what) => l.filter(x => x.result === what).length, all = Object.values(result).flat();
     if (process.argv.includes('--all') || only.length) for (const x of all) console.log(`${x.name.padEnd(18)} ${x.result.padEnd(8)} right line ${String(x.right).padStart(3)}, card says ${x.born}   ${x.card.status}: ${(x.card.why || '').slice(0, 70)}`);

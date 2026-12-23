@@ -6,13 +6,13 @@ const path = require('path');
 const { text } = require('./elf');
 
 const TAG = {
-  0x01: 'array', 0x02: 'class', 0x04: 'enum', 0x05: 'parameter', 0x0b: 'block', 0x0d: 'member', 0x0f: 'pointer', 0x11: 'unit',
-  0x13: 'struct', 0x15: 'function_type', 0x16: 'typedef', 0x17: 'union', 0x21: 'range', 0x24: 'base', 0x26: 'const', 0x28: 'enumerator',
-  0x2e: 'function', 0x34: 'variable', 0x35: 'volatile', 0x37: 'restrict', 0x47: 'atomic',
+  0x01: 'array', 0x02: 'struct', 0x04: 'enum', 0x05: 'parameter', 0x0b: 'block', 0x0d: 'member', 0x0f: 'pointer', 0x10: 'reference', 0x11: 'unit',
+  0x13: 'struct', 0x15: 'function_type', 0x16: 'typedef', 0x17: 'union', 0x1c: 'base_class', 0x1d: 'inlined', 0x1f: 'member_pointer', 0x21: 'range', 0x24: 'base', 0x26: 'const', 0x28: 'enumerator',
+  0x2e: 'function', 0x2f: 'type_argument', 0x30: 'value_argument', 0x34: 'variable', 0x35: 'volatile', 0x37: 'restrict', 0x39: 'namespace', 0x42: 'reference', 0x47: 'atomic',
 };
 const ATTR = {
-  0x02: 'location', 0x03: 'name', 0x0b: 'size', 0x0d: 'bitSize', 0x10: 'lines', 0x11: 'low', 0x12: 'high', 0x1b: 'dir', 0x1c: 'value', 0x22: 'upper',
-  0x37: 'count', 0x38: 'offset', 0x3b: 'line', 0x3e: 'encoding', 0x3f: 'external', 0x49: 'type', 0x55: 'ranges', 0x6b: 'bitOffset',
+  0x02: 'location', 0x03: 'name', 0x0b: 'size', 0x0d: 'bitSize', 0x10: 'lines', 0x11: 'low', 0x12: 'high', 0x1b: 'dir', 0x1c: 'value', 0x22: 'upper', 0x31: 'origin', 0x34: 'artificial',
+  0x37: 'count', 0x38: 'offset', 0x3b: 'line', 0x3c: 'declaration', 0x3e: 'encoding', 0x3f: 'external', 0x47: 'specification', 0x49: 'type', 0x55: 'ranges', 0x6b: 'bitOffset', 0x4c: 'virtual',
 };
 const WRAPPERS = new Set(['typedef', 'const', 'volatile', 'restrict', 'atomic']);
 
@@ -114,7 +114,7 @@ class Dwarf {
   // All names and types of one source file.
   load(unit) {
     if (unit.dies) return unit;
-    unit.dies = new Map(); unit.functions = []; unit.globals = [];
+    unit.dies = new Map(); unit.functions = []; unit.globals = []; unit.inlined = []; unit.classes = new Map();
     const r = new Reader(unit.part.info, unit.first), stack = [];
     while (r.at < unit.end) {
       const d = this.die(r, unit);
@@ -123,12 +123,26 @@ class Dwarf {
       unit.dies.set(d.off, d);
       const up = stack[stack.length - 1];
       if (up) { d.up = up; up.kids.push(d); }
-      if (d.tag === 'function' && d.high !== undefined) unit.functions.push(d);
+      // C++: a function of a class is announced in the class and written somewhere else. The name stands at the first place.
+      for (let k = 0, from = d; k < 3 && (from.specification !== undefined || from.origin !== undefined); k++) {
+        from = unit.dies.get(from.specification !== undefined ? from.specification : from.origin);
+        if (!from) break;
+        for (const x of ['name', 'type', 'artificial', 'line']) if (d[x] === undefined && from[x] !== undefined) d[x] = from[x];
+        d.home = from.up;
+      }
+      if (d.tag === 'function' && d.high !== undefined) { const c = d.home || d.up; if (c && c.tag === 'struct' && !c.name && d.name === 'operator()') { d.of = c; d.lambda = true; d.name = `lambda (line ${d.line})`; } else if (c && c.tag === 'struct' && c.name && d.name) { d.of = c; d.short = d.name; d.name = `${c.name.replace(/<.*/, '')}::${d.name}`; } unit.functions.push(d); }
+      if (d.tag === 'member' && d.artificial && up && /^_vptr/.test(d.name || '')) up.hasVirtual = true;
+      if (d.tag === 'struct' && d.name && d.size && !d.declaration) { const l = unit.classes.get(d.name); if (l) l.push(d); else unit.classes.set(d.name, [d]); }
+      if (d.tag === 'inlined') for (const [a, b] of this.spans(d, unit.part)) unit.inlined.push([a, b, d]);
       if (d.tag === 'variable' && d.name && d.location && d.location[0] === 0x03) { d.addr = new Reader(d.location, 1).u64() + unit.part.shift; unit.globals.push(d); }
-      if (d.tag === 'variable' || d.tag === 'parameter') if (d.location && d.location[0] === 0x91) { const p = new Reader(d.location, 1); d.frame = p.sleb(); if (p.at < d.location.length) d.frame = undefined; }
+      if (d.tag === 'variable' || d.tag === 'parameter') if (d.location && d.location[0] === 0x91) { 
+        const p = new Reader(d.location, 1);
+        d.frame = p.sleb();
+        if (p.at < d.location.length) { const at = d.frame; d.frame = undefined; if (d.location[p.at++] === 0x06) { const plus = p.at < d.location.length && d.location[p.at++] === 0x23 ? p.uleb() : 0; if (p.at === d.location.length) d.behind = { at, plus }; } }      // auto [a, b] = pair: the variable lies behind a pointer
+      }
       if (d.hasKids) stack.push(d);
     }
-    unit.functions.sort((a, b) => a.low - b.low);
+    unit.functions.sort((a, b) => a.low - b.low); unit.inlined.sort((a, b) => a[0] - b[0]);
     return unit;
   }
 
@@ -176,6 +190,32 @@ class Dwarf {
     return rows;
   }
 
+  // The class with this name in the way of the linker: "6Circle" or "N4shop6CircleE"
+  classOf(linked) {
+    this.linked = this.linked || new Map();
+    if (!this.linked.has(linked)) {
+      const parts = [], t = linked.replace(/^N(.*)E$/, '$1');
+      for (let p = 0; p < t.length;) { const m = /^\d+/.exec(t.slice(p)); if (!m) { parts.length = 0; break; } p += m[0].length; parts.push(t.substr(p, +m[0])); p += +m[0]; }
+      let found = null;
+      if (parts.length) for (const u of this.units) if (u.classes) { found = (u.classes.get(parts[parts.length - 1]) || []).find(c => { let k = parts.length - 2; for (let x = c.up; x && k >= 0; x = x.up) if (x.name === parts[k]) k--; return k < 0; }); if (found) break; }
+      this.linked.set(linked, found || null);
+    }
+    return this.linked.get(linked);
+  }
+
+  rowAt(unit, addr) { return last(this.rows(unit), addr, e => e[0]); }
+
+  // Is this address inside a function that the compiler copied into its caller?
+  isInlined(addr) {
+    const u = this.unitAt(addr);
+    if (!u) return false;
+    const l = this.load(u).inlined;
+    let lo = 0, hi = l.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (l[m][0] <= addr) lo = m + 1; else hi = m; }
+    for (let q = lo - 1, k = 0; q >= 0 && k < 40; q--, k++) if (addr < l[q][1]) return true;
+    return false;
+  }
+
   // Address -> { fn, file, line, col, die }. Unknown places give line 0.
   place(addr) {
     const u = this.unitAt(addr);
@@ -198,21 +238,40 @@ function typeOf(d) {                                           // the type of a 
   if (!d || d.type === undefined) return null;
   let t = d.unit.dies.get(d.type);
   while (t && WRAPPERS.has(t.tag)) t = t.type === undefined ? null : t.unit.dies.get(t.type);
-  return t || null;
+  return t && t.tag === 'struct' && SMART.test(t.name || '') ? smart(t) : t || null;
 }
+// unique_ptr<Node> and shared_ptr<Node> are pointers for people too. The address stands at their beginning.
+const SMART = /^(unique|shared|weak)_ptr</;
+function smart(t) {
+  if (t.pointer === undefined) { const a = t.kids.find(k => k.tag === 'type_argument'); t.pointer = a && a.type !== undefined ? { tag: 'pointer', type: a.type, unit: t.unit, kids: [], size: t.size, smart: t.name.split('<')[0] } : null; }
+  return t.pointer || t;
+}
+/** What stands in < > after the name of a type: vector<int> -> [int] */
+const typeArguments = t => t.kids.filter(k => k.tag === 'type_argument').map(typeOf);
 function lengths(t) { return t.kids.filter(k => k.tag === 'range').map(k => k.count !== undefined ? k.count : k.upper !== undefined && typeof k.upper === 'number' ? k.upper + 1 : 0); }
 function sizeOf(t) {
   if (!t) return 1;
-  if (t.tag === 'pointer') return 8;
+  if (t.tag === 'pointer') return t.size || 8;
+  if (t.tag === 'reference') return 8;
   if (t.tag === 'array') return lengths(t).reduce((a, b) => a * b, 1) * sizeOf(typeOf(t));
   return t.size || 1;
 }
 function nameOf(t) {
   if (!t) return 'void';
-  if (t.tag === 'pointer') return nameOf(typeOf(t)) + ' *';
-  return t.name || t.tag;
+  if (t.tag === 'pointer') return t.smart ? `${t.smart}<${nameOf(typeOf(t))}>` : nameOf(typeOf(t)) + ' *';
+  if (t.tag === 'reference') return nameOf(typeOf(t)) + ' &';
+  const plus = t.tag === 'struct' && t.name && t.name.includes('<') ? require('./plus') : null;
+  return plus && plus.inStd(t) ? plus.shortName(t) : t.name || t.tag;
 }
-function members(t) { return t.kids.filter(k => k.tag === 'member'); }
+/** The parts of a struct or class, also those that it got from its base classes. */
+function members(t) {
+  if (t.parts) return t.parts;
+  const out = [];
+  for (const k of t.kids) {
+    if (k.tag === 'base_class') { const b = typeOf(k); if (b && b.kids) for (const m of members(b)) out.push({ ...m, offset: (m.offset || 0) + (typeof k.offset === 'number' ? k.offset : 0) }); } else if (k.tag === 'member' && !k.artificial && !k.external) out.push(k);
+  }
+  return t.parts = out;
+}
 const isChar = t => !!t && t.tag === 'base' && t.size === 1 && (t.encoding === 6 || t.encoding === 8);
 const isFloat = t => !!t && t.tag === 'base' && t.encoding === 4;
 const isSigned = t => !!t && (t.encoding === 5 || t.encoding === 6 || t.encoding === 0x0d);
@@ -223,7 +282,7 @@ function variables(fn) {
   const out = [];
   const walk = (d, low, high) => {
     for (const k of d.kids) {
-      if ((k.tag === 'parameter' || k.tag === 'variable') && k.name) out.push({ name: k.name, die: k, type: typeOf(k), parameter: k.tag === 'parameter', local: k.frame !== undefined, low, high });
+      if ((k.tag === 'parameter' || k.tag === 'variable') && k.name && !(k.artificial && k.name !== 'this')) out.push({ name: k.name, die: k, type: typeOf(k), parameter: k.tag === 'parameter', local: k.frame !== undefined, low, high });
       else if (k.tag === 'block') walk(k, k.low === undefined ? low : k.low, k.high === undefined ? high : k.high);
     }
   };
@@ -231,4 +290,4 @@ function variables(fn) {
   return fn.vars = out;
 }
 
-module.exports = { Dwarf, Reader, typeOf, sizeOf, nameOf, lengths, members, isChar, isFloat, isSigned, variables, last };
+module.exports = { Dwarf, Reader, typeArguments, typeOf, sizeOf, nameOf, lengths, members, isChar, isFloat, isSigned, variables, last };

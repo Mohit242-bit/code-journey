@@ -69,10 +69,10 @@ function statementOn(file, line) {
         found = { kind: 'do', from: b, end: next + 1, cond: [open + 1, end - 1], head: [i, end], body: [b, i], other: null, p };
       } else if (kind !== 'each' || !/^\w[\w\s*]*\b\w+\s*\(/.test(row)) {
         const body = [next, skip(t, next)];
-        let other = null, cond = [open + 1, end - 1];
+        let other = null, cond = [open + 1, end - 1], each = null;
         if (kind === 'if') { const e = space(t, body[1]); if (word(t, e) === 'else') other = [e, skip(t, e + 4)]; }
-        if (kind === 'for') { const parts = split(t, open + 1, end - 1); cond = parts[1] || cond; }
-        found = { kind, from: i, end: (other || body)[1], cond, head: [i, end], body, other, p };
+        if (kind === 'for') { const parts = split(t, open + 1, end - 1); cond = parts[1] || cond; if (parts.length === 1) each = range(t, open + 1, end - 1); }
+        found = { kind, each, from: i, end: (other || body)[1], cond, head: [i, end], body, other, p };
       }
     }
   }
@@ -81,6 +81,15 @@ function statementOn(file, line) {
 }
 function split(t, a, b) { const out = []; let from = a; for (let i = a; i <= b; i++) { if (i === b || t[i] === ';') { out.push([from, i]); from = i + 1; } else if (PAIR[t[i]]) i = close(t, i) - 1; } return out; }
 
+// for (auto &x : list) -> { names: ['x'], of: 'list' }
+function range(t, a, b) {
+  for (let i = a; i < b; i++) {
+    if (PAIR[t[i]]) { i = close(t, i) - 1; continue; }
+    if (t[i] === '?') return null;
+    if (t[i] === ':' && t[i + 1] !== ':' && t[i - 1] !== ':') { const m = /(?:\[([^\]]*)\]|(\w+))\s*$/.exec(t.slice(a, i)); return m ? { names: (m[1] || m[2]).split(',').map(x => x.trim()), of: t.slice(i + 1, b).trim() } : null; }
+  }
+  return null;
+}
 const inside = (range, position) => !!range && position >= range[0] && position < range[1];
 const textOf = (s, range) => s.p.raw.slice(range[0], range[1]).replace(/\s+/g, ' ').trim();
 const position = (file, line, col) => at(clean(file), line, col);

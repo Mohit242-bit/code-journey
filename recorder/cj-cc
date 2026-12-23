@@ -22,8 +22,8 @@ for a in "$@"; do
   esac
   set -- "$@" "$a"
 done
-# C++ files are built and linked, but not recorded.
-case "$0" in *++) plus=1; clang=${CJ_CLANG_PLUS:-$clang++} ;; *) plus=0 ;; esac
+# For C++ the same with clang++. Our small header makes the texts of the C++ library visible for the recorder.
+case "$CJ_PLUS$0" in 1*|*++) plus=1; clang=${CJ_CLANG_PLUS:-$clang++} ;; *) plus=0 ;; esac
 # One more try if clang does not know an option.
 build() {
   "$clang" "$@" && exit 0
@@ -41,17 +41,23 @@ case "$CJ_CHECKS" in
   none) build "$@" -g -O0 $quiet ;;
 esac
 flags="-gdwarf-4 -O0 -fno-omit-frame-pointer -fno-lto -U_FORTIFY_SOURCE $quiet
-  -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift,nonnull-attribute,signed-integer-overflow,bool,enum -fno-sanitize=function -mllvm -asan-stack=0
+  -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift,nonnull-attribute,signed-integer-overflow,bool,enum -fno-sanitize=function -mllvm -asan-stack=0 -fno-sanitize-address-use-after-scope
   -fsanitize-coverage=edge,no-prune,trace-pc-guard,pc-table,trace-loads,trace-stores -finstrument-functions"
-[ $plus = 0 ] || flags="-g -O0 $quiet -fsanitize=address,undefined"
+if [ $plus = 1 ]; then flags="$flags -Wno-error"; set -- "$@" -include "$here/plus.h" -D_GLIBCXX_SANITIZE_VECTOR=1; fi
 
 [ $link = 1 ] || build "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"}      # a library finds the recorder in the program that loads it
 
 # The recorder is built once and kept. Its name holds a checksum, so a new version never meets an old file.
-sum=$( { cat "$here/recorder.c" "$here/library.def"; "$clang" --version; } | cksum | tr ' ' '-')
-recorder="$cache/recorder-$sum.o"
-if [ ! -f "$recorder" ]; then
-  mkdir -p "$cache" && "${CJ_CLANG:-clang}" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/recorder.c" -o "$recorder.$$" && mv "$recorder.$$" "$recorder" || exit 1
+sum=$( { cat "$here"/recorder* "$here"/*.def; "${CJ_CLANG:-clang}" --version; } | cksum | tr ' ' '-')
+ready() {                                                      # ready <file> <compiler>
+  made="$cache/${1%.*}-$sum.o"
+  [ -f "$made" ] || { mkdir -p "$cache" && "$2" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/$1" -o "$made.$$" && mv "$made.$$" "$made"; } || exit 1
+}
+wraps() { awk -F'[(,)]' '/^(FILL|READS|COPYFN|WAITS|TEXT)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^(SPECIAL|FILE)\(/ { printf ",--wrap=%s", $2 }' "$here/$1"; }
+ready recorder.c "${CJ_CLANG:-clang}"
+recorder=$made; wrap=$(wraps library.def)
+if [ $plus = 1 ]; then
+  ready recorder-plus.cc "$clang"
+  set -- "$@" "$made"; wrap="$wrap$(wraps library-plus.def)"
 fi
-wrap=$(awk -F'[(,)]' '/^(FILL|READS|COPYFN|WAITS)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
 build "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -rdynamic "-Wl$wrap" "$recorder" -lm -lpthread

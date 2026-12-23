@@ -3,7 +3,7 @@
 // But we know them: the compiler gives us the start of every small block of code, and a block always runs from its first line to its last.
 // So if the program came to a later line of a block, then all lines before it ran too. For these lines we add an event of the kind LINE.
 const { KIND } = require('./recording');
-const { ENTER, LEAVE, BLOCK, ALLOC, FREE, PRINT } = KIND;
+const { ENTER, LEAVE, BLOCK, ALLOC, FREE, PRINT, PROBLEM, THROW, CAUGHT } = KIND;
 
 /** @param {import('./recording').Recording} r  @param {import('./elf').Elf} elf  @param {import('./dwarf').Dwarf} dwarf
  *  @param {(file: string, line: number) => boolean} wanted   do we want to see this line?
@@ -57,12 +57,14 @@ function addQuietLines(r, elf, dwarf, wanted) {
 
   for (let i = 0; i < r.n; i++) {
     const kind = r.kind[i], t = r.thread[i], stack = stacks[t] || (stacks[t] = []);
-    if (kind === ALLOC || kind === FREE || kind === PRINT) continue;          // their code address is only the last one that we saw
+    if (kind === ALLOC || kind === FREE || kind === PRINT || kind === PROBLEM) continue;          // their code address is only the last one that we saw
+    if (kind === THROW) { for (const f of stack) f.torn = true; continue; }          // an exception: the rest of the lines did not run
+    if (kind === CAUGHT) { while (stack.length > 1 && stack[stack.length - 1].at < r.number(i)) stack.pop(); continue; }
     const spot = spots[r.where[i]];
     if (kind === ENTER) {
       const up = stack[stack.length - 1], from = r.addr[i] ? spotOf(r.addr[i]) : null;
       if (up && from && from.k === up.k && from.g > up.g) goTo(up, from, i);
-      stack.push(entry[t] && spot && entry[t].f === spot.f ? { k: entry[t].k, g: 0, f: spot.f } : { k: spot ? spot.k : -1, g: spot ? spot.g : 0, f: spot ? spot.f : -1 });
+      stack.push(entry[t] && spot && entry[t].f === spot.f ? { k: entry[t].k, g: 0, f: spot.f, at: r.number(i) } : { k: spot ? spot.k : -1, g: spot ? spot.g : 0, f: spot ? spot.f : -1, at: r.number(i) });
       entry[t] = null;
       continue;
     }
@@ -70,9 +72,10 @@ function addQuietLines(r, elf, dwarf, wanted) {
     if (kind === BLOCK && spot.first) { entry[t] = spot; continue; }          // this is reported just before the function begins
     let frame = stack[stack.length - 1], broken = false;
     if (!frame || frame.f !== spot.f) {                        // after longjmp: the calls above did not come to their end
-      if (stack.some(x => x.f === spot.f)) { while (stack[stack.length - 1].f !== spot.f) stack.pop(); frame = stack[stack.length - 1]; } else stack.push(frame = { k: -1, g: 0, f: spot.f });
+      if (stack.some(x => x.f === spot.f)) { while (stack[stack.length - 1].f !== spot.f) stack.pop(); frame = stack[stack.length - 1]; } else stack.push(frame = { k: -1, g: 0, f: spot.f, at: Infinity });
       broken = true;
     }
+    if (frame.torn) { frame.torn = false; frame.k = -1; }
     if (frame.k === spot.k) { if (kind === BLOCK) frame.g = spot.g; else if (spot.g > frame.g) goTo(frame, spot, i, kind === LEAVE ? 1 : 0); else frame.g = spot.g; } else {
       if (kind === BLOCK && !broken && frame.k >= 0) { const l = linesOf(frame.k); for (let g = frame.g + 1; g < l.length; g++) say(i, l[g]); }      // the block before is finished
       frame.k = spot.k; frame.g = spot.g;

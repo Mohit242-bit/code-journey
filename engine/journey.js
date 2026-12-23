@@ -3,13 +3,17 @@
 // One pass over all events. No guessing: what the recording does not say stays unknown.
 const { Elf } = require('./elf');
 const { Dwarf, variables, typeOf, sizeOf, members, lengths } = require('./dwarf');
+const { boxOf, itemOf } = require('./plus');
 const { Recording, KIND } = require('./recording');
 const { Memory, KNOWN, NOT_SET, UNKNOWN } = require('./memory');
 const source = require('./source');
 const { addQuietLines } = require('./quiet');
-const { LOAD, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, PROBLEM } = KIND;
+const { LOAD, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, PROBLEM, THROW, CAUGHT } = KIND;
 
 const NOWHERE = { fn: '', file: '', line: 0, col: 0, die: null, own: false };
+const PLUS = /\.(?:cc|cpp|cxx|c\+\+|C|hh|hpp|hxx|h\+\+|H|ipp|tpp)$/;                            // files with C++
+const ONLY_END = /^\s*}[\s;]*$/;                                // a line with nothing but "}"
+const BINDING = /\bauto\s*(?:const\s*)?&{0,2}\s*\[[\w\s,]+\]/;   // auto [a, b] = pair: the compiler reads a on this line, wherever it is used
 const CELL = 64, BIG = 1 << 18;                                // BIG: from here on a write is not put into every cell
 
 class Journey {
@@ -32,11 +36,22 @@ class Journey {
   place(code) {
     if (!code) return NOWHERE;
     const p = this.dwarf.place(code - this.rec.base - 1);
-    p.own = !!p.file && this.isOwn(p.file);
+    p.own = !!p.file && this.isOwn(p.file) && !this.isMade(p.die);
+    if (p.fn === '__cxx_global_var_init') p.fn = 'before main';
     if (p.own) p.col = source.column(p.file, p.line, p.col);
     p.name = null;
     return p;
   }
+  isInlined(w) { const p = this.places[w]; if (p.inlined === undefined) p.inlined = !!p.die && this.dwarf.isInlined(this.rec.codes[w] - this.rec.base - 1); return p.inlined; }
+  /** Is this a function of the C++ library? The screen does not show it as a call of its own. */
+  isPlus(call) { return !call.own && (call.host >= 0 ? PLUS.test(this.calls[call.host].file) : PLUS.test(call.file) || /\/c\+\+\//.test(call.file)); }
+  // Functions that nobody wrote: C++ makes some of them itself, for example to copy or to destroy a struct.
+  isMade(die) {
+    if (!die) return false;
+    if (die.made === undefined) die.made = !!die.artificial || /^_GLOBAL__/.test(die.name || '') || (!!die.of && /=\s*default\b/.test(source.line(...this.firstLine(die))));
+    return die.made;
+  }
+  firstLine(die) { const row = this.dwarf.rowAt(die.unit, die.low); return [row ? row[1] : '', row ? row[2] : 0]; }
   isOwn(file) { return (!file.startsWith('/usr/') || (this.options.root && file.startsWith(this.options.root + '/'))) && this.exists(file); }
   exists(file) {
     this.known = this.known || new Map();
@@ -47,10 +62,18 @@ class Journey {
   // Where did event i happen? Line 0 (made by the compiler) becomes the line of the function.
   at(i) {
     const p = this.places[this.rec.where[i]];
-    if (this.rec.kind[i] === ENTER && this.stepOf[i] >= 0) { const s = this.steps[this.stepOf[i]]; return { ...p, file: s.file, line: s.line, die: this.calls[s.call].die }; }      // a step that only calls a function
+    if ((this.rec.kind[i] === ENTER || this.rec.kind[i] === LEAVE) && this.stepOf[i] >= 0) { const s = this.steps[this.stepOf[i]]; return { ...p, file: s.file, line: s.line, die: this.calls[s.call].die }; }      // a step that only calls a function
     if (p.line) return p;
     const c = this.calls[this.callOf[i]];
     return c ? { ...p, file: p.file || c.file, line: c.line } : p;
+  }
+  /** Where in the code does step n begin? For a step that only calls a function: the place of the call. */
+  codeOfStep(n, e = this.steps[n].event) {
+    const c = this.calls[this.callOf[e]], s = this.steps[n];
+    if (!c || c.id === s.call) return this.rec.codes[this.rec.where[e]] - this.rec.base - 1;
+    let k = c;
+    while (k.parent >= 0 && k.parent !== s.call) k = this.calls[k.parent];
+    return k.from ? k.from - this.rec.base - 1 : 0;
   }
   // The line that called this function.
   siteOf(call) {
@@ -63,8 +86,16 @@ class Journey {
     if (!p) this.sites.set(code, p = code ? this.place(code) : NOWHERE);
     return p;
   }
+  /** An event inside a function of the C++ library: the line of ours that called it. { place, call, lib, event }  lib: the library function that we called. */
+  ownSite(i) {
+    let c = this.calls[this.callOf[i]], lib = null;
+    while (c && !c.own) { lib = c; c = this.calls[c.parent]; }
+    if (!c || !lib) return null;
+    const place = this.siteOf(lib);
+    return place.own && place.line ? { place, call: c, lib, event: lib.at } : null;
+  }
   // The call in which event i happened. For a step that only calls a function: the caller.
-  callAt(i) { return this.rec.kind[i] === ENTER && this.stepOf[i] >= 0 ? this.steps[this.stepOf[i]].call : this.callOf[i]; }
+  callAt(i) { return (this.rec.kind[i] === ENTER || this.rec.kind[i] === LEAVE) && this.stepOf[i] >= 0 ? this.steps[this.stepOf[i]].call : this.callOf[i]; }
   nameOf(i) {                                                  // the name in the source at event i
     const p = this.places[this.rec.where[i]];
     if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
@@ -87,7 +118,7 @@ class Journey {
 
   walk() {
     const r = this.rec, n = r.n, { kind, addr, thread, where } = r;
-    this.calls = []; this.steps = []; this.loops = []; this.prints = []; this.errors = []; this.problems = [];        // errors: what went to the error output. problems: what the checks said on the way
+    this.calls = []; this.steps = []; this.loops = []; this.prints = []; this.errors = []; this.problems = []; this.throws = [];        // errors: what went to the error output. problems: what the checks said on the way
     this.callOf = new Int32Array(n).fill(-1); this.stepOf = new Int32Array(n).fill(-1);
     this.blocks = []; this.blockIndex = new Map(); this.liveBlock = new Map();
     this.bigCopies = []; this.unseen = new Map();             // unseen: address -> events where a value was suddenly another one
@@ -107,24 +138,37 @@ class Journey {
       const k = kind[i], place = this.places[where[i]];
       const stack = this.stack = stacks[thread[i]] || (stacks[thread[i]] = []);
       if (k === BLOCK) { const e = this.after(i); if (e >= 0 && kind[e] === ENTER && this.places[where[e]].die === place.die) continue; }      // reported just before its function begins
+      if ((k === ENTER || k === LEAVE) && this.isInlined(where[i])) { const c = stack[stack.length - 1]; if (c) this.callOf[i] = c.id; continue; }      // it has no frame of its own
       if (k === ENTER) {
         const frame = r.number(i), bottom = stack.length ? stack[0].frame : 0;          // a new call always lies below the open ones. So a call that lies deeper is over: longjmp
         if (frame <= bottom && frame > bottom - (1 << 26)) while (stack.length > 1 && stack[stack.length - 1].frame && stack[stack.length - 1].frame <= frame) { const x = stack.pop(); x.end = i; x.left = true; }
         const up = stack[stack.length - 1];
         if (up && up.own && addr[i]) {          // put(&words, "one", 1): this line reads nothing, so it has no step yet
           const site = this.siteAt(addr[i]), now = this.steps[up.step];
-          if (site.own && site.line && site.die === up.die && (!now || now.line !== site.line || now.file !== site.file)) {
+          if (site.own && site.line && site.die === up.die && (place.own || !ONLY_END.test(source.line(site.file, site.line))) && (!now || now.line !== site.line || now.file !== site.file)) {
             this.stepOf[i] = up.step = this.steps.length;
             this.steps.push({ event: i, call: up.id, file: site.file, line: site.line, back: up.back, freed: 0 });
             up.back = -1;
           }
         }
+        const host = up ? (up.own ? up : this.calls[up.host]) : null;                       // host: the function of ours that is behind this call. For the screen it is the caller
+        if (up && !place.own && up.own && up.step >= 0) this.stepOf[i] = up.step;
+        if (place.own) for (let c = up; c && !c.own; c = this.calls[c.parent]) c.leads = true;       // a library function that calls one of ours: sort() with our own comparison
         const call = {
-          id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
-          at: i, end: -1, frame, thread: thread[i], depth: stack.length, by: up ? up.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
+          id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1, host: host ? host.id : -1,
+          at: i, end: -1, frame, thread: thread[i], depth: host ? host.depth + 1 : 0, by: host ? host.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
         };
+        call.plus = call.own && PLUS.test(call.file || '');
         this.calls.push(call); stack.push(call); this.callOf[i] = call.id;
         this.apply(state, i);
+        continue;
+      }
+      if (k === THROW) { const c = stack[stack.length - 1]; this.throws.push(this.thrown(i, c)); continue; }
+      if (k === CAUGHT) {                                      // the exception jumped out of all calls that lie deeper
+        while (stack.length > 1 && stack[stack.length - 1].frame && stack[stack.length - 1].frame < r.number(i)) { const x = stack.pop(); x.end = i; x.left = true; }
+        const c = stack[stack.length - 1], t = this.throws.findLast(x => x.thread === thread[i] && x.caught < 0);
+        if (c) { this.callOf[i] = c.id; c.back = -1; c.catches = t || null; }
+        if (t && c) t.caught = c.id;
         continue;
       }
       // the end of a call is missing after longjmp or exit
@@ -135,23 +179,40 @@ class Journey {
         if (q >= 0) { const x = gone.splice(q, 1)[0]; x.end = -1; x.left = false; x.seen = x.seen || []; stack.push(x); }
       }
       if (!stack.length && place.own && (k === LOAD || k === STORE || k === BLOCK)) {        // the beginning of the run is overwritten: we start in the middle of a function
-        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, thread: thread[i], depth: 0, by: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
+        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, host: -1, at: i, end: -1, frame: 0, thread: thread[i], depth: 0, by: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
         this.calls.push(call); stack.push(call);
       }
       const call = stack[stack.length - 1];
       if (call) this.callOf[i] = call.id;
       if (k === LEAVE) {
-        if (call) { call.end = i; call.seen = null; stack.pop(); if (stack.length) stack[stack.length - 1].back = call.id; }
+        if (call && !call.own) this.apply(state, i);
+        if (call) {
+          call.end = i; call.seen = null; stack.pop();
+          const up = stack[stack.length - 1];
+          if (up && (call.own || !PLUS.test(up.file || ''))) up.back = call.id;
+          else if (up && call.leads && up.own) {               // sort() with our own comparison is over: now we see what it did
+            const site = this.siteOf(call), kid = this.calls.findLast(c => c.own && c.by === up.step && c.id > call.id);
+            if (site.own && site.line) { up.step = this.steps.length; this.stepOf[i] = up.step; this.steps.push({ event: i, call: up.id, file: site.file, line: site.line, back: kid ? kid.id : -1, freed: 0 }); }
+          }
+        }
         continue;
       }
       if (k === FROM) { this.apply(state, i); continue; }
+      if (k === PROBLEM && r.size[i] === 2) { this.broken = this.broken || []; const h = call && (call.own ? call : this.calls[call.host]); if (h && h.step >= 0 && this.broken.length < 100) this.broken.push({ event: i, text: r.text(i), step: h.step, call: h.id, lib: call.id }); continue; }      // a rule of the C++ library
       if (k === PROBLEM) { this.problems.push({ event: i, text: r.text(i) }); if (call && call.step >= 0) this.stepOf[i] = call.step; continue; }
       if (k === ALLOC) { this.addBlock(i, place); this.apply(state, i); continue; }
       if (k === FREE) { this.freeBlock(i); if (call && call.step >= 0) { this.steps[call.step].freed = addr[i]; this.stepOf[i] = call.step; } continue; }
       if (k === PRINT) (r.size[i] === 2 ? this.errors : this.prints).push(i);
       if (k === COPY) this.noteCopy(i);
       if (k === STORE) this.noteStore(i);
+      if (k === PRINT && call && !(place.own && call.own)) {   // cout << x: a library function prints for our line
+        const h = call.own ? call : this.calls[call.host];
+        if (h && h.step >= 0) { const s = this.steps[h.step]; this.stepOf[i] = h.step; if (!call.own) (s.extra = s.extra || []).push(i); }
+        continue;
+      }
       if (!call || !(place.own || (!place.line && call.own))) { this.apply(state, i); continue; }
+      if (call.plus && (k === BLOCK ? this.isTidying(i, call) : (k === STORE || k === LOAD) && call.slots && call.slots.has(r.addr[i]))) { this.apply(state, i); continue; }
+      if (call.plus && (k === BLOCK || k === LOAD) && call.step >= 0 && this.steps[call.step].line !== place.line && this.isBinding(i, place)) { this.stepOf[i] = call.step; this.apply(state, i); continue; }
       this.stepFor(i, k, call, place);
       if (k === LOAD) this.load(state, i, call, place);
       else { this.apply(state, i); if (k === STORE || k === COPY) this.checkWrite(i, call, place, k); if (k !== COPY && k !== KIND.LINE && k !== KIND.WAIT) this.flagLoose(state, i, k, call, place); }
@@ -159,6 +220,40 @@ class Journey {
     this.stack = stacks[Math.max(0, r.endedBy)] || stacks[0] || []; this.stacks = stacks;
     for (const c of this.calls) { c.seen = null; }
     this.steps.forEach((s, i) => { const c = this.calls[s.call]; if (c.first < 0) c.first = i; c.last = i; });
+  }
+
+  // C++ destroys the variables at the end of a block. The compiler makes hidden code for this, with a hidden number that says where to go on.
+  // It carries the line of something else, so it must not look like a step.
+  isTidying(i, call) {
+    let d = this.after(i);
+    for (let k = 0; k < 4 && d >= 0 && this.rec.kind[d] === BLOCK; k++) d = this.after(d);
+    if (d >= 0 && this.rec.kind[d] === ENTER && !this.places[this.rec.where[d]].own && /~/.test(this.places[this.rec.where[d]].fn)) return call.step >= 0;
+    const { kind, addr, size } = this.rec, hidden = e => size[e] === 4 && addr[e] < call.frame && addr[e] > call.frame - (1 << 20) && !(call.die && variables(call.die).some(v => v.local && addr[e] >= call.frame + v.die.frame && addr[e] < call.frame + v.die.frame + sizeOf(v.type))), line = e => this.places[this.rec.where[e]].line;
+    let e = this.after(i);
+    for (let k = 0; k < 3 && e >= 0 && kind[e] === BLOCK; k++) e = this.after(e);
+    if (e < 0 || (kind[e] !== LOAD && kind[e] !== STORE) || !hidden(e) || !call.frame) return false;
+    if (kind[e] === LOAD) { if (line(e)) return false; } else for (let q = this.after(e), k = 0; ; q = this.after(q), k++) { if (q < 0 || k > 3 || (kind[q] !== BLOCK && kind[q] !== LOAD)) return false; if (kind[q] === LOAD) { if (addr[q] !== addr[e] || line(q)) return false; break; } }
+    (call.slots = call.slots || new Set()).add(addr[e]);
+    return true;
+  }
+
+  // auto [a, b] = pair: when a is used later, the compiler reads it on the line where it was made
+  isBinding(i, place) {
+    if (!BINDING.test(source.line(place.file, place.line))) return false;
+    let e = i;
+    for (let k = 0; k < 4 && e >= 0 && this.rec.kind[e] === BLOCK; k++) e = this.after(e);
+    if (e < 0 || this.rec.kind[e] !== LOAD || this.rec.size[e] !== 8) return false;
+    const p = this.places[this.rec.where[e]];
+    return p.line === place.line && p.col === place.col;
+  }
+
+  // An exception: { event, type, text, thread, call, step, caught }
+  thrown(i, c) {
+    const [type, ...rest] = this.rec.text(i).split('\n'), h = c && !c.own ? this.calls[c.host] : c;
+    const x = { event: i, type, text: rest.join('\n'), thread: this.rec.thread[i], call: h ? h.id : -1, step: h ? h.step : -1, lib: c && !c.own ? c.id : -1, caught: -1 };
+    if (h) this.callOf[i] = c.id;
+    if (x.step >= 0) (this.steps[x.step].throws = this.steps[x.step].throws || []).push(x);
+    return x;
   }
 
   // Does this event belong to the current step, or does a new one begin?
@@ -170,12 +265,13 @@ class Journey {
       if (q >= 0) { again = call.seen[q]; call.seen.length = q + 1; } else call.seen.push({ where: w, step: -1, loop: null });
     }
     const now = this.steps[call.step], last = again && (again.loop ? again.loop.rounds[again.loop.rounds.length - 1] : again.step);
-    const quiet = now && !again && (!place.line || (k !== PRINT && k !== COPY && /^\s*}[\s;]*$/.test(source.line(file, line))));      // the compiler did something at a lonely "}": nothing to see for people
+    const quiet = now && !again && (!place.line || (k !== PRINT && k !== COPY && ONLY_END.test(source.line(file, line))));      // the compiler did something at a lonely "}": nothing to see for people
     const joined = again && now && now.line === line && now.file === file && last !== call.step;                                // "i++" and the check "i < n" of a loop are one step
     if (quiet || joined) { /* belongs to the step that we are in */ } else if (!now || now.line !== line || now.file !== file || again || (call.back >= 0 && (k === STORE || k === PRINT || k === COPY))) {
       call.step = this.steps.length;
       this.steps.push({ event: i, call: call.id, file, line, back: call.back, freed: 0 });
       call.back = -1;
+      if (call.catches) { this.steps[call.step].catches = call.catches; call.catches = null; }
     }
     this.stepOf[i] = call.step;
     if (k === BLOCK) { const b = call.seen[call.seen.length - 1]; if (b.step < 0) b.step = call.step; }
@@ -209,6 +305,7 @@ class Journey {
     const r = this.rec, m = s.memory, a = r.addr[i], t = r.thread[i], loose = s.loose[t] || (s.loose[t] = []);
     switch (r.kind[i]) {
       case ENTER: {
+        if (this.isInlined(r.where[i])) break;
         const die = this.places[r.where[i]].die, frame = r.number(i);
         if (die) for (const v of variables(die)) if (v.local && !(v.parameter && v.die.frame > 0)) m.mark(frame + v.die.frame, sizeOf(v.type), NOT_SET);
         for (const p of this.byValue(i)) {                     // a big struct as an argument: the compiler copies it without telling us
@@ -217,6 +314,7 @@ class Journey {
         break;
       }
       case ALLOC: m.mark(a, r.number(i), NOT_SET); break;
+      case LEAVE: { const c = this.calls[this.callOf[i]]; if (loose.length && c && !c.own && this.isPlus(c)) s.loose[t] = loose.filter(x => x.event < c.at); break; }       // what only the library read says nothing about our program
       case FROM: s.from[t] = a; break;
       case COPY: {
         const from = s.from[t], bytes = r.isFill(i) ? null : r.bytes(i);
@@ -277,7 +375,8 @@ class Journey {
     const t = this.rec.thread[i], loose = s.loose[t];
     if (!loose || !loose.length) return;
     s.loose[t] = loose.filter(x => {
-      const here = this.callOf[x.event] === call.id;
+      const here = this.callOf[x.event] === call.id, from = this.calls[this.callOf[x.event]];
+      if (from && !from.own && this.isPlus(from)) return false;
       if (k === STORE) {
         if (!here || this.at(x.event).line !== place.line) return true;
         if (this.rec.addr[x.event] === this.rec.addr[i] && !/(\+\+|--|[-+*/%&|^]=|<<=|>>=)/.test(source.line(place.file, place.line))) return false;     // setting one bit field reads its neighbours first
@@ -292,16 +391,17 @@ class Journey {
     const v = call.die && variables(call.die).find(x => x.local && a >= call.frame + x.die.frame && a < call.frame + x.die.frame + sizeOf(x.type));
     const base = v ? v.name : (/^\*?\s*(\w+)/.exec(name) || [])[1];
     if (!base) return null;
-    const direct = !v || (v.type && v.type.tag === 'array'), pattern = new RegExp((direct ? '(?<![\\w.>&]|->)&?\\s*' : '&\\s*') + base + '\\b(?!\\s*[-.[(=])', 'g'), done = new Set();
+    const plus = PLUS.test(call.file), direct = plus || !v || (v.type && v.type.tag === 'array'), pattern = new RegExp((direct ? '(?<![\\w.>&]|->)&?\\s*' : '&\\s*') + base + '\\b(?!\\s*[-.[(=])', 'g'), done = new Set();
     for (let q = this.steps.length - 1; q >= Math.max(0, call.first < 0 ? this.steps.length - 5000 : call.first); q--) {
       const st = this.steps[q];
       if (st.call !== call.id || done.has(st.line)) continue;
       done.add(st.line);
       const t = source.line(st.file, st.line);
+      if (plus && new RegExp(`>>\\s*${base}\\b`).test(t)) return { event: st.event, name: '>>' };                  // cin >> x
       for (const m of t.matchAll(pattern)) {
         let depth = 0, p = m.index - 1;
         while (p >= 0 && !(t[p] === '(' && !depth)) { depth += (t[p] === ')') - (t[p] === '('); p--; }
-        const f = /(\w+)\s*$/.exec(t.slice(0, Math.max(p, 0)));
+        const f = /(\w+)(?:<[^()]*>)?\s*$/.exec(t.slice(0, Math.max(p, 0)));
         if (f && !this.isOwnFunction(f[1]) && !/^(if|while|for|switch|return|sizeof|printf|puts|free|fprintf|assert|strlen|strcmp)$/.test(f[1])) return { event: st.event, name: f[1] };
       }
     }
@@ -310,7 +410,7 @@ class Journey {
   isOwnFunction(name) {
     if (!this.ownNames) { this.ownNames = new Set(); }
     if (this.ownNames.size === 0 || this.ownNames.units !== this.dwarf.units.length) {
-      for (const u of this.dwarf.units) if (u.functions) for (const f of u.functions) if (f.name) this.ownNames.add(f.name);
+      for (const u of this.dwarf.units) if (u.functions) for (const f of u.functions) if (f.name && !f.name.startsWith('__') && this.isOwn(this.firstLine(f)[0])) { this.ownNames.add(f.name); if (f.short) this.ownNames.add(f.short); }
       this.ownNames.units = this.dwarf.units.length;
     }
     return this.ownNames.has(name);
@@ -333,9 +433,18 @@ class Journey {
     const { kind, thread, n: count } = this.rec;
     let i = this.steps[n].event;
     const t = thread[i];
-    if (kind[i] === ENTER) return i - 1;
-    while (i + 1 < count && !(thread[i + 1] === t && (kind[i + 1] === ENTER || kind[i + 1] === LEAVE || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
+    const ours = e => this.callOf[e] >= 0 && this.calls[this.callOf[e]].own && !this.isInlined(this.rec.where[e]);                  // functions of the C++ library belong to the line that calls them
+    if (kind[i] === ENTER && ours(i)) return i - 1;
+    const last = e => ours(e) || (kind[e] === ENTER && this.callOf[e] >= 0 && this.isEnd(this.calls[this.callOf[e]], this.steps[n].call));
+    while (i + 1 < count && !(thread[i + 1] === t && (((kind[i + 1] === ENTER || kind[i + 1] === LEAVE) && last(i + 1)) || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
     return i;
+  }
+
+  // At the end of a function the variables are destroyed. That is after the last step: people still want to see their values.
+  isEnd(c, step) {
+    if (c.parent !== step || c.own || !/~/.test(c.fn)) return false;
+    if (c.over === undefined) { const p = this.siteOf(c); c.over = !p.line || source.line(p.file, p.line)[p.col - 1] === '}'; }
+    return c.over;
   }
 
   // ---------------------------------------------------------------- blocks from malloc
@@ -402,13 +511,16 @@ class Journey {
   }
   // The type of a name like "it->name" in this call.
   typeOfName(call, name, code) {
-    const parts = name.replace(/\s+/g, '').match(/->|\.|\[[^[\]]*\]|\w+/g);
+    const parts = name.replace(/\s+|\w+::/g, '').match(/->|\.|\[[^[\]]*\]|\w+/g), real = x => (x && x.tag === 'reference' ? typeOf(x) : x);
     if (!parts || !call.die) return null;
     const here = variables(call.die).filter(v => v.name === parts[0] && (code === undefined || (code >= v.low && code <= v.high))).pop();
     let t = here ? here.type : null;
+    if (!t && call.die.of) { const m = members(call.die.of).find(x => x.name === parts[0]); if (m) t = typeOf(m); }              // in a function of a class, its members have short names
     if (!t) for (const u of this.dwarf.units) { const g = u.globals && u.globals.find(x => x.name === parts[0]); if (g) { t = typeOf(g); break; } }
+    t = real(t);
     for (let i = 1; t && i < parts.length; i++) {
-      if (parts[i] === '->' || parts[i] === '.') { if (t.tag === 'pointer') t = typeOf(t); const m = t && members(t).find(x => x.name === parts[i + 1]); t = m ? typeOf(m) : null; i++; } else if (parts[i][0] === '[') t = t.tag === 'array' && lengths(t).length > 1 ? null : typeOf(t);
+      if (boxOf(t) && (parts[i][0] === '[' || parts[i] === '->')) { t = boxOf(t) === 'string' && parts[i][0] !== '[' ? null : real(itemOf(t)); if (parts[i] !== '->') continue; }
+      if (parts[i] === '->' || parts[i] === '.') { if (t && t.tag === 'pointer') t = typeOf(t); const m = t && members(t).find(x => x.name === parts[i + 1]); t = m ? real(typeOf(m)) : null; i++; } else if (parts[i][0] === '[') t = t.tag === 'array' && lengths(t).length > 1 ? null : typeOf(t);
     }
     return t;
   }
@@ -446,7 +558,7 @@ class Journey {
 
   // ---------------------------------------------------------------- one step
 
-  // All events of step n, without those of the functions that it called.
+  // All events of step n, without those of the functions that it called. Only what a library function printed for this line belongs to it.
   eventsOf(n) {
     const s = this.steps[n], out = [], { thread } = this.rec, t = thread[s.event];
     for (let i = s.event, end = this.callEnd(s.call); i <= end; i++) {
@@ -455,7 +567,7 @@ class Journey {
       if (enter && this.stepOf[i] > n && this.steps[this.stepOf[i]].call === s.call) break;
       if (this.stepOf[i] === n && !enter) out.push(i);
       else if (this.stepOf[i] > n && this.callOf[i] === s.call) break;
-      else if (enter) { const c = this.calls[this.callOf[i]]; if (c.end < 0) break; i = c.end; }
+      else if (enter) { const c = this.calls[this.callOf[i]], stop = c.end < 0 ? end : c.end; if (s.extra) for (const e of s.extra) if (e > i && e < stop) out.push(e); if (c.end < 0) break; i = c.end; }
     }
     return out;
   }

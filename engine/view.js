@@ -64,20 +64,20 @@ class View {
 
   step({ n }) {
     n = this.step_(n);
-    const { j, story } = this, s = j.steps[n], old = new Map(), writes = story.writes(n), before = new Picture(j, n, true);
+    const { j, story } = this, s = j.steps[n], old = new Map(), writes = story.writes(n), boxes = j.calls[s.call].plus ? story.boxes(n, new Picture(j, story.startOf(n), true)) : null, before = new Picture(j, n, true);
     for (const w of writes) { const t = j.rec.kind[w.event] === STORE ? story.typeAt(w.event) : null; if (t && sizeOf(t) <= 8) old.set(w.addr, before.value(w.addr, t, w.name)); }
-    const picture = new Picture(j, n), say = story.tell(n, old, picture), data = picture.make(), t = j.rec.thread[s.event];
+    const picture = new Picture(j, n), changes = boxes ? story.changes(n, boxes, picture) : [], say = story.tell(n, old, picture, changes), data = picture.make(), t = j.rec.thread[s.event];
     if (j.stacks.filter(Boolean).length > 1) say.unshift(t ? `Thread ${t + 1}: ` : 'Main thread: ');
-    return { n, thread: t, call: s.call, fn: j.calls[s.call].fn, file: this.short(s.file), line: s.line, say, data, notes: this.notes(n, picture), loops: this.loops(n), way: this.way(s.call), over: this.over(n, 1), overBack: this.over(n, -1), printed: this.printed(n), stop: !!this.card.stopped && this.card.stopped.step === n };
+    return { n, thread: t, call: s.call, fn: j.calls[s.call].fn, file: this.short(s.file), line: s.line, say, data, notes: this.notes(n, picture, changes), loops: this.loops(n), way: this.way(s.call), over: this.over(n, 1), overBack: this.over(n, -1), printed: this.printed(n), stop: !!this.card.stopped && this.card.stopped.step === n };
   }
 
   // The notes beside the lines: only this call, and only the current round of every loop.
-  notes(n, picture) {
+  notes(n, picture, changes) {
     const { story } = this, loops = story.loopsAt(n), out = {};
     let q = n;
     for (let k = 0; q >= 0 && k < 400; k++) {
       const s = this.j.steps[q];
-      if (!out[s.line]) { const t = story.note(q, q === n ? picture : null); if (t.length) out[s.line] = t; }
+      if (!out[s.line]) { const t = story.note(q, q === n ? picture : null, q === n ? changes : this.changesAt(q)); if (t.length) out[s.line] = t; }
       const p = story.prev[q];
       if (p < 0) break;
       const out_ = loops.find(l => p >= l.rounds[0] && p < l.rounds[Math.max(0, story.roundOf(l, n))]);                   // an older round of this loop: jump over it
@@ -86,6 +86,14 @@ class View {
     }
     return out;
   }
+  // C++: the changes of an older step. For the picture we must go back in time, so we only do it for the steps nearby.
+  changesAt(q) {
+    const { j, story } = this;
+    if (!j.calls[j.steps[q].call].plus) return [];
+    this.changed = this.changed || new Map();
+    if (!this.changed.has(q)) { if (this.changed.size > 5000) this.changed.clear(); const b = story.boxes(q, new Picture(j, story.startOf(q), true)); this.changed.set(q, b.size || story.boxes(q, new Picture(j, q)).size ? story.changes(q, b, new Picture(j, q)) : []); }
+    return this.changed.get(q);
+  }
   loops(n) {
     const { story } = this;
     return story.loopsAt(n).slice(0, 6).map(l => { const k = story.roundOf(l, n), count = story.count(l); return { id: l.id, line: this.lineOfLoop(l), file: this.short(l.file), round: k, count, done: k >= count, back: l.rounds[Math.max(0, k - 1)], next: l.rounds[Math.min(l.rounds.length - 1, k + 1)], cut: !!this.j.calls[l.call].cut }; });
@@ -93,7 +101,7 @@ class View {
   lineOfLoop(l) { const s = this.story.statementOf(l); return s && s.kind === 'do' ? require('./syntax').lineOf(l.file, s.from) : l.line; }
 
   // The calls from main() down to this one. A very deep one is cut in the middle: null stands for the gap.
-  way(id) { const out = []; for (let c = id; c >= 0; c = this.j.calls[c].parent) out.push(c); out.reverse(); return out.length > 70 ? [...out.slice(0, 8), null, ...out.slice(-50)] : out; }
+  way(id) { const out = []; for (let c = id; c >= 0; c = this.j.calls[c].parent) if (!this.j.isPlus(this.j.calls[c])) out.push(c); out.reverse(); return out.length > 70 ? [...out.slice(0, 8), null, ...out.slice(-50)] : out; }
 
   // One step on, but without the inside of the functions that this line calls.
   over(n, d) {
@@ -116,7 +124,7 @@ class View {
 
   kids({ id }) {
     const { j, story } = this, all = [];
-    if (id === undefined || id < 0) { for (const c of j.calls) if (c.parent < 0) all.push(c); } else for (const c of story.kidsOf(Number(id))) all.push(c);
+    if (id === undefined || id < 0) { for (const c of j.calls) if (c.parent < 0 && !j.isPlus(c)) all.push(c); else if (c.own && c.host < 0 && c.parent >= 0) all.push(c); } else for (const c of story.kidsOf(Number(id))) all.push(c);
     const seen = new Map(), out = [];
     for (const c of all) {
       let g = seen.get(c.fn);
@@ -132,7 +140,7 @@ class View {
     for (const id of list) if (!this.known.has(id)) { const c = j.calls[id]; todo.push([c.at, id, 'args']); if (c.end >= 0) todo.push([c.end, id, 'back']); this.known.set(id, { args: '', back: '' }); }
     todo.sort((a, b) => a[0] - b[0]);                          // in the order of time, because then the memory only has to go forward once
     for (const [event, id, what] of todo) {
-      const c = j.calls[id], picture = Picture.atEvent(j, event, c.parent), text = v => v.text.replace(/^→ /, '');
+      const c = j.calls[id], picture = Picture.atEvent(j, event, c.host >= 0 ? c.host : c.parent), text = v => v.text.replace(/^→ /, '');
       if (what === 'args') this.known.get(id).args = c.fn === 'main' ? '' : story.argsOf(c, picture).map(text).join(', '); else { const v = story.resultOf(c, picture); this.known.get(id).back = v ? text(v) : ''; }
     }
     return list.map(id => { const c = j.calls[id]; return { id, fn: c.fn, ...this.known.get(id), kids: story.kidCount[id], step: c.first >= 0 ? c.first : c.by, stop: !!open && open.has(id), born: this.born >= 0 && j.steps[this.born].call === id }; });

@@ -47,7 +47,7 @@
 #define DATA_RING (1ULL << 27)     // so much of the texts and copied memory is kept: 128 MB
 #define PC ((uint64_t)__builtin_return_address(0))
 
-enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT, PROBLEM };
+enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT, PROBLEM, THROW = 14, CAUGHT };       // 13 is used by the engine
 
 typedef struct { uint64_t head, addr, value; } Event;          // head = code address:48 | kind:4 | log2(size):3 | thread:9
 typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked, first, data_ring, data_next, ended_by, cut; } Header;
@@ -219,6 +219,15 @@ static void filled(const void *to, int byte, size_t n, uint64_t pc) {
 
 // Before a function that may wait. If the program is stopped while it waits, then we still know the line.
 static void waits(uint64_t pc) { if (RECORDING) { finish_write(); add(WAIT, 0, pc, 0, 0); } }
+
+// For recorder-plus.cc
+void cj_wrote(const void *to, size_t n, uint64_t pc) { wrote(to, n, pc); }
+void cj_waits(uint64_t pc) { waits(pc); }
+void cj_touched(void) { if (RECORDING) header->touched = 1; }
+int cj_records(void) { return header && !off; }
+void cj_caught(uint64_t frame, uint64_t pc) { if (RECORDING) { finish_write(); add(CAUGHT, 0, pc, 0, frame); } }
+void cj_problem(const char *text, size_t n, uint64_t pc) { if (RECORDING) { finish_write(); add(PROBLEM, 1, pc, save_data(text, n), n); } }
+void cj_thrown(const char *text, size_t n, uint64_t pc) { if (RECORDING) { finish_write(); add(THROW, 0, pc, save_data(text, n), n); } }
 
 #define FILL(ret, name, params, args, to, len) \
     ret __real_##name params; \

@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { detect, build, findClang, ownFolder, BuildError, inside } = require('./build');
+const { detect, build, findClang, plusOf, ownFolder, BuildError, inside, SOURCE, PLUS } = require('./build');
 const { run } = require('./run');
 const { Journey } = require('./journey');
 const { makeCard } = require('./card');
@@ -43,13 +43,13 @@ async function work(o, made) {
   const old = o.version ? o.version(project) : null, how = old ? { source: old.source, folder: old.folder } : {};
   if (old) project.top = old.top;
   const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = made.folder = newFolder(home);
-  const small = project.kind === 'files', name = o.targets[0] && !/\.c$/.test(o.targets[0]) ? o.targets[0] : './' + path.basename(project.program);
+  const small = project.kind === 'files' && !project.plus, name = o.targets[0] && !SOURCE.test(o.targets[0]) ? o.targets[0] : './' + path.basename(project.program);
   const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected, code: old ? old.name : undefined };
 
   state('build');
   let program, second = null, warned = null;
   try {
-    if (small) warned = compilerWarnings(project);
+    if (project.kind === 'files') warned = compilerWarnings(project);
     if (small && o.deep !== false) second = build(project, { ...how, checks: 'memory' }).catch(() => null);
     program = await build(project, { ...how, onLine: o.onBuild });
   } catch (e) {
@@ -92,9 +92,10 @@ async function work(o, made) {
   if (journey.rec.short) card = { ...card, stopped: null, born: null, bad: [], chain: [], more: [] };      // the end was not recorded: we cannot say where it stopped
 
   // May we run it again? Not if it changed something outside, and not if a person typed something that we did not see.
-  const again = o.deep !== false && !journey.rec.touched && (!journey.rec.asked || result.input !== undefined), repeat = { ...options, input: result.input === undefined ? '' : result.input };
+  // For C++ there is no second check: it does not know what the C++ library set, and would tell wrong things.
+  const checkable = !project.plus && ![...journey.files].some(f => PLUS.test(f)), again = checkable && o.deep !== false && !journey.rec.touched && (!journey.rec.asked || result.input !== undefined), repeat = { ...options, input: result.input === undefined ? '' : result.input };
   if (['used_before_set', 'wrong_output', 'ok'].includes(card.status) && (small || o.deep || card.status === 'used_before_set')) {
-    if (again || o.deep) {
+    if (again || (o.deep && checkable)) {
       state('second check');
       const p = await (second || build(project, { ...how, checks: 'memory' }).catch(() => null)), found = p && await secondCheck(p, { ...repeat, folder: path.join(folder, 'second') });
       fs.rmSync(path.join(folder, 'second'), { recursive: true, force: true });
@@ -152,7 +153,7 @@ function useSecond(card, found, journey) {
 
 // The normal compiler also knows many mistakes. We ask it at the same time, without building anything.
 function compilerWarnings(project) {
-  return new Promise(ok => execFile(findClang().name, [...WARN, ...(project.flags || []).filter(f => /^-(I|D|U|std|include|isystem)/.test(f) || f.startsWith('/')), ...project.files], { cwd: project.root, timeout: 10000, maxBuffer: 1 << 24 }, (e, out, err) => ok(warnings(err || '', project.root))));
+  return new Promise(ok => execFile(project.plus ? plusOf(findClang()) : findClang().name, [...WARN, ...(project.flags || []).filter(f => /^-(I|D|U|std|include|isystem)/.test(f) || f.startsWith('/')), ...project.files], { cwd: project.root, timeout: 10000, maxBuffer: 1 << 24 }, (e, out, err) => ok(warnings(err || '', project.root))));
 }
 // Three at most: first those on the lines of the card, then those on lines that ran.
 function useful(list, card, journey) {

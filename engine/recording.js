@@ -2,7 +2,7 @@
 // Reads the files that recorder.c wrote. Events are kept in flat arrays, because there can be millions.
 const fs = require('fs');
 
-const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10, WAIT: 11, PROBLEM: 12, LINE: 13 };       // LINE is not in the file: see quiet.js
+const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10, WAIT: 11, PROBLEM: 12, LINE: 13, THROW: 14, CAUGHT: 15 };       // LINE is not in the file: see quiet.js
 const HEADER = 4096, BYTES = 24, MAGIC = 0x334a43n;
 
 function readInto(fd, buffer, position) {
@@ -91,7 +91,7 @@ class Recording {
     const here = at % this.ring;
     return here + n <= this.ring ? this.data.subarray(here, here + n) : Buffer.concat([this.data.subarray(here, this.ring), this.data.subarray(0, here + n - this.ring)]);
   }
-  text(i) { const b = this.saves(this.addr[i], this.number(i)); return b ? b.toString('utf8') : ''; }           // for PRINT and PROBLEM
+  text(i) { const b = this.saves(this.addr[i], this.number(i)); return b ? b.toString('utf8') : ''; }           // for PRINT, PROBLEM and THROW
 }
 
 // Looks into a recording while the program is still running.

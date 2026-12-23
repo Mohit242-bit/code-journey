@@ -47,16 +47,34 @@ class Trail {
     return out;
   }
 
-  // Follow the value at address a back while it is only passed on.
-  who(a, before, depth = 0) {
-    if (depth > 40) return [];
+  /** Follow the value at address a back while it is only passed on. Gives the lines of the project only. */
+  who(a, before) { return this.ours(this.follow(a, before)); }
+  returned(id, w, size, value, inside = 0) { return this.ours(this.result(id, w, size, value, 0, inside)); }
+
+  // C++: a value often goes through many small functions of the C++ library. For people this is one stop: "put in by push_back()".
+  ours(stops) {
+    const { j } = this, out = [];
+    let same = null;
+    for (const s of stops) {
+      const p = s.place && s.place.line ? s.place : s.event >= 0 ? j.at(s.event) : null;
+      if (!p || !p.line || p.own || j.files.has(p.file)) { out.push(s); same = null; continue; }
+      const site = s.event >= 0 ? j.ownSite(s.event) : null;
+      if (!site) { if (s.made) out.push({ ...s, kind: 'library_gave', name: '', place: undefined }); continue; }
+      if (same && same.event === site.event) { same.made = same.made || !!s.made; continue; }
+      out.push(same = { event: site.event, kind: 'inside', made: !!s.made, name: shortOf(site.lib), place: site.place });
+    }
+    return out;
+  }
+
+  follow(a, before, depth = 0) {
+    if (depth > 300) return [];
     const { j, r } = this, w = j.lastWrite(a, before), block = j.blockAt(a, before);
     if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true }];
     const v = j.variableAt(a, [...j.openElsewhere(before), ...this.callsOpenAt(before)]);
     if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, place: { file: v.call.file, line: this.declared(v) } }];
     if (v && v.call && !v.call.cut && w < v.call.at && this.isParameter(v)) {                                               // a big struct that was given by value
       const p = j.byValue(v.call.at).find(x => a >= x.to && a < x.to + x.size), site = j.siteOf(v.call);
-      if (p && site.line) return [{ event: v.call.at, kind: 'given', made: !p.from, call: v.call.id, place: site }, ...(p.from ? this.who(p.from + a - p.to, v.call.at, depth + 1) : [])];
+      if (p && site.line) return [{ event: v.call.at, kind: 'given', made: !p.from, call: v.call.id, place: site }, ...(p.from ? this.follow(p.from + a - p.to, v.call.at, depth + 1) : [])];
     }
     if (w < 0) {
       const code = r.oldWriters.get(a);
@@ -70,28 +88,49 @@ class Trail {
     if (r.kind[w] === COPY) {
       let f = w - 1;                                           // where was it copied from? The event before says it. Another thread can be in between
       while (f > w - 50 && f >= 0 && r.thread[f] !== r.thread[w]) f--;
-      if (f >= 0 && r.kind[f] === FROM && r.thread[f] === r.thread[w]) { const more = this.who(r.addr[f] + a - r.addr[w], f, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
+      if (f >= 0 && r.kind[f] === FROM && r.thread[f] === r.thread[w]) { const more = this.follow(r.addr[f] + a - r.addr[w], f, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
       const p = j.at(w), c = source.callAt(p.file, p.line, j.places[r.where[w]].col);
       return [{ event: w, kind: 'library', made: true, lib: c && !j.isOwnFunction(c.name) ? c.name : null, set: !c }];
     }
     const place = j.places[r.where[w]], call = j.callOf[w] >= 0 ? j.calls[j.callOf[w]] : null, value = r.big(w), size = r.size[w];
     if (!place.line || (call && !place.col)) return this.fromCaller(w, call, value, depth);
 
+    if (call && !call.own) return this.inLibrary(w, a, size, value, depth);
     const here = j.at(w), left = x => x.event !== undefined && j.at(x.event).line === here.line && j.places[r.where[x.event]].col < place.col;      // in a->b = c, reading a is not where the value came from
     const parts = this.reads(w).filter(x => !left(x)), right = source.rightSide(here.file, here.line, place.col).replace(/\[[^[\]]*\]|->/g, ' ');
     let math = MATH.test(right.replace(/\([^()]*\)/g, ' ').replace(/\([^()]*\)/g, ' ').trim().replace(/^[*&-]+/, ''));
     if (/(\+\+|--|[-+*/%&|^]=)/.test(source.line(here.file, here.line).slice(Math.max(0, place.col - 1), place.col + 2))) math = true;
     const first = parts[0], library = this.libraryIn(right, call);
     if (first && first.call !== undefined && library) return [{ event: w, kind: 'library_gave', made: true, name: library }];                          // our function was only its helper (bsearch, qsort)
-    if (first && first.call !== undefined && !math) return [{ event: w, kind: 'returned', made: false, call: first.call }, ...this.returned(first.call, w, size, value, depth, a - r.addr[w])];
-    if (first && !math && r.big(first.event) === value) return [{ event: w, kind: 'copied', made: false }, ...this.who(r.addr[first.event] + a - r.addr[w], first.event, depth + 1)];
+    if (first && first.call !== undefined && !math) {
+      const way = this.result(first.call, w, size, value, depth + 1, a - r.addr[w]), f = j.calls[first.call], end = way.find(s => s.made) || way.at(-1);
+      if (!f.own && !f.leads && (!end || !this.isMine(end))) return [{ event: w, kind: 'library_gave', made: true, name: shortOf(f) }];       // n = v.size(): made in the library
+      return [{ event: w, kind: f.own ? 'returned' : 'copied', made: false, call: first.call }, ...way];
+    }
+    if (first && !math && r.big(first.event) === value) return [{ event: w, kind: 'copied', made: false }, ...this.follow(r.addr[first.event] + a - r.addr[w], first.event, depth + 1)];
     if (math && value === 0n && /[*/%&]|[-+|]=|\+\+|--/.test(source.line(here.file, here.line).slice(Math.max(0, place.col - 1)))) {      // 0 came out of a calculation: go on with the part that is 0
       for (const x of parts) {
-        if (x.call !== undefined) { if (right.includes('*')) return [{ event: w, kind: 'made', made: false }, ...this.returned(x.call, w, size, 0n, depth + 1)]; continue; }
-        if (r.big(x.event) === 0n && j.at(x.event).line === here.line) { const more = this.who(r.addr[x.event], x.event, depth + 1); return [{ event: w, kind: 'made', made: false }, ...(more.length ? more : [{ event: x.event, kind: 'made', made: true }])]; }
+        if (x.call !== undefined) { if (right.includes('*')) return [{ event: w, kind: 'made', made: false }, ...this.result(x.call, w, size, 0n, depth + 1)]; continue; }
+        if (r.big(x.event) === 0n && j.at(x.event).line === here.line) { const more = this.follow(r.addr[x.event], x.event, depth + 1); return [{ event: w, kind: 'made', made: false }, ...(more.length ? more : [{ event: x.event, kind: 'made', made: true }])]; }
       }
     }
     return [{ event: w, kind: library && !parts.length ? 'library_gave' : 'made', made: true, name: library }];
+  }
+  isMine(s) { const p = s.place && s.place.line ? s.place : s.event >= 0 ? this.j.at(s.event) : null; return !!p && !!p.line && (p.own || this.j.files.has(p.file)); }
+  // A write inside the C++ library. We do not read its source text. We only ask: which of the values that it just read is the same one?
+  inLibrary(w, a, size, value, depth) {
+    const { j, r } = this, c = j.callOf[w], fits = e => Math.min(8, r.size[e]) >= Math.min(8, size) && BigInt.asUintN(8 * Math.min(8, size), r.big(e)) === value;
+    for (let q = w - 1, n = 0; q > j.calls[c].at && n < 400; q--, n++) {
+      if (r.thread[q] !== r.thread[w]) continue;
+      if (j.callOf[q] === c && (r.kind[q] === STORE || r.kind[q] === BLOCK)) break;                       // that belongs to another statement
+      if (j.callOf[q] === c && r.kind[q] === LOAD && fits(q)) return [{ event: w, kind: 'copied', made: false }, ...this.follow(r.addr[q] + a - r.addr[w], q, depth + 1)];
+      if (r.kind[q] === LEAVE && j.callOf[q] !== c && j.callOf[q] >= 0) {
+        const f = j.calls[j.callOf[q]], way = this.result(f.id, w, size, value, depth + 1, a - r.addr[w]), end = way.at(-1);
+        if (end && !(end.kind === 'made' && end.made && !this.isMine(end))) return [{ event: w, kind: 'copied', made: false }, ...way];
+        q = f.at;
+      }
+    }
+    return [{ event: w, kind: 'made', made: true }];
   }
   isParameter(v) { return variables(v.call.die).some(x => x.parameter && x.name === v.name); }
   declared(v) { const d = variables(v.call.die).find(x => x.name === v.name && x.local && v.call.frame + x.die.frame === v.addr); return d ? d.die.line : v.call.line; }
@@ -106,7 +145,7 @@ class Trail {
     if (!same.length) {                                        // f(g(x)): the value came straight out of another function
       const inner = near.find(x => x.call !== undefined), size = r.size[w];
       if (inner && !MATH.test((source.callAt(from_.file, from_.line, 1) || { args: [] }).args.join(' '))) {
-        const way = this.returned(inner.call, call.at, size, value, depth + 1);
+        const way = this.result(inner.call, call.at, size, value, depth + 1);
         if (way.length) return [{ ...stop, made: false }, ...way];
       }
       return [stop];
@@ -114,12 +153,12 @@ class Trail {
     const stores = [];                                         // the arguments are stored one after the other at the start of the function
     for (let e = call.at; e < Math.min(r.n, call.at + 60); e++) if (r.kind[e] === STORE && callOf[e] === call.id && !j.places[r.where[e]].col) stores.push(e);
     const mine = given[stores.indexOf(w)], from = stores.length === given.length && same.includes(mine) ? mine : same[same.length - 1];
-    return [stop, ...this.who(r.addr[from], from, depth + 1)];
+    return [stop, ...this.follow(r.addr[from], from, depth + 1)];
   }
 
   // The value came out of a function: go on at its last return.
   // inside: which byte of the value do we follow? A small struct is given back as one big value.
-  returned(id, w, size, value, depth = 0, inside = 0) {
+  result(id, w, size, value, depth = 0, inside = 0) {
     const { j, r } = this, { callOf, calls } = j, call = calls[id], end = call.end < 0 ? w : call.end;
     let q = end - 1, inner = -1;
     while (q > call.at && !(callOf[q] === id && (r.kind[q] === LOAD || r.kind[q] === BLOCK || r.kind[q] === STORE))) {
@@ -128,16 +167,16 @@ class Trail {
     }
     if (inner >= 0) {                                          // return f(x): the value came straight out of another function
       const site = j.siteOf(calls[inner]), text = site.line ? source.line(site.file, site.line) : '', math = MATH.test((/\breturn\b(.*)/.exec(text) || [, ''])[1].replace(/\([^()]*\)/g, ' ').replace(/\([^()]*\)/g, ' '));
-      if (/\breturn\b/.test(text) && !math && depth < 40) return [{ event: calls[inner].at, kind: 'returned', made: false, call: inner, place: { file: site.file, line: site.line } }, ...this.returned(inner, calls[inner].end, size, value, depth + 1)];
+      if (/\breturn\b/.test(text) && !math && depth < 300) return [{ event: calls[inner].at, kind: 'returned', made: false, call: inner, place: { file: site.file, line: site.line } }, ...this.result(inner, calls[inner].end, size, value, depth + 1)];
       q = calls[inner].at - 1;
       while (q > call.at && !(callOf[q] === id && (r.kind[q] === LOAD || r.kind[q] === BLOCK || r.kind[q] === STORE))) q--;
     }
     const mask = size < 8 ? (1n << BigInt(8 * size)) - 1n : ~0n;
-    if (r.kind[q] === LOAD && (value === null || BigInt.asUintN(64, r.big(q) & mask) === value) && !this.returnsMath(q)) { const more = this.who(r.addr[q] + inside, q, depth + 1); return more.length ? more : [{ event: q, kind: 'made', made: true }]; }
+    if (r.kind[q] === LOAD && (value === null || BigInt.asUintN(64, r.big(q) & mask) === value) && !this.returnsMath(q)) { const more = this.follow(r.addr[q] + inside, q, depth + 1); return more.length ? more : [{ event: q, kind: 'made', made: true }]; }
     if (value === 0n || value === null) {                      // for example: return n * fact(n - 1), and fact gave 0
       const at = j.at(q), kids = [];
       if (/\breturn\b.*\*/.test(source.line(at.file, at.line))) for (let c = id + 1; c < calls.length && calls[c].at < end; c++) if (calls[c].parent === id && calls[c].end >= 0) kids.push(c);
-      if (kids.length) return [{ event: q, kind: 'made', made: false }, ...this.returned(kids[kids.length - 1], w, size, value, depth + 1)];
+      if (kids.length) return [{ event: q, kind: 'made', made: false }, ...this.result(kids[kids.length - 1], w, size, value, depth + 1)];
     }
     return [{ event: q, kind: 'made', made: true }];
   }
@@ -323,4 +362,13 @@ class Trail {
   }
 }
 
-module.exports = { Trail, PRINT, sizeOf };
+// The name of a library function as people write it: vector::push_back -> push_back
+function shortOf(call) {
+  const t = call.fn || '', op = /operator\s*(new|delete|\W{1,3})/.exec(t.slice(Math.max(0, t.lastIndexOf('operator'))));
+  if (op) return 'operator' + op[1];
+  let out = '', depth = 0;
+  for (const c of t) { if (c === '<') depth++; if (!depth) out += c; if (c === '>') depth--; }
+  return out.trim().replace(/^.*::/, '');
+}
+
+module.exports = { Trail, PRINT, sizeOf, shortOf };

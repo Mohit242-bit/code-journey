@@ -2,11 +2,13 @@
 // The bug card: where did it stop, which value was bad, and which way did that value come?
 const path = require('path');
 const { KIND } = require('./recording');
-const { Trail } = require('./trail');
+const { Trail, shortOf } = require('./trail');
+const { Picture } = require('./picture');
+const { boxOf, itemOf, contents, textOf, LISTS } = require('./plus');
 const source = require('./source');
 const words = require('./words');
 const { show, typeAt } = require('./values');
-const { sizeOf, typeOf } = require('./dwarf');
+const { sizeOf, typeOf, nameOf, variables } = require('./dwarf');
 const { LOAD, STORE, ENTER, LEAVE } = KIND;
 
 // Forbidden by the C standard, but often harmless in real programs. These become notes, never "the failure".
@@ -37,11 +39,14 @@ class Card {
     const complaint = complaints.find(m => !SMALL.test(m[3]) && !GOES_ON.test(m[3])), memory = /ERROR: AddressSanitizer: (.*)/.exec(run.report);
     card.notes = complaints.filter(m => SMALL.test(m[3])).slice(0, 5).map(m => ({ file: m[1], line: +m[2], text: m[3] }));
     const hungry = /hard rss limit exhausted \((\d+)Mb/.exec(run.report);
-    if (j.findings.length) this.own(j.findings[0]);
+    const rule = this.rule(complaint || memory || run.signal);
+    if (rule && !(this.thrown() && this.thrown().event < rule.event)) this.brokenRule(rule, !!(complaint || memory || run.signal));
+    else if (j.findings.length) this.own(j.findings[0]);
     else if (hungry) this.tooHungry(Number(hungry[1]));
     else if (complaint || memory) this.checker(complaint, memory);
     else if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.lastStep(); }
     else if (run.timedOut) this.neverEnds();
+    else if (this.thrown()) this.nobodyCaught(this.thrown());
     else if (run.signal) this.stoppedItself();
     else if (wrong.length && !good) { this.tooBig(wrong[0]); card.also = `printed something else than expected`; }
     else if (!good && !(run.code && run.stderr.trim())) this.wrongOutput();
@@ -177,13 +182,105 @@ class Card {
   }
 
   tooDeep() {
-    const { card, j } = this, deep = j.calls[j.calls.length - 1], seen = new Set();
+    const { card, j } = this, deep = j.calls.findLast(c => c.own) || j.calls[j.calls.length - 1], seen = new Set();
     let check = null;
-    for (const s of j.steps) if (s.call === deep.parent && !check && /\bif\b|\?/.test(source.line(s.file, s.line))) check = s;
+    for (const s of j.steps) if (s.call === (deep.host >= 0 ? deep.host : deep.parent) && !check && /\bif\b|\?/.test(source.line(s.file, s.line))) check = s;
     const depth = deep.depth + 1 + 0 * seen.size;
     card.bad = [{ name: `${deep.fn}() calls itself`, value: `${depth} times` }];
     this.add([check ? { kind: 'decided', made: true, place: { file: check.file, line: check.line }, event: check.event } : { kind: 'made', made: true, place: card.stopped, event: this.last }]);
   }
+
+  // C++: the library checked itself and said no. { event, step, call, lib, fn, words, index }
+  // v[5] alone is no mistake yet: many programs write &v[v.size()] and only calculate with the address. So here we wait for the crash.
+  rule(crashed) {
+    const { j } = this;
+    for (const b of j.broken || []) {
+      const inner = j.calls[b.lib];
+      let outer = inner;
+      while (outer.parent >= 0 && outer.parent !== b.call) outer = j.calls[outer.parent];
+      const fn = shortOf(outer), text = b.text, name = nameOf(inner.die && inner.die.of), x = { ...b, outer, inner, fn, kind: '', index: null };
+      if (/_M_engaged|_M_is_engaged|_M_has_value/.test(text)) x.kind = 'empty_optional';
+      else if (/get\(\)|_M_get\(\)|_M_ptr/.test(text) && /null|pointer\(\)/.test(text)) x.kind = 'null';
+      else if (/empty\(\)|_M_len > 0|_M_length > 0/.test(text)) x.kind = 'empty';
+      else if (/(__n|__pos) <=? *(this->)?(size\(\)|_M_length|_M_len|_Nm)|_Nm > __n/.test(text)) x.kind = 'index';
+      else if (/end\(\)/.test(text)) x.kind = 'end';
+      if (!x.kind) continue;
+      const soft = (x.kind === 'index' || (x.kind === 'empty' && fn === 'front')) && /^(vector|string)/.test(name);
+      if (soft && !(crashed && this.crashStep() === b.step)) continue;
+      return x;
+    }
+    return null;
+  }
+  crashStep() { return this.last >= 0 ? j_step(this.j, this.last) : -1; }
+  brokenRule(x, crashed) {
+    const { card, j, r } = this, site = j.siteOf(x.outer), box = r.addr, name = source.nameAt(site.file, site.line, site.col), self = this.boxAt(x, name);
+    void box;
+    card.status = crashed && this.crashStep() <= x.step + 1 ? 'crash' : 'not_there';
+    card.stopped = { file: site.file, line: site.line, step: x.step };
+    card.detail = x.text;
+    const what = self && self.name ? self.name : 'the list', called = /^operator/.test(x.fn) ? '' : `${x.fn}() `;
+    if (x.kind === 'empty_optional') card.why = `${self && self.name ? self.name : 'the optional'} is empty, there is no value in it`;
+    else if (x.kind === 'null') { card.why = 'used an empty pointer (NULL)'; }
+    else if (x.kind === 'end') card.why = `${called}got the end of the list: there is no value`;
+    else if (x.kind === 'empty') card.why = `${called || 'this '}needs a value, but ${what} is empty`;
+    const reads = this.readsBefore(this.eventBefore(x.outer.at, x.call));
+    if (x.kind === 'index') {
+      const at = this.argument(x.inner), count = self ? self.count : null, small = at !== null && at >= 0n && at < 1n << 62n;
+      card.why = `place ${at === null ? '' : small ? at : BigInt.asIntN(64, at)} does not exist in ${what}${count === null ? '' : count ? `, it has only the places 0 to ${count - 1}` : ', it is empty'}`.replace('  ', ' ');
+      const hit = at === null ? [] : reads.filter(e => BigInt.asIntN(8 * Math.min(8, r.size[e]), r.big(e)) === BigInt.asIntN(64, at) || r.big(e) === at);
+      if (hit.length) return this.follow(hit.slice(0, 1));
+    }
+    if (self && self.addr && (x.kind === 'empty' || x.kind === 'index' || x.kind === 'empty_optional' || x.kind === 'null')) {       // who made it empty?
+      card.bad = [{ name: what, value: x.kind === 'null' ? 'NULL' : x.kind === 'index' && self.count ? `${self.count} values` : 'empty' }];
+      const way = this.trail.who(self.word, x.event), origin = way.find(s => s.made) || way.at(-1);
+      if (way.length) { this.add(way, true, what); this.starts.push(origin.event, x.outer.at); this.add(this.trail.decided(origin.event), false); }
+    }
+    if (!card.chain.length) { this.add([{ kind: 'made', made: true, place: card.stopped, event: x.event }], true, 'the value', undefined); this.starts.push(x.outer.at); }
+    if (this.trail.decided(x.outer.at).length) this.add(this.trail.decided(x.outer.at), false);
+  }
+  // The container (or pointer) that the library function worked on: its name, how many things are in it, and the place in memory that says so
+  boxAt(x, name) {
+    const { j } = this, die = x.outer.die && x.outer.die.of;
+    if (!die) return null;
+    const p = Picture.atEvent(j, x.event, x.call), self = x.outer.frame ? variables(x.outer.die).find(v => v.name === 'this') : null, addr = self && self.local ? p.behind(x.outer.frame + self.die.frame, 0) : 0;
+    if (!addr) return null;
+    const box = boxOf(die), c = LISTS.has(box) ? contents(p.memory, addr, die, 0) : null, clean = /^[A-Za-z_][\w.>-]*$/.test(name || '') ? name.replace(/(->|\.)\w+$/, m => (m.slice(-x.fn.length) === x.fn ? '' : m)) : '';
+    const v = j.variableAt(addr, p.stack), t = box === 'string' ? textOf(p.memory, addr, die) : null;
+    return { name: v && v.addr === addr ? v.name : clean, addr, count: c ? c.count : t ? t.length : null, word: box === 'vector' ? addr + 8 : box === 'string' ? addr + 8 : box === 'adapter' || box === 'deque' ? addr + 48 : box === 'optional' ? addr + sizeOf(itemOf(die)) : addr };
+  }
+  argument(call) { const a = call.frame && call.die ? variables(call.die).find(v => v.parameter && v.name !== 'this') : null; if (!a || !a.local) return null; for (let e = call.at + 1; e < Math.min(this.r.n, call.at + 40); e++) if (this.r.kind[e] === STORE && this.r.addr[e] === call.frame + a.die.frame) return this.r.big(e); return null; }
+  eventBefore(at, call) { const { j, r } = this; while (at >= 0 && !(j.callOf[at] === call && (r.kind[at] === LOAD || r.kind[at] === STORE))) at--; return at; }
+
+  // The exception that ended the program: it was thrown last, and nobody caught it.
+  thrown() { return this.run.signal === 6 && /terminate called/.test(this.run.stderr) ? this.j.throws.findLast(x => x.thread === this.thread) || null : null; }
+  nobodyCaught(x) {
+    const { card, j, run } = this, t = words.thrown(x);
+    card.status = 'crash'; card.detail = `${x.type}: ${x.text}`;
+    card.why = `nobody caught the exception ${t.type}${t.text ? `: ${t.text}` : ''}`;
+    if (/terminate called recursively|noexcept/.test(run.stderr)) card.why += '';
+    this.fromThrow(x);
+    if (!card.stopped) card.stopped = this.lastStep();
+    if (x.step >= 0 && card.stopped) card.stopped.step = x.step;
+  }
+  // Why was it thrown? A library function complains about a value that we gave to it. Our own "throw" stands behind a check.
+  fromThrow(x) {
+    const { card, j, r } = this, step = j.steps[x.step];
+    if (!step) return;
+    card.stopped = card.stopped || { file: step.file, line: step.line };
+    if (x.lib < 0) return this.fromLastCheck(step, x.event);
+    const site = j.siteOf(j.calls[x.lib]), number = /\(which is (\d+)\)/.exec(x.text);
+    if (site.own && site.line) card.stopped = { file: site.file, line: site.line };
+    let before = j.calls[x.lib].at;
+    while (before >= 0 && !(j.callOf[before] === x.call && (r.kind[before] === LOAD || r.kind[before] === STORE))) before--;
+    const near = this.readsBefore(before), hit = number ? near.filter(e => r.big(e) === BigInt(number[1]) || BigInt.asIntN(8 * Math.min(8, r.size[e]), r.big(e)) === BigInt.asIntN(64, BigInt(number[1]))) : [];
+    const small = near.filter(e => r.size[e] <= 8 && !this.isAddress(e));
+    if (hit.length || small.length) return this.follow((hit.length ? hit : small).slice(0, 1));
+    this.add([{ kind: 'thrown', made: true, name: words.thrown(x).type, place: card.stopped, event: x.event }]);
+    this.starts.push(j.calls[x.lib].at);
+    const why = this.trail.decided(j.calls[x.lib].at);
+    this.add(why, false);
+  }
+  isAddress(e) { const { r } = this; return r.size[e] === 8 && r.number(e) > 0x100000000; }
 
   // abort() or assert(): the program found the problem itself. We look at its last check.
   stoppedItself() {
@@ -194,24 +291,27 @@ class Card {
     this.fromLastCheck();
   }
   gaveUp() {
-    const { card, run } = this;
+    const { card, run, j } = this;
     card.status = 'stopped_itself';
     card.why = `the program said "${run.stderr.trim().split('\n')[0].slice(0, 120)}" and ended with code ${run.code}`;
+    const said = this.saidAt(), x = said >= 0 && j.throws.findLast(t => t.event < said && t.caught >= 0 && t.caught === j.calls[j.callOf[said]].id);      // catch (…) { cerr << "error"; return 1; }: the reason lies where it was thrown
+    if (x) { const at = this.spot(said); this.fromThrow(x); const origin = { ...card.stopped }; card.stopped = at; if (origin.line !== at.line) this.add([{ kind: 'thrown', made: false, name: words.thrown(x).type, place: origin, event: x.event }], false); card.stopped.step = j.stepOf[said]; return; }
     this.fromLastCheck();
   }
-  fromLastCheck() {
+  saidAt() { const { j } = this; const i = j.errors.filter(i => j.stepOf[i] >= 0).at(-1); return i === undefined ? -1 : i; }
+  fromLastCheck(at, until) {
     const { card, j, r } = this, end = j.steps.length - 1;
     if (end < 0) return;
     // Where did it end? In the function that printed the last error, or else in the last function that was still open.
-    const said = j.errors.filter(i => j.callOf[i] >= 0 && j.stepOf[i] >= 0).at(-1), open = j.stack.filter(c => c.own && c.step >= 0).at(-1);
-    const step = j.steps[said !== undefined ? j.stepOf[said] : open ? open.step : end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
+    const said = at ? undefined : j.errors.filter(i => j.callOf[i] >= 0 && j.stepOf[i] >= 0).at(-1), open = j.stack.filter(c => c.own && c.step >= 0).at(-1);
+    const step = at || j.steps[said !== undefined ? j.stepOf[said] : open ? open.step : end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
     card.stopped = { file: step.file, line: step.line };
     let check = null;
     for (let s = j.steps.indexOf(step); s >= 0 && !check; s--) if (j.steps[s].call === call && isCheck(j.steps[s])) check = j.steps[s];
     let from = check ? check.line : 0, to = from;
     if (check) { let open = brackets(source.line(check.file, from)); while (open > 0 && to < from + 9) open += brackets(source.line(check.file, ++to)); }
     const reads = [];
-    for (let q = said !== undefined ? said : j.callEnd(call); q >= 0 && reads.length < 12; q--) {
+    for (let q = until !== undefined ? until : said !== undefined ? said : j.callEnd(call); q >= 0 && reads.length < 12; q--) {
       if (j.callOf[q] !== call) continue;
       if (r.kind[q] === ENTER) break;
       if (r.kind[q] !== LOAD && r.kind[q] !== STORE) continue;
@@ -449,6 +549,7 @@ class Card {
   }
 }
 
+const j_step = (j, e) => { while (e >= 0 && j.stepOf[e] < 0) e--; return e < 0 ? -1 : j.stepOf[e]; };
 const size = n => (n >= 10 << 20 ? `${Math.round(n / 2 ** 20)} MB` : n >= 10 << 10 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);
 
 function brackets(t) { return (t.match(/\(/g) || []).length - (t.match(/\)/g) || []).length; }

@@ -77,6 +77,18 @@ class Elf {
     return this.names.has(name) || this.names.has('__wrap_' + name) || this.names.has('__interceptor_' + name) || this.names.has('__isoc99_' + name) || this.names.has('__isoc23_' + name) || this.others.some(o => o.elf.hasFunction(name));
   }
 
+  // C++: every class with virtual functions has a table, and every object points to the table of its real class. "_ZTV6Circle" -> Circle
+  tableAt(addr) {
+    if (addr >= this.end) { const o = this.others.find(x => addr >= x.shift + x.elf.start && addr < x.shift + x.elf.end); return o ? o.elf.tableAt(addr - o.shift) : ''; }
+    if (!this.tables) {
+      const s = this.sections.get('.symtab');
+      this.tables = [];
+      if (s) for (let p = s.offset, names = this.list[s.link].offset; p < s.offset + s.size; p += 24) if ((this.bytes[p + 4] & 15) === 1 && this.bytes.toString('latin1', names + this.bytes.readUInt32LE(p), names + this.bytes.readUInt32LE(p) + 4) === '_ZTV') this.tables.push([Number(this.bytes.readBigUInt64LE(p + 8)), Number(this.bytes.readBigUInt64LE(p + 16)), text(this.bytes, names + this.bytes.readUInt32LE(p)).slice(4)]);
+    }
+    const t = this.tables.find(([a, size]) => addr >= a && addr < a + size);
+    return t ? t[2] : '';
+  }
+
   // Which function is at this address? Also works for functions without source code.
   functionAt(addr) {
     if (addr >= this.end) { const o = this.others.find(x => addr >= x.shift + x.elf.start && addr < x.shift + x.elf.end); return o ? o.elf.functionAt(addr - o.shift) : ''; }

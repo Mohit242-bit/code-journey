@@ -1,0 +1,52 @@
+// Functions of the C++ library that write into memory, and that are not built together with the program. See library.def.
+// C++ gives every function a long name. This command shows them:  nm -D libstdc++.so.6 | c++filt
+//   FILL, READS   like in library.def
+//   TEXT (name, (parameters), (arguments), which text it changed)   for a std::string
+//   FILE (name, (parameters), (arguments))   opens a file to write into it
+
+// cin >> x
+READS(void *, _ZNSirsERi, (void *in, int *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSirsERs, (void *in, short *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIbEERSiRT_, (void *in, bool *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractItEERSiRT_, (void *in, unsigned short *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIjEERSiRT_, (void *in, unsigned *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIlEERSiRT_, (void *in, long *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractImEERSiRT_, (void *in, unsigned long *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIxEERSiRT_, (void *in, long long *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIyEERSiRT_, (void *in, unsigned long long *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIfEERSiRT_, (void *in, float *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIdEERSiRT_, (void *in, double *x), (in, x), x, sizeof *x)
+READS(void *, _ZNSi10_M_extractIeEERSiRT_, (void *in, long double *x), (in, x), x, sizeof *x)
+READS(void *, _ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_RS3_, (void *in, char *x), (in, x), x, 1)
+READS(void *, _ZNSi3getERc, (void *in, char *x), (in, x), x, 1)
+READS(void *, _ZNSi3getEPcl, (void *in, char *x, long n), (in, x, n), x, n > 0 ? strlen(x) + 1 : 0)
+READS(void *, _ZNSi7getlineEPcl, (void *in, char *x, long n), (in, x, n), x, n > 0 ? strlen(x) + 1 : 0)
+READS(void *, _ZNSi7getlineEPclc, (void *in, char *x, long n, char end), (in, x, n, end), x, n > 0 ? strlen(x) + 1 : 0)
+READS(void *, _ZNSi4readEPcl, (void *in, char *x, long n), (in, x, n), x, n)
+
+// cin >> word, getline(cin, line), stream.str()
+TEXT(_ZStrsIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EE, (void *in, std::string *x), (in, x), x)
+TEXT(_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EE, (void *in, std::string *x), (in, x), x)
+TEXT(_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_, (void *in, std::string *x, char end), (in, x, end), x)
+TEXT(_ZNKSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEE3strEv, (std::string *x, const void *from), (x, from), x)
+TEXT(_ZNKSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEE3strEv, (std::string *x, const void *from), (x, from), x)
+TEXT(_ZNKSt7__cxx1119basic_istringstreamIcSt11char_traitsIcESaIcEE3strEv, (std::string *x, const void *from), (x, from), x)
+
+FILE(_ZNSt14basic_ofstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode, (void *f, const char *name, int how), (f, name, how))
+FILE(_ZNSt14basic_ofstreamIcSt11char_traitsIcEEC1ERKNSt7__cxx1112basic_stringIcS1_SaIcEEESt13_Ios_Openmode, (void *f, const void *name, int how), (f, name, how))
+FILE(_ZNSt14basic_ofstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode, (void *f, const char *name, int how), (f, name, how))
+FILE(_ZNSt14basic_ofstreamIcSt11char_traitsIcEE4openERKNSt7__cxx1112basic_stringIcS1_SaIcEEESt13_Ios_Openmode, (void *f, const void *name, int how), (f, name, how))
+FILE(_ZNSt13basic_fstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode, (void *f, const char *name, int how), (f, name, how))
+FILE(_ZNSt13basic_fstreamIcSt11char_traitsIcEEC1ERKNSt7__cxx1112basic_stringIcS1_SaIcEEESt13_Ios_Openmode, (void *f, const void *name, int how), (f, name, how))
+FILE(_ZNSt13basic_fstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode, (void *f, const char *name, int how), (f, name, how))
+FILE(_ZNSt13basic_fstreamIcSt11char_traitsIcEE4openERKNSt7__cxx1112basic_stringIcS1_SaIcEEESt13_Ios_Openmode, (void *f, const void *name, int how), (f, name, how))
+
+SPECIAL(_ZNSt8ios_base15sync_with_stdioEb)
+SPECIAL(__cxa_begin_catch)
+SPECIAL(_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_)
+SPECIAL(_ZSt28_Rb_tree_rebalance_for_erasePSt18_Rb_tree_node_baseRS_)
+SPECIAL(_ZNSt8__detail15_List_node_base7_M_hookEPS0_)
+SPECIAL(_ZNSt8__detail15_List_node_base9_M_unhookEv)
+SPECIAL(_ZNSt8__detail15_List_node_base11_M_transferEPS0_S1_)
+SPECIAL(_ZNSt8__detail15_List_node_base10_M_reverseEv)
+SPECIAL(_ZNSt8__detail15_List_node_base4swapERS0_S1_)
