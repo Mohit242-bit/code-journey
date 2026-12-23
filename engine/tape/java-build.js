@@ -52,10 +52,14 @@ function sourceOf(file) {
 function sourcesOf(file, root) {
   const first = sourceOf(file), out = [first], add = d => { if (exists(d) && !out.includes(d)) out.push(d); };
   if (/[\\/]src[\\/]test[\\/]java$/.test(first)) add(path.join(first, '../../main/java'));
-  const look = (d, deep) => { for (const s of ['src/main/java', 'target/generated-sources/annotations', 'build/generated/sources/annotationProcessor/java/main']) add(path.join(d, s)); if (deep) for (const e of readFolders(d)) look(path.join(d, e), deep - 1); };
+  const look = (d, deep) => { add(path.join(d, 'src/main/java')); for (const e of within(path.join(d, 'target/generated-sources'))) add(e); for (const e of within(path.join(d, 'build/generated/sources'))) add(path.join(e, 'java/main'));       // the last ones: code that another tool wrote
+    if (deep) for (const e of readFolders(d)) look(path.join(d, e), deep - 1); };
+  const home = /^(.*)[\\/]src[\\/](?:main|test)[\\/]java$/.exec(first);
+  if (home) look(home[1], 0);
   if (exists(path.join(root, 'pom.xml')) || exists(path.join(root, 'settings.gradle')) || exists(path.join(root, 'settings.gradle.kts')) || exists(path.join(root, 'build.gradle'))) look(root, 2);
   return out;
 }
+const within = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(d, e.name)); } catch { return []; } };
 const readFolders = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && !/^\.|^(node_modules|target|build|src|out|bin)$/.test(e.name)).map(e => e.name); } catch { return []; } };
 /** Code of other people: journey.json can name it, else we look in the usual places */
 function classPath(root, sources, settings) {
@@ -89,14 +93,11 @@ async function prepare(project, home) {
 }
 function change(tool, rec, folder, file, sources, cp, others) {
   fs.rmSync(folder, { recursive: true, force: true }); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const p = spawn(tool.program, ['-Xss16m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', ...archive(tool, rec), '-cp', rec, '_cj_.Change', folder, file, sources.join(':'), cp.join(':'), ...others], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(tool.program, ['-Xss16m', '-XX:+UseSerialGC', '-cp', rec, '_cj_.Change', folder, file, sources.join(':'), cp.join(':'), ...others], { stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const s of [p.stdout, p.stderr]) s.on('data', d => { if (said.length < 100000) said += d; });
   return new Promise((done, fail) => { p.on('error', fail); p.on('close', () => { try { done({ lost: [], said, ...JSON.parse(fs.readFileSync(path.join(folder, 'java.result'), 'utf8')) }); } catch { fail(new Error(`My part for Java stopped: ${said.split('\n').slice(0, 3).join(' ') || 'no message'}`)); } }); });
 }
-/** Java can keep what it learned while it started. Then the next start needs only half of the time */
-function archive(tool, rec) { return Number(tool.version.split('.')[0]) >= 19 ? ['-XX:+AutoCreateSharedArchive', `-XX:SharedArchiveFile=${rec}.jsa`, '-Xlog:cds=off', '-Xlog:cds+dynamic=off'] : []; }
-
 function wrong(r, file, root) {
   if (r.noMain) return { noMain: `${path.relative(root, file) || file} has no main function, so Java does not know where to begin.` };
   if (r.broken !== undefined) return { noMain: `My notes did not fit into this program: ${r.broken.split('\n')[0]}` };

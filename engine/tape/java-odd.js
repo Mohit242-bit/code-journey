@@ -3,7 +3,7 @@
 // Every rule only speaks if it really happened in this run.
 const { OP } = require('./read');
 const { AN, nearName } = require('./helpers');
-const { star, better, placeOf } = require('./often');
+const { star, better, placeOf, sameWords } = require('./often');
 
 const BIG = /^(String|Integer|Long|Double|Character|Short|Byte|Float|Object)$/;
 const CHOOSES = /^(poll\w*|peek\w*|pop|max|min|first|last|getFirst|getLast|removeFirst|removeLast|remove|next|findFirst|findAny|get|orElseThrow|element)$/;
@@ -71,6 +71,7 @@ function gave(r, s, raw, c, call, at) {
 /** shop.name() of a record: this is only a field. But if a queue chose the object, then the choice is the interesting thing. Gives { object, key } or { site } */
 function getter(r, s, raw, at, call) {
   if (!s.method || (s.args || []).length) return null;
+  if (/^(name|toString)$/.test(s.name) && raw[0] === 's') { const v = r.valueOf(s.of, at, call), y = r.d.objectOf(v || 'u'); if (v === 'r' + raw.slice(1) || (y && y.kind === 'enum')) return { through: s.of }; }      // State.OPEN.name()
   const o = r.d.objectOf(r.valueOf(s.of, at, call) || 'u'), f = o && o.kind === 'object' ? r.d.field(o, s.name, at) : null, of = r.s.get(s.of);
   if (!f || r.p.raw(f.val) !== raw) return null;
   return of.kind === 'call' && of.method && CHOOSES.test(of.name) ? { site: of.id } : { object: o.id, key: f.key, e: at };
@@ -187,9 +188,72 @@ function order(m) {
   }
   return false;
 }
+/** Shop(int start) { int money = start; }   This makes a new variable. The field money stays 0 */
+function twinOfField(m) {
+  const { s, p } = m;
+  for (const q of m.stops) {
+    const at = q.site ? s.get(q.site) : null, by = at && at.augment ? s.get(at.parts[0]) : at;
+    if (!by || by.kind !== 'attr') continue;
+    const home = s.functionOf(by.id).class_ || (s.get(by.up) || {}).name, locals = s.list.filter(y => y && y.kind === 'name' && y.set && y.scope === 'l' && y.name === by.name && y.from && s.functionOf(y.id).class_ === home);
+    for (const y of locals) {
+      const f = s.functionOf(y.id), read = s.list.some(z => z && z.kind === 'name' && !z.set && z.name === y.name && z.scope !== 'g' && s.functionOf(z.id) === f && z.id > y.id), e = p.lastAt(y.id, 1e15, -1, [OP.w]);
+      if (read || e < 0 || (f.params || []).includes(y.name) || !s.list.some(z => z && z.field && z.name === y.name)) continue;
+      return better(m, { why: `this line makes a new variable ${y.name}, and nobody uses it. The field ${y.name} of the object does not change`, ...placeOf(m, y, e) });
+    }
+  }
+  return false;
+}
+/** A set or a map asks hashCode() first, and then equals() */
+function twoInSet(m) {
+  const { p, d, r } = m;
+  let left = 3000;
+  for (const x of p.objects.values()) {
+    if (!/^(HashSet|HashMap|LinkedHashSet|LinkedHashMap)$/.test(x.type) || --left < 0) continue;
+    const e = p.n, seen = new Map();
+    for (const f of d.fields(x, e, 200)) {
+      const y = d.objectOf(m.t.words[f.key]);
+      if (!y || y.kind !== 'object') continue;
+      const text = y.type + d.object(y, e, 300);
+      if (!seen.has(text)) { seen.set(text, y); continue; }
+      const no = equalsOf(r, y.type), hash = has(r, y.type, 'hashCode');
+      if (no && hash) continue;
+      const at = m.s.list.find(q => q && q.kind === 'function' && q.name === `${y.type}.equals`) || classSite(m.s, y.type);
+      if (at) return better(m, { why: `the ${x.type} holds two objects of the class ${y.type} with the same content. ${no ? 'The class has equals(), but no hashCode(). A set and a map need both' : 'The class has no equals() and hashCode() of its own, so they are not equal'}`, ...placeOf(m, at, -1) });
+    }
+  }
+  return false;
+}
+/** new Thread(…), and nobody calls start() */
+function neverStarted(m) {
+  const { p, t, s } = m, started = new Set();
+  const made = [...p.objects.values()].filter(x => x.type === 'Thread');
+  if (!made.length || made.length > 2000) return false;
+  for (let e = 0; e < p.n; e++) if (t.op[e] === OP.c && s.get(t.a[e]).name === 'start') started.add(t.valueAt(e));
+  const x = made.find(y => !started.has('o' + y.id)), b = x ? m.r.bornIn(x) : null;
+  if (!b || !b.site || b.site.kind !== 'call' || !b.site.new) return false;
+  const run = s.list.find(q => q && q.kind === 'call' && q.name === 'start' && q.method);
+  m.stops.push({ kind: 'setting', made: false, why: 'this thread was made, but nobody started it', ...placeOf(m, b.site, b.event) });
+  return better(m, run ? { why: `start() did not run for ${started.size ? 'every thread' : 'this thread'}`, ...placeOf(m, run, -1) } : { why: 'this thread was made, but nobody calls start(). run() is only a normal function', ...placeOf(m, b.site, b.event) });
+}
+/** All words are right, but in another order, and they come out of a HashMap: it has no order */
+function noOrder(m) {
+  const { p, s, r } = m;
+  if (!sameWords(m)) return false;
+  for (const l of [...p.loops].reverse()) {
+    const v = l.rounds.length > 1 && s.get(l.site).kind === 'for' ? s.get(s.get(l.site).value) : null, of = v && v.kind === 'call' && /^(entrySet|keySet|values)$/.test(v.name) ? v.of : v && v.id, x = of && m.d.objectOf(r.valueOf(of, p.steps[l.rounds[1]].event, l.call) || 'u');
+    if (x && /^(HashMap|HashSet)$/.test(x.type)) return hashed(m, x);
+  }
+  const x = [...p.objects.values()].find(y => /^(HashMap|HashSet)$/.test(y.type) && m.d.size(y, p.n) > 1 && m.card.bad.some(b => b.value && b.value === m.d.text('o' + y.id, p.n, '', 80)));
+  return x ? hashed(m, x) : false;
+}
+function hashed(m, x) { const b = m.r.bornIn(x); return b.site ? better(m, { why: `all words are right, only their order is wrong. A ${x.type} has no order. A ${x.type.replace('Hash', 'LinkedHash')} keeps the order, a ${x.type.replace('Hash', 'Tree')} sorts`, ...placeOf(m, b.site, b.event) }) : false; }
+
 function after(m) {
   tooBig(m);
-  if (m.card.status === 'wrong_output') { if (!oneForAll(m) && !otherName(m)) order(m); }
+  if (m.card.status !== 'wrong_output') { twinOfField(m); return; }
+  const best = star(m);
+  if (twinOfField(m) || twoInSet(m) || (best && best.kind === 'setting')) return;
+  for (const rule of [oneForAll, otherName, neverStarted, noOrder, order]) if (rule(m)) return;
 }
 
 let java = null;

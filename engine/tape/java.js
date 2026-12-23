@@ -20,7 +20,7 @@ const java = {
   typeOf: (raw, x) => (x ? x.type : { i: 'int', f: 'double', s: 'String', S: 'String', T: 'boolean', F: 'boolean', n: 'null', r: /^r"'/.test(raw) ? 'char' : 'value' }[raw[0]] || ''),
   // "a list", "a text", "null"
   kindOf: (raw, x) => (x ? (x.kind === 'list' && isArray(x) ? 'an array' : NAMES[x.kind] ? 'a ' + NAMES[x.kind] : ['StringBuilder', 'StringBuffer'].includes(x.type) ? 'a StringBuilder' : x.kind === 'object' || x.kind === 'error' ? AN(x.type) : java.other(x.type)) : /^r"'/.test(raw) ? 'a letter' : { i: 'a whole number', f: 'a number with a point', s: 'a text', S: 'a text', T: 'true', F: 'false', n: 'null', k: 'a function' }[raw[0]] || 'a value'),
-  boxName: kind => NAMES[kind] || kind,
+  boxName: (kind, type = '') => (/\[\]$/.test(type) ? 'array' : NAMES[kind] || kind),
   prints: /^(println|print|printf|format)$/,
   pieceOf: () => 0,
   isCheck: x => x.type === 'AssertionError', exits: () => false,
@@ -114,6 +114,9 @@ function parts(m, now, { line, raw }) {
   if (bad) m.follow(bad.site, now);
 }
 
+/** static final Shop SHOP = new Shop(): this runs before main(). If it fails, Java itself writes the message */
+java.beforeMain = m => (/ExceptionInInitializerError/.test(m.run.stderr) ? [...m.p.throws.values()].filter(x => x.caught < 0).pop() || null : null);
+
 /** All lines are done, but a thread pool still waits for work: where was it made? */
 java.alive = m => {
   if (!anyOf(m.run.alive, /^pool /)) return;
@@ -150,8 +153,20 @@ function isNull(m, now, h) {
   const first = m.stops[0], from = first && first.site && m.s.get(first.site).from, own = from && m.text(from).startsWith(name(k) + '.');       // node = node.next in a loop: the list came to its end
   if (own) m.loopCheck(now, [k], `this loop goes on, but ${name(k)} is null now`);
   noKey(m);
+  tooEarly(m, now, s);
   neverSet(m);
   return true;
+}
+/** static final Shop SHOP = new Shop(); static final List<String> NAMES = …: the first line already needs NAMES */
+function tooEarly(m, now, s) {
+  const { p } = m, set = s.scope === 'g' ? m.s.list.find(q => q && q.kind === 'name' && q.set && q.scope === 'g' && q.name === s.name && q.home === s.home) : null;
+  if (!set || p.lastAt(set.id, now.e, -1, [OP.w]) >= 0) return;
+  let c = p.calls[now.call], by = -1;
+  while (c && !m.s.get(c.site).once) { by = c.by; c = p.calls[c.parent]; }
+  const step = c ? (by >= 0 ? by : now.n) : -1;
+  if (step < 0) return;
+  for (const q of m.stops) q.made = false;
+  m.stops.push({ kind: 'setting', made: true, why: `this line runs first, and it already needs ${s.name}`, step, file: p.steps[step].file, line: p.steps[step].line }, { kind: 'setting', made: false, why: `${s.name} gets its value only here. Java goes from the top to the bottom`, step: -1, file: m.s.pathOf(set), line: set.line });
 }
 /** The class has a field, and no line ever gave it a value in this object */
 function neverSet(m) {
@@ -185,7 +200,10 @@ function noPlace(m, now, h) {
   }
   const o = object(of), n = size !== null ? +size : m.sizeOf(raw(of)), what = name(of);
   say(n ? `place ${at} does not exist, ${what} has only the places 0 to ${n - 1}` : `${what} is empty, so it has no place ${at}`);
+  const main = !n && o ? m.p.calls.find(q => q.parent < 0 && q.fn === 'main') : null;
+  if (main && main.args[0] && m.p.raw(main.args[0].val) === 'o' + o.id) { say(`${what} is empty, because the program was started without words behind its name. So it has no place ${at}`); m.show(of, now); m.here(`${what}[${at}] is used here`); return true; }
   m.show(k, now); m.show(of, now);
+  m.further.push(...m.r.ofSite(of, now.e, now.call));
   if (!n && o && !isArray(o)) m.whyEmpty(o, now.e, what, now.call); else if (!m.follow(k, now)) m.follow(of, now);
   m.loopCheck(now, [k], `this check let ${name(k)} become ${at}`);
   const b = o ? m.r.bornIn(o) : null;
@@ -241,37 +259,7 @@ function format(m, now, { raw, kind, say, calls, name }) {
 
 Object.assign(java, require('./java-odd')(java));
 
-// ---------------------------------------------------------------- the messages of the Java compiler
-
-const short = t => bare(t).replace(/\s+/g, ' ');
-java.syntax = (message, code = '', line = '') => {
-  const t = message.split('\n')[0], g = r => r.exec(message), id = code.replace(/^compiler\.err\./, '');
-  let m;
-  if (/^cant\.resolve/.test(id)) {
-    m = g(/symbol:\s+(\w+) ([^\n]+)/);
-    if (!m) return `Java does not know a name in this line: ${short(t)}`;
-    const word = m[1] === 'method' ? `the function ${short(m[2])}` : m[1] === 'class' ? `the class ${m[2]}` : `the name ${m[2]}`, of = g(/location:\s+(?:variable \w+ of type|class) ([^\n]+)/);
-    return `Java does not know ${word} here${of && m[1] !== 'class' ? ` (it looked in ${short(of[1])})` : ''}`;
-  }
-  if ((m = g(/^incompatible types: (.+?) cannot be converted to (.+)$/m))) return `this is ${AN(short(m[1]))}, but here Java needs ${AN(short(m[2]))}`;
-  if ((m = g(/^incompatible types: possible lossy conversion from (\w+) to (\w+)/))) return `${AN(m[1])} does not fit into ${AN(m[2])}: something could get lost`;
-  if (/^missing\.ret\.stmt/.test(id)) return 'this function must give back a value, but there is a way through it without "return"';
-  if (/^expected/.test(id)) return `${t.replace(/ expected$/, '')} is missing here`;
-  if ((m = g(/^variable (\w+) might not have been initialized/))) return `${m[1]} has perhaps no value yet when this line uses it`;
-  if ((m = g(/^variable (\w+) is already defined/))) return `the name ${m[1]} is already used for another variable`;
-  if ((m = g(/^unreported exception ([\w.]+)/))) return `this can throw ${AN(short(m[1]))}, and Java wants you to say what happens then`;
-  if ((m = g(/^non-static (\w+) (\S+) cannot be referenced from a static context/))) return `${short(m[2])} belongs to an object, but this code is static: it has no object`;
-  if ((m = g(/^class (\w+) is public, should be declared in a file named (\S+)/))) return `the public class ${m[1]} must stand in a file with the name ${m[2]}`;
-  if ((m = g(/^cannot assign a value to final variable (\w+)/))) return `${m[1]} is final: it gets its value only once`;
-  if (/^unreachable/.test(t)) return 'this line can never run, because the line before always leaves';
-  if (/reached end of file/.test(t)) return 'the file ends too early: a } is missing';
-  if ((m = g(/^bad operand types for binary operator '(.+?)'\s+first type:\s+(\S+)\s+second type:\s+(\S+)/))) return `${m[1]} does not work with ${AN(short(m[2]))} and ${AN(short(m[3]))}`;
-  if ((m = g(/^(\w+) is not abstract and does not override abstract method (\S+) in (\S+)/))) return `the class ${m[1]} must have the function ${short(m[2])}, because ${short(m[3])} asks for it`;
-  if ((m = g(/^(?:method|constructor) (\S+) in (?:class|enum|record|interface) \S+ cannot be applied to given types;\s+required:\s+(.+)\s+found:\s+(.+)/))) return `${m[1]}() needs (${short(m[2]).replace('no arguments', '')}), but the call gives (${short(m[3]).replace('no arguments', '')})`;
-  if ((m = g(/^package ([\w.]+) does not exist/))) return `Java does not find the package ${m[1]}. Is the library (a .jar file) there?`;
-  void line; void nearName;
-  return short(t);
-};
+java.syntax = require('./java-syntax').syntax;
 
 // ---------------------------------------------------------------- how println() writes a list
 

@@ -392,14 +392,15 @@ class Trail {
         const later = raw && this.d.objectOf(raw);
         if (later && later.type === 'Promise') return made('setting', { why: `${s.name}() gives only a promise here. The value comes later, and only "await" or .then() gets it` });
         const c = p.lastAt(site, e, call, [OP.c]), ids = c >= 0 ? p.vias.get(c) : undefined, id = ids && ids[0], own = c >= 0 && t.keyAt(c) === '1', y = id === undefined ? null : p.calls[id];
+        const get = at >= 0 && !y && this.d.lang.getter ? this.d.lang.getter(this, s, raw, at, call) : null;
+        if (get && get.through) return this.source(get.through, at, call, out, stop, passed);
+        if (get && get.site) { const q = this.s.get(get.site), next = this.add(out, { kind: 'chosen', lib: q.name, event: at, call, site: q.id, name: '', val: this.valueOf(q.id, at, call) }); if (stop) stop.made = false; return this.source(q.id, at, call, out, next); }
+        if (get) return get;
         if (own && y && this.d.lang.maker.test(y.fn)) return made('made', { parts: s.args.map(a => a[1]), object: true });
         if (own && y && !y.yields) return this.returned(y, out, stop);
         if (own) return made('made', { parts: s.args.map(a => a[1]) });
         // max(a), min(a), d.get(k), a.pop(): the same thing was in the list before
         if (ids && /^reduce(Right)?$/.test(s.name)) return this.returned(p.calls[ids[ids.length - 1]], out, stop);
-        const get = at >= 0 && this.d.lang.getter ? this.d.lang.getter(this, s, raw, at, call) : null;
-        if (get && get.site) { const q = this.s.get(get.site), next = this.add(out, { kind: 'chosen', lib: q.name, event: at, call, site: q.id, name: '', val: this.valueOf(q.id, at, call) }); if (stop) stop.made = false; return this.source(q.id, at, call, out, next); }
-        if (get) return get;
         const o = this.d.objectOf((s.method ? this.valueOf(s.of, e, call) : s.args[0] && this.valueOf(s.args[0][1], e, call)) || 'u');
         if (o && at >= 0 && /^(max|min|get|pop|popleft|heappop|next|choice|peek|shift|getOrDefault|remove|poll|find|findLast|at)$/.test(s.name)) { const named = /^(get|getOrDefault|at)$/.test(s.name) && s.args[0] ? this.under(o, this.valueOf(s.args[0][1], e, call), raw, c) : null; if (named) { stop.kind = stop.kind === 'copied' ? 'chosen' : stop.kind; stop.lib = s.name; return named; } const f = this.d.fields(o, c, 2000).filter(q => p.raw(q.val) === raw); if (f.length === 1) { stop.kind = stop.kind === 'copied' ? 'chosen' : stop.kind; stop.lib = s.name; return { object: o.id, key: f[0].key, e: c }; } }
         const no = c >= 0 && ((raw === 'U' && /^find(Last)?$/.test(s.name)) || (/^(filter|indexOf|lastIndexOf|findIndex)$/.test(s.name) && raw === 'i-1')) ? this.noMatch(s, c) : c >= 0 && this.d.lang.gave ? this.d.lang.gave(this, s, raw, c, call, at) : null;

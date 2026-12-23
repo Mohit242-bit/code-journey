@@ -1206,7 +1206,7 @@ public final class Change {
   // ---------------------------------------------------------------- the whole file
 
   String change() {
-    moduleSite = site(0, src.length(), "module", Path.of(path).getFileName().toString().replaceAll("\\.java$", ""), map());
+    moduleSite = site(0, src.length(), "module", Path.of(path).getFileName().toString().replaceAll("\\.java$", ""), map("once", 1));
     info.append("module\t").append(file).append('\t').append(moduleSite).append('\n');
     List<Cut> cuts = new ArrayList<>();
     up = moduleSite;
@@ -1274,7 +1274,7 @@ public final class Change {
         Change c = new Change(u, f++);
         for (Tree t : u.getTypeDecls()) if (t instanceof ClassTree) info.append("class\t").append(binary((TypeElement) element(t))).append('\t').append(c.file).append('\n');
         String t = levels.getOrDefault(c.path, 0) > 0 ? c.src : c.change();
-        if (levels.getOrDefault(c.path, 0) > 0) { c.moduleSite = c.site(0, c.src.length(), "module", "", map()); info.append("module\t").append(c.file).append('\t').append(c.moduleSite).append('\n'); }
+        if (levels.getOrDefault(c.path, 0) > 0) { c.moduleSite = c.site(0, c.src.length(), "module", "", map("once", 1)); info.append("module\t").append(c.file).append('\t').append(c.moduleSite).append('\n'); }
         c.write(sites); all.add(c); texts.add(new Text(c.path, t));
         if (System.getenv("CJ_SHOW") != null) System.err.println(t);
       }

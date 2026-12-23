@@ -10,7 +10,7 @@ const { targetOf } = require('../engine/tape/languages');
 const { printCard, c } = require('./print');
 
 const HELP = `
-  ${c.bold('cj')} shows how your program runs, and where a bad value came from. For C, C++, Python and JavaScript.
+  ${c.bold('cj')} shows how your program runs, and where a bad value came from. For C, C++, Python, JavaScript and Java.
 
   cj run ./bill butter            build, run once, show the card
   cj run bill.c butter            the same, straight from the source file
@@ -18,6 +18,7 @@ const HELP = `
   cj run main.py butter           Python. The same: cj run python3 main.py butter
   cj run python3 -m shop butter   a module of Python
   cj run main.js butter           JavaScript (Node.js). The same: cj run node main.js butter
+  cj run Main.java butter         Java. The same: cj run java Main.java butter
   cj run                          do the last run again
   cj open                         show the last run in the browser, step by step
   cj compare --good bread --bad butter ./bill      one input works, the other does not

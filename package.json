@@ -3,7 +3,7 @@
   "displayName": "Code Journey",
   "version": "0.1.0",
   "private": true,
-  "description": "See how your program runs, and where a bad value came from. For C, C++, Python and JavaScript. No AI, nothing leaves your computer.",
+  "description": "See how your program runs, and where a bad value came from. For C, C++, Python, JavaScript and Java. No AI, nothing leaves your computer.",
   "publisher": "code-journey",
   "license": "MIT",
   "keywords": ["c", "debug", "visualizer", "crash", "learn"],

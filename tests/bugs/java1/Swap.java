@@ -2,7 +2,7 @@
 public class Swap {
   static void swap(int a, int b) { // CAUSE
     int t = a;
-    a = b;
+    a = b; // CAUSE
     b = t;
   }
   public static void main(String[] args) {

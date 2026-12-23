@@ -34,7 +34,7 @@ class Play {
       return i;
     };
     const here = e => {                                        // we are in another call than the last step: one came back
-      if (cur < 0 || (steps.length && steps[steps.length - 1].call === cur)) return;
+      if (cur < 0 || (t.lost && e <= this.seam) || (steps.length && steps[steps.length - 1].call === cur)) return;
       const c = calls[cur];
       if (c.last < 0) { step(e, 'line', c.site); return; }
       const old = steps[c.last], i = step(e, 'back', old.site);
@@ -113,7 +113,7 @@ class Play {
         }
         case OP.p: { if (!c) break; const s = this.sites.get(c.site), name = (s.params || [])[k]; if (name === undefined) break; c.args.push({ name, val: t.val[e], event: e }); this.put(c, nameOf(name), e, t.val[e], 0); break; }
         case OP.N: { if (c) this.put(c, t.keyAt(e), e, t.val[e], 0, true); break; }
-        case OP.R: { this.seam = e; while (this.seam + 1 < n && [OP.e, OP.N, OP.n, OP.o, OP.z, OP.d, OP.U].includes(op[this.seam + 1])) this.seam++; break; }
+        case OP.R: { this.seam = e; while (this.seam + 1 < n && [OP.e, OP.N, OP.n, OP.o, OP.z, OP.d, OP.U, OP.l, OP.T].includes(op[this.seam + 1])) this.seam++; break; }
         case OP.l: {
           const id = this.byRec.get(k), x = calls[id];
           if (!x) break;

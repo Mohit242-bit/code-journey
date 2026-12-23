@@ -11,7 +11,7 @@ const { detect } = require('../engine/build');
 const { followTape } = require('../engine/tape/session');
 const { inParallel } = require('./bugs');
 
-const SETS = { py1: /\.py$/, py2: /\.py$/, js1: /\.js$/, js2: /\.js$/, java1: /\.java$/ };
+const SETS = { py1: /\.py$/, py2: /\.py$/, js1: /\.js$/, js2: /\.js$/, java1: /\.java$/, java2: /\.java$/ };
 const word = (line, name) => { const m = new RegExp(name + ' ("(?:[^"\\\\]|\\\\.)*"|\\S+)').exec(line); return m ? (m[1][0] === '"' ? JSON.parse(m[1]) : m[1]) : undefined; };
 
 async function one(file, work) {

@@ -12,6 +12,7 @@ const { Trail } = require('./trail');
 const { Maker, syntaxCard } = require('./card');
 const { LANGUAGES } = require('./languages');
 
+const textOf = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 /** Reads a diary. */
 function read(folder, language) { const p = new Play(folder); p.language = LANGUAGES[language].words; return p; }
 
@@ -26,7 +27,7 @@ async function followTape(o, project, about, folder) {
     state('build');
     const bad = await lang.prepare(project, ownFolder(project.root));
     if (bad && bad.noMain) throw new BuildError(bad.noMain);
-    if (bad) return { card: finish(syntaxCard(bad.file, bad.line, lang.words.syntax(bad.message, bad.code, bad.text), bad.text)), journey: null, output: bad.output, result: { stdout: '', stderr: bad.output, code: 1, signal: 0, left: [] } };
+    if (bad) return { card: finish(syntaxCard(bad.file, bad.line, lang.words.syntax(bad.message, bad.code, bad.text, textOf(bad.file)), bad.text)), journey: null, output: bad.output, result: { stdout: '', stderr: bad.output, code: 1, signal: 0, left: [] } };
   }
   state('run');
   const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: how.env };

@@ -17,7 +17,11 @@ function mostMemory() {
 
 /** Is the process waiting for a key press? Linux tells us which system call it is in: "0 0x0" is read(standard input). */
 function waitsForInput(pid, reads) {
-  try { const s = fs.readFileSync(`/proc/${pid}/syscall`, 'utf8'); return /^0 0x0 /.test(s) || (!!reads && /^(232|281|22) (0x\w+ ){3}0x(ffffffff){1,2}\b/.test(s) && fs.existsSync(reads)); } catch { return false; }       // Node.js sleeps without an end until something comes. It told us (run.reads) that it listens to the keyboard
+  const doing = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } }, first = doing(`/proc/${pid}/syscall`);
+  if (/^0 0x0 /.test(first)) return true;
+  if (!reads || !fs.existsSync(reads)) return false;           // the recorder makes this file when the program reads from the keyboard for the first time
+  if (/^(232|281|22) (0x\w+ ){3}0x(ffffffff){1,2}\b/.test(first)) return true;       // Node.js sleeps without an end
+  try { return fs.readdirSync(`/proc/${pid}/task`).some(t => /^0 0x0 /.test(doing(`/proc/${pid}/task/${t}/syscall`))); } catch { return false; }       // in Java, main() runs in another thread than the first one
 }
 
 /** In MB */

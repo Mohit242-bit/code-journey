@@ -38,7 +38,7 @@ class Data {
     if (x.kind === 'other') return lang.other(x.type);
     if (x.kind === 'class') return lang.klass(x.type);
     if (x.kind === 'enum') return x.type.split('.').pop();
-    if (x.kind === 'error') { const m = this.fields(x, e, 1)[0], t = m ? this.parse(this.word(m.val)) : null; return `${x.type}(${t && t.plain ? quote(short(t.plain, 60)) : ''})`; }
+    if (x.kind === 'error') { const all = this.fields(x, e, 20), m = all.find(f => this.word(f.key) === 'message') || (this.lang.id === 'java' ? null : all[0]), t = m ? this.parse(this.word(m.val)) : null; return `${x.type}(${t && t.plain ? quote(short(t.plain, 60)) : ''})`; }
     const own = !BOXED.has(x.kind), size = own ? 0 : this.size(x, e), [open, close] = own ? lang.object(x.type) : lang.brackets(x.kind, x.type);
     if (!own && !size) return lang.empty(x.kind, x.type);
     if (own && deep > 0 && !x.order.length) return open + close;

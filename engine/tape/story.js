@@ -35,7 +35,7 @@ class Story {
     this.events(n, (e, o) => {
       if (o !== OP.o && o !== OP.d && o !== OP.z) return;
       const x = p.objects.get(t.a[e]);
-      if (!x || x.kind === 'other' || (x.born >= p.steps[n].event && x.kind !== 'object')) return;
+      if (!x || x.kind === 'other' || (o === OP.z && x.kind === 'object') || (x.born >= p.steps[n].event && x.kind !== 'object')) return;
       const key = o === OP.z ? -1 : t.key[e] >= 0 ? t.key[e] : t.val[e], entry = o === OP.z ? p.sizeAt(x, e) : p.fieldAt(x, key, e);
       if (!entry || entry.event !== e || entry.cause === x.born) return;
       let c = by.get(x.id);
@@ -207,7 +207,8 @@ class Story {
     tellWrites();
     if (rest.length) say(`${rest.length} more ${rest.length === 1 ? 'variable is' : 'variables are'} set.`);
     const changes = this.changes(n);
-    for (const y of changes.slice(0, 3)) say(...this.changeWords(y, n));
+    const silent = y => y.object.kind === 'error' && y.cause < 0 && y.keys.every(k => this.t.words[k] === 'message');       // the text of an exception: super(text) kept it, and the next sentence says it anyway
+    for (const y of changes.filter(q => !silent(q)).slice(0, 3)) say(...this.changeWords(y, n));
     if (changes.length > 3) say(`${changes.length - 3} more things change.`);
     const pr = this.printed(n);
     if (pr.out) say('It prints ', code(short(quote(pr.out.replace(/\n$/, '')), 120)), '.');
@@ -259,7 +260,7 @@ class Story {
     if (!b) return;
     if (s.slept) { const e = this.lastYield(b, s.event); say(code(b.fn), ' gave ', code(e >= 0 ? d.text(this.t.valueAt(e), e, '', 60) : '?'), '.'); return; }
     const by = b.via >= 0 ? this.s.get(this.t.a[b.via]) : null, inner = this.lang.maker.test(b.fn) && by && by.above || this.lang.maker.test(b.fn) && b.args[0] && p.calls[s.call].args.some(a => a.name === this.lang.self && p.raw(a.val) === p.raw(b.args[0].val));        // super(name): the same object goes on
-    if (this.lang.maker.test(b.fn) && !inner) { say('The new ', code(b.fn.replace(this.lang.maker, '') || 'object'), ' is ready.'); return; }
+    if (this.lang.maker.test(b.fn) && !inner && b.ok) { say('The new ', code(b.fn.replace(this.lang.maker, '') || 'object'), ' is ready.'); return; }
     if (b.module) { say(code(b.fn), ' is loaded.'); return; }
     if (!b.ok) return;
     const v = this.resultOf(b);

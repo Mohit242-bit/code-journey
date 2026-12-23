@@ -2,6 +2,7 @@
 // Mistakes that people make often, in every language. Each rule only looks at what really happened in this run.
 // m: the maker of the card. Its stops are the way of the bad value, and the stop with "made" gets the star.
 const { OP } = require('./read');
+const { similar } = require('./helpers');
 
 const star = m => m.stops.find(q => q.made && !q.lost && q.line && q.file);
 /** This line explains more than the others: it gets the star */
@@ -79,9 +80,49 @@ function swallowed(m, ways) {
   return null;
 }
 
+/** The right words are all there, but in another order: who put them in order? */
+const wordsOf = t => (t.match(/[\p{L}\p{N}_]+/gu) || []);
+const sameWords = m => { const a = wordsOf(m.run.stdout), b = wordsOf(m.run.expected || ''); return a.length > 1 && a.length < 5000 && a.length === b.length && a.join(' ') !== b.join(' ') && [...a].sort().join(' ') === [...b].sort().join(' '); };
+function wrongOrder(m) {
+  const { p, s, t } = m, end = p.prints.length ? p.prints[p.prints.length - 1] : t.n;
+  if (m.card.status !== 'wrong_output' || (star(m) || {}).kind === 'setting' || !sameWords(m)) return false;
+  for (let e = end; e >= 0; e--) {
+    if (t.op[e] !== OP.c) continue;
+    const c = s.get(t.a[e]);
+    if (!/^(sort|sorted|toSorted|sort_values|nlargest|nsmallest)$/.test(c.name) || !(p.stepOf[e] >= 0)) continue;
+    const f = (p.vias.get(e) || []).map(id => s.get(p.calls[id].site))[0], own = f && s.pathOf(f) && f.line !== c.line ? f : null;
+    return better(m, own ? { why: `all words are right, only their order is wrong. ${c.name}() asks this function which one comes first`, ...placeOf(m, own, -1) } : { why: `all words are right, only their order is wrong. ${c.name}() makes the order here`, ...placeOf(m, c, e) });
+  }
+  return false;
+}
+
+/** find("Bob") gave null, and there is a "bob": the check compared two values that are almost the same */
+function almost(m) {
+  const { p, s, r, d, t } = m, last = star(m);
+  if (!last || last.name !== 'return' && last.kind !== 'nothing' || !/^(n|U|F|i-1)$/.test(last.val || 'n') || !(last.call >= 0)) return false;
+  const c = p.calls[last.call], plain = v => { const q = v && /^[sSr]/.test(v) ? d.parse(v) : null; return q && q.plain !== undefined ? q.plain : null; };
+  for (const q of s.list) {
+    if (!q || !(q.kind === 'compare' && /^===?$/.test(q.name) || q.kind === 'call' && q.name === 'equals' && q.method && q.args.length === 1) || s.functionOf(q.id).id !== c.site) continue;
+    const sides = q.kind === 'call' ? [q.of, q.args[0][1]] : q.parts;
+    for (let e = p.lastAt(q.id, last.event + 1, last.call, [OP.v, OP.a]), k = 0; e >= 0 && k < 2000; e = p.lastAt(q.id, e, last.call, [OP.v, OP.a]), k++) {
+      const [a, b] = sides.map(y => plain(r.valueOf(y, e, last.call)));
+      if (a === null || b === null || !similar(a, b)) continue;
+      for (const y of m.stops) y.made = false;
+      m.stops.push({ kind: 'setting', made: false, why: `this check compares ${d.text(r.valueOf(sides[0], e, last.call), e)} with ${d.text(r.valueOf(sides[1], e, last.call), e)}. They are almost the same, but not the same`, ...placeOf(m, q, e) });
+      const ways = sides.map(y => (s.get(y).kind === 'const' ? [] : r.ofSite(y, e, last.call))), best = ways.find(w => w.some(y => y.made) && !w.some(y => y.kind === 'taken' || y.kind === 'counts')) || ways.find(w => w.some(y => y.made));       // the value that somebody looked for, not the one of this round
+      if (best) m.stops.push(...best); else m.stops[m.stops.length - 1].made = true;
+      for (const w of ways) if (w !== best) m.further.unshift(...w);
+      return true;
+    }
+  }
+  void t;
+  return false;
+}
+
 function often(m) {
+  if (wrongOrder(m) || almost(m)) return;
   if (m.card.status === 'wrong_output' && (thrownAway(m) || onlyCopy(m))) return;
   if (/^(wrong_output|crash)$/.test(m.card.status)) neverSet(m);
 }
 
-module.exports = { often, swallowed, star, better, placeOf };
+module.exports = { often, sameWords, swallowed, star, better, placeOf };

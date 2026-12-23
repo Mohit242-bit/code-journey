@@ -19,7 +19,7 @@ class Maker {
   }
 
   make() {
-    const { card, run, p } = this, good = run.expected === undefined || run.stdout.trim() === run.expected.trim(), x = p.uncaught || this.inThread();
+    const { card, run, p } = this, good = run.expected === undefined || run.stdout.trim() === run.expected.trim(), x = p.uncaught || this.inThread() || (run.code && this.lang.beforeMain ? this.lang.beforeMain(this) : null);
     if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.spotOf(p.steps.length - 1); } else if (run.tooMuch) { card.status = 'too_much_memory'; card.why = `the program used more than ${run.tooMuch} MB of memory, so I stopped it`; card.stopped = this.spotOf(p.steps.length - 1); this.endless(true); } else if (run.timedOut) this.endless(); else if (x) this.thrown(x); else if (run.signal) { card.status = 'crash'; card.why = `the program was stopped by the system (signal ${run.signal})`; card.stopped = this.spotOf(p.steps.length - 1); } else if (!good && !(run.code && run.expected.trim().startsWith(run.stdout.trim()))) this.wrong(); else if (run.code) this.exit();
     return this.finish();
   }
@@ -346,6 +346,14 @@ class Maker {
     if (from.kind !== 'const' || last.name !== 'return') return;
     const line = this.s.statement(from.id), inside = [];
     for (let q = line; q && q.kind !== 'function' && q.kind !== 'module'; q = this.s.get(q.up)) { const up = this.s.get(q.up); if (q.kind === 'branch' && up && up.kind === 'if') inside.push(up); }
+    // return State.OPEN inside "case WARNED": the value in the switch decided it
+    let part = this.s.get(last.site);
+    while (part && !['function', 'module'].includes(part.kind) && !(part.kind === 'branch' && part.name === 'case') && !(part.kind === 'branch' && (this.s.get(part.up) || {}).kind === 'if')) part = this.s.get(part.up);
+    const which = part && part.name === 'case' ? this.s.get(part.up) : null, on = which && (which.value || which.of || which.test);
+    if (on && this.s.get(on).kind !== 'const') {
+      const e = p.lastAt(part.id, last.event, last.call, [OP.t]), way = e >= 0 ? this.r.ofSite(on, e, last.call) : [];
+      if (way.some(q => q.made)) { last.made = false; this.stops.push({ kind: 'setting', made: false, why: `${this.text(on)} was ${this.d.text(this.r.valueOf(on, e, last.call), e)}, so it was this case`, step: p.stepOf[e], file: this.s.pathOf(which), line: which.line }, ...way); return; }
+    }
     // the check around it said yes. Or the last check before it said no, and its line would have given back something else
     const fn = this.s.functionOf(line.id), others = this.s.list.filter(q => q && q.kind === 'if' && this.s.functionOf(q.id) === fn && !inside.includes(q)).map(q => ({ q, e: p.lastAt(q.id, last.event, last.call, [OP.t]) })).filter(z => z.e >= 0).sort((a, b) => b.e - a.e), check = inside.length ? { q: inside[0], e: p.lastAt(inside[0].id, last.event, last.call, [OP.t]) } : others[0];
     if (!check || check.e < 0) return;
@@ -425,7 +433,7 @@ class Maker {
   }
   // ordered = numbers; ordered.sort(): both names belong to the same list
   twoNames(x, name, way, now, site) {
-    const by = way.find(s => s.site && ['inside', 'moved', 'put'].includes(s.kind) || (s.site && this.s.get(s.site).kind === 'item')), of = by && this.s.get(by.site).of, other = of ? this.text(of) : '', c = by && this.p.calls[by.call];
+    const by = way.find(s => s.site && ['inside', 'moved', 'put'].includes(s.kind) || (s.site && this.s.get(s.site).kind === 'item')), at0 = by && this.s.get(by.site), of = at0 && (at0.kind === 'call' && !at0.method ? (at0.args[0] || [])[1] : at0.of), other = of ? this.text(of) : '', c = by && this.p.calls[by.call];
     if (!by || !other || !c) return false;
     if (by.call !== now.call) {                                // a function changed it. Did this name have the list before that?
       const at = this.s.get(site), old = at.kind === 'name' ? this.p.varAt(this.p.owner(this.p.calls[now.call], at) || this.p.calls[now.call], at.name, now.e) : null;
@@ -434,7 +442,7 @@ class Maker {
     if (!/^\w+$/.test(other)) return this.twoOwners(x, name, other, of, by, way);
     const w = this.p.varAt(c, other, by.event), s = w && w.site > 0 ? this.s.get(w.site) : null, from = s && s.from ? this.s.get(s.from) : null;
     if (!from || this.p.raw(w.val) !== 'o' + x.id || !['name', 'attr', 'item'].includes(from.kind)) return false;
-    this.stops.push({ kind: 'setting', made: true, why: `${other} and ${this.s.text(from)} are two names for the same ${this.lang.boxName(x.kind)} since here`, step: this.p.stepOf[w.event], file: this.s.pathOf(s), line: s.line }, ...way.map(q => ({ ...q, made: false })));
+    this.stops.push({ kind: 'setting', made: true, why: `${other} and ${this.s.text(from)} are two names for the same ${this.lang.boxName(x.kind, x.type)} since here`, step: this.p.stepOf[w.event], file: this.s.pathOf(s), line: s.line }, ...way.map(q => ({ ...q, made: false })));
     return true;
   }
   // work = copy.copy(start); work["numbers"].append(3): the list inside belongs to both
@@ -542,7 +550,7 @@ class Maker {
       if (deep) { this.stops.push(...deep); if (!quiet) card.why = 'the program did not end: a function calls itself again and again'; }
       return;
     }
-    const l = best, s = this.s.get(l.site), rounds = l.rounds, from = rounds[Math.max(0, rounds.length - 3)], lines = new Map();
+    const l = best, s = this.s.get(l.site), rounds = l.rounds, from = rounds[Math.max(0, rounds.length - 9)], lines = new Map();
     card.stopped = this.spot(l.file, l.line, rounds[rounds.length - 1]);
     for (let n = from; n >= 0 && n <= last && lines.size < 12; n = p.next[n]) { const q = p.steps[n]; if (!lines.has(q.line)) lines.set(q.line, n); }
     if (quiet) return;
