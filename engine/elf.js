@@ -1,0 +1,54 @@
+'use strict';
+// Reads a Linux program file (ELF, 64 bit): its sections, and the names of its functions.
+const fs = require('fs');
+
+class Elf {
+  constructor(path) {
+    const b = this.bytes = fs.readFileSync(path);
+    if (b.length < 64 || b.readUInt32BE(0) !== 0x7f454c46 || b[4] !== 2 || b[5] !== 1) throw new Error(`${path} is not a 64-bit Linux program`);
+    this.sections = new Map();
+    const at = Number(b.readBigUInt64LE(40)), size = b.readUInt16LE(58), count = b.readUInt16LE(60), names = b.readUInt16LE(62);
+    const list = [];
+    for (let i = 0; i < count; i++) {
+      const p = at + i * size;
+      list.push({ name: b.readUInt32LE(p), type: b.readUInt32LE(p + 4), addr: Number(b.readBigUInt64LE(p + 16)), offset: Number(b.readBigUInt64LE(p + 24)), size: Number(b.readBigUInt64LE(p + 32)), link: b.readUInt32LE(p + 40) });
+    }
+    for (const s of list) this.sections.set(text(b, list[names].offset + s.name), s);
+    this.list = list;
+
+    // the part of memory that belongs to the program file itself
+    const parts = Number(b.readBigUInt64LE(32)), partSize = b.readUInt16LE(54), partCount = b.readUInt16LE(56);
+    this.end = 0;
+    for (let i = 0; i < partCount; i++) {
+      const p = parts + i * partSize;
+      if (b.readUInt32LE(p) === 1) this.end = Math.max(this.end, Number(b.readBigUInt64LE(p + 16)) + Number(b.readBigUInt64LE(p + 40)));
+    }
+  }
+
+  section(name) {
+    const s = this.sections.get(name);
+    return s ? this.bytes.subarray(s.offset, s.offset + s.size) : Buffer.alloc(0);
+  }
+
+  // Which function is at this address? Also works for functions without source code.
+  functionAt(addr) {
+    if (!this.functions) {
+      this.functions = [];
+      const s = this.sections.get('.symtab');
+      if (s) {
+        const names = this.list[s.link].offset;
+        for (let p = s.offset; p < s.offset + s.size; p += 24) {
+          if ((this.bytes[p + 4] & 15) === 2) this.functions.push([Number(this.bytes.readBigUInt64LE(p + 8)), names + this.bytes.readUInt32LE(p)]);
+        }
+        this.functions.sort((x, y) => x[0] - y[0]);
+      }
+    }
+    let lo = 0, hi = this.functions.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.functions[m][0] <= addr) lo = m + 1; else hi = m; }
+    return lo ? text(this.bytes, this.functions[lo - 1][1]) : '';
+  }
+}
+
+function text(b, at) { return b.toString('utf8', at, b.indexOf(0, at)); }
+
+module.exports = { Elf, text };

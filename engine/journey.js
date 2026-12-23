@@ -1,0 +1,365 @@
+'use strict';
+// Turns a recording into something people can follow: calls, steps, loop rounds, and the memory at every step.
+// One pass over all events. No guessing: what the recording does not say stays unknown.
+const fs = require('fs');
+const { Elf } = require('./elf');
+const { Dwarf, variables, typeOf, sizeOf, members, lengths } = require('./dwarf');
+const { Recording, KIND } = require('./recording');
+const { Memory, KNOWN, NOT_SET, UNKNOWN } = require('./memory');
+const source = require('./source');
+const { LOAD, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM } = KIND;
+
+const NOWHERE = { fn: '', file: '', line: 0, col: 0, die: null, own: false };
+const CELL = 64;
+
+class Journey {
+  /** @param {string} program  @param {string} recording */
+  constructor(program, recording) {
+    this.elf = new Elf(program);
+    this.dwarf = new Dwarf(this.elf);
+    const r = this.rec = new Recording(recording);
+    this.places = r.codes.map(code => this.place(code));
+    this.files = new Set(this.places.filter(p => p.own).map(p => p.file));
+    this.walk();
+  }
+
+  place(code) {
+    if (!code) return NOWHERE;
+    const p = this.dwarf.place(code - this.rec.base - 1);
+    p.own = !!p.file && !p.file.startsWith('/usr/') && this.exists(p.file);
+    p.name = null;
+    return p;
+  }
+  exists(file) {
+    this.known = this.known || new Map();
+    if (!this.known.has(file)) this.known.set(file, fs.existsSync(file));
+    return this.known.get(file);
+  }
+
+  // Where did event i happen? Line 0 (made by the compiler) becomes the line of the function.
+  at(i) {
+    const p = this.places[this.rec.where[i]];
+    if (p.line) return p;
+    const c = this.calls[this.callOf[i]];
+    return c ? { ...p, file: p.file || c.file, line: c.line } : p;
+  }
+  nameOf(i) {                                                  // the name in the source at event i
+    const p = this.places[this.rec.where[i]];
+    if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
+    return p.name;
+  }
+
+  // ---------------------------------------------------------------- the one pass
+
+  walk() {
+    const r = this.rec, n = r.n, { kind, addr, thread, where } = r;
+    this.calls = []; this.steps = []; this.loops = []; this.prints = [];
+    this.callOf = new Int32Array(n).fill(-1); this.stepOf = new Int32Array(n).fill(-1);
+    this.blocks = []; this.blockIndex = new Map(); this.liveBlock = new Map();
+    this.lastStore = new Map(); this.storeBefore = new Int32Array(n).fill(-1); this.copyCells = new Map();
+    this.filledBy = new Map();                                 // event of a call -> name of the library function that filled a variable there
+    this.learned = new Set(); this.unset = []; this.findings = [];
+    const memory = this.memory = new Memory(r.base, r.base + this.elf.end);
+    const state = { memory, from: null, loose: [] }, stack = this.stack = [];
+    this.saved = [{ event: 0, memory: memory.copy(), from: null, loose: [] }];
+    const every = Math.max(20000, Math.ceil(n / 50));
+
+    for (let i = 0; i < n; i++) {
+      if (i && i % every === 0) this.saved.push({ event: i, memory: memory.copy(), from: state.from, loose: state.loose.slice() });
+      const k = kind[i], place = this.places[where[i]];
+      if (thread[i]) {                                         // other threads: only what they do to the memory
+        if (k === ALLOC) this.addBlock(i, place);
+        if (k === FREE) this.freeBlock(i);
+        if (k === STORE) this.noteStore(i);
+        if (k === COPY) this.noteCopy(i);
+        this.apply(state, i);
+        continue;
+      }
+      if (k === BLOCK && i + 1 < n && kind[i + 1] === ENTER && this.places[where[i + 1]].die === place.die) continue;      // reported just before its function begins
+      if (k === ENTER) {
+        const up = stack[stack.length - 1], call = {
+          id: this.calls.length, fn: place.fn || this.elf.functionAt(addr[i] - r.base), file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
+          at: i, end: -1, frame: r.number(i), depth: stack.length, site: this.steps.length - 1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
+        };
+        this.calls.push(call); stack.push(call); this.callOf[i] = call.id;
+        this.apply(state, i);
+        continue;
+      }
+      // the end of a call is missing after longjmp or exit
+      if (stack.length > 1 && place.die && k !== ALLOC && k !== PRINT && k !== FREE && stack[stack.length - 1].die !== place.die && stack.some(c => c.die === place.die)) {
+        while (stack[stack.length - 1].die !== place.die) stack.pop().end = i;
+      }
+      if (!stack.length && place.own && (k === LOAD || k === STORE || k === BLOCK)) {        // the beginning of the run is overwritten: we start in the middle of a function
+        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, depth: 0, site: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
+        this.calls.push(call); stack.push(call);
+      }
+      const call = stack[stack.length - 1];
+      if (call) this.callOf[i] = call.id;
+      if (k === LEAVE) {
+        if (call) { call.end = i; call.seen = null; stack.pop(); if (stack.length) stack[stack.length - 1].back = call.id; }
+        continue;
+      }
+      if (k === FROM) { this.apply(state, i); continue; }
+      if (k === ALLOC) { this.addBlock(i, place); this.apply(state, i); continue; }
+      if (k === FREE) { this.freeBlock(i); if (call && call.step >= 0) { this.steps[call.step].freed = addr[i]; this.stepOf[i] = call.step; } continue; }
+      if (k === PRINT) this.prints.push(i);
+      if (k === COPY) this.noteCopy(i);
+      if (k === STORE) this.noteStore(i);
+      if (!call || !(place.own || (!place.line && call.own))) { this.apply(state, i); continue; }
+      this.stepFor(i, k, call, place);
+      if (k === LOAD) this.load(state, i, call, place);
+      else { this.apply(state, i); if (k === STORE || k === COPY) this.checkWrite(i, call, place, k); if (k !== COPY) this.flagLoose(state, i, k, call, place); }
+    }
+    for (const c of this.calls) { c.seen = null; }
+    this.steps.forEach((s, i) => { const c = this.calls[s.call]; if (c.first < 0) c.first = i; c.last = i; });
+  }
+
+  // Does this event belong to the current step, or does a new one begin?
+  stepFor(i, k, call, place) {
+    const file = place.line ? place.file : call.file, line = place.line || call.line;
+    let again = null;
+    if (k === BLOCK) {                                         // a small block of code that we saw before in this call: a loop goes round
+      const w = this.rec.where[i], q = call.seen.findIndex(x => x.where === w);
+      if (q >= 0) { again = call.seen[q]; call.seen.length = q + 1; } else call.seen.push({ where: w, step: -1, loop: null });
+    }
+    const now = this.steps[call.step];
+    if (!now || now.line !== line || now.file !== file || again || (call.back >= 0 && (k === STORE || k === PRINT || k === COPY))) {
+      call.step = this.steps.length;
+      this.steps.push({ event: i, call: call.id, file, line, back: call.back, freed: 0 });
+      call.back = -1;
+    }
+    this.stepOf[i] = call.step;
+    if (k === BLOCK) { const b = call.seen[call.seen.length - 1]; if (b.step < 0) b.step = call.step; }
+    if (again) {
+      if (!again.loop) { again.loop = { id: this.loops.length, call: call.id, file, line, rounds: [again.step] }; this.loops.push(again.loop); }
+      again.loop.rounds.push(call.step);
+    }
+  }
+
+  // ---------------------------------------------------------------- memory
+
+  // What one event does to the memory. Used in the pass, and again later to rebuild the memory of any step.
+  apply(s, i) {
+    const r = this.rec, m = s.memory, a = r.addr[i];
+    switch (r.kind[i]) {
+      case ENTER: {
+        const die = this.places[r.where[i]].die, frame = r.number(i);
+        if (die) for (const v of variables(die)) if (v.local) m.mark(frame + v.die.frame, sizeOf(v.type), NOT_SET);
+        break;
+      }
+      case ALLOC: m.mark(a, r.number(i), NOT_SET); break;
+      case FROM: s.from = { event: i, addr: a }; break;
+      case COPY: {
+        const bytes = r.bytes(i);
+        let states = null;
+        if (s.from && s.from.event === i - 1) { states = m.snapshotOf(s.from.addr, bytes.length).states; for (let q = 0; q < states.length; q++) if (states[q] === UNKNOWN) states[q] = KNOWN; }      // a copy of "not set" is still "not set"
+        m.write(a, bytes, states);
+        break;
+      }
+      case STORE: {
+        const q = s.loose.findIndex(x => x.size === r.size[i] && r.lo[x.event] === r.lo[i] && r.hi[x.event] === r.hi[i]);
+        m.write(a, r.bytes(i), q >= 0 ? s.loose[q].states : null);
+        if (q >= 0) s.loose.splice(q, 1);
+        break;
+      }
+      case LOAD: {
+        const bytes = r.bytes(i);
+        if (m.notSet(a, bytes.length) && !this.learned.has(i)) { s.loose.push({ event: i, size: r.size[i], states: m.snapshotOf(a, bytes.length).states }); if (s.loose.length > 16) s.loose.shift(); break; }
+        m.write(a, bytes);                                     // now we know it, even if a library wrote it without telling us
+      }
+    }
+  }
+
+  load(s, i, call, place) {
+    const r = this.rec, a = r.addr[i], size = Math.min(8, r.size[i]);
+    if (s.memory.notSet(a, size)) {
+      const lib = this.filled(call, a, this.nameOf(i));
+      if (lib) { this.learned.add(i); this.noteFilled(lib, a); }
+    }
+    this.apply(s, i);
+    if (size === 8) call.pointer = { event: i, value: r.number(i), line: place.line };
+    this.checkRoom(i, call, place);
+  }
+
+  // A value that was never set may be copied around. It is only a mistake when it is USED: in a decision, a calculation, or printed.
+  flagLoose(s, i, k, call, place) {
+    if (!s.loose.length) return;
+    s.loose = s.loose.filter(x => {
+      const here = this.callOf[x.event] === call.id;
+      if (k === STORE) {
+        if (!here || this.at(x.event).line !== place.line) return true;
+        if (this.rec.addr[x.event] === this.rec.addr[i] && !/(\+\+|--|[-+*/%&|^]=|<<=|>>=)/.test(source.line(place.file, place.line))) return false;     // setting one bit field reads its neighbours first
+      } else if (k === BLOCK && !here) return true;
+      this.unset.push(x.event);
+      return false;
+    });
+  }
+
+  // Was this variable given to a library function that we do not watch? For example localtime_r(&t, &parts).
+  filled(call, a, name) {
+    const v = call.die && variables(call.die).find(x => x.local && a >= call.frame + x.die.frame && a < call.frame + x.die.frame + sizeOf(x.type));
+    const base = v ? v.name : (/^\*?\s*(\w+)/.exec(name) || [])[1];
+    if (!base) return null;
+    const direct = !v || (v.type && v.type.tag === 'array'), pattern = new RegExp((direct ? '(?<![\\w.>&]|->)&?\\s*' : '&\\s*') + base + '\\b(?!\\s*[-.[(=])', 'g'), done = new Set();
+    for (let q = this.steps.length - 1; q >= Math.max(0, call.first < 0 ? this.steps.length - 5000 : call.first); q--) {
+      const st = this.steps[q];
+      if (st.call !== call.id || done.has(st.line)) continue;
+      done.add(st.line);
+      const t = source.line(st.file, st.line);
+      for (const m of t.matchAll(pattern)) {
+        let depth = 0, p = m.index - 1;
+        while (p >= 0 && !(t[p] === '(' && !depth)) { depth += (t[p] === ')') - (t[p] === '('); p--; }
+        const f = /(\w+)\s*$/.exec(t.slice(0, Math.max(p, 0)));
+        if (f && !this.isOwnFunction(f[1]) && !/^(if|while|for|switch|return|sizeof|printf|puts|free|fprintf|assert|strlen|strcmp)$/.test(f[1])) return { event: st.event, name: f[1] };
+      }
+    }
+    return null;
+  }
+  isOwnFunction(name) {
+    if (!this.ownNames) { this.ownNames = new Set(); }
+    if (this.ownNames.size === 0 || this.ownNames.units !== this.dwarf.units.length) {
+      for (const u of this.dwarf.units) if (u.functions) for (const f of u.functions) if (f.name) this.ownNames.add(f.name);
+      this.ownNames.units = this.dwarf.units.length;
+    }
+    return this.ownNames.has(name);
+  }
+
+  // The memory right after step n. We start from the nearest saved copy and go on from there.
+  memoryAfter(n) {
+    const end = this.endOf(n), at = this.cursor;
+    let from = this.saved[0];
+    for (const s of this.saved) if (s.event <= end + 1) from = s;
+    if (!(at && at.event <= end + 1 && at.event >= from.event)) this.cursor = { event: from.event, memory: from.memory.copy(), from: from.from, loose: from.loose.slice() };
+    const c = this.cursor;
+    const { kind, thread } = this.rec;
+    for (; c.event <= end; c.event++) if (!thread[c.event] || kind[c.event] === STORE || kind[c.event] === COPY || kind[c.event] === ALLOC) this.apply(c, c.event);
+    return c.memory;
+  }
+  // The last event of a step: before the next step begins, or before the program goes into or out of a function.
+  endOf(n) {
+    const { kind, thread, n: count } = this.rec;
+    let i = this.steps[n].event;
+    while (i + 1 < count && !(!thread[i + 1] && (kind[i + 1] === ENTER || kind[i + 1] === LEAVE || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
+    return i;
+  }
+
+  // ---------------------------------------------------------------- blocks from malloc
+
+  addBlock(i, place) {
+    const b = { addr: this.rec.addr[i], size: this.rec.number(i), at: i, freed: -1, place, call: this.callOf[i] }, first = Math.floor(b.addr / 4096), end = Math.floor((b.addr + Math.max(1, b.size) - 1) / 4096);
+    this.blocks.push(b); this.liveBlock.set(b.addr, b);
+    for (let p = first; p <= Math.min(end, first + 4096); p++) { const l = this.blockIndex.get(p); if (l) l.push(b); else this.blockIndex.set(p, [b]); }
+  }
+  freeBlock(i) { const b = this.liveBlock.get(this.rec.addr[i]); if (b) { b.freed = i; this.liveBlock.delete(b.addr); } }
+  blockAt(a, before = Infinity) {
+    const l = this.blockIndex.get(Math.floor(a / 4096));
+    if (l) for (let q = l.length - 1; q >= 0; q--) if (l[q].at < before && a >= l[q].addr && a < l[q].addr + Math.max(1, l[q].size)) return l[q];
+    return null;
+  }
+
+  // ---------------------------------------------------------------- who wrote this?
+
+  noteStore(i) { const a = this.rec.addr[i], old = this.lastStore.get(a); if (old !== undefined) this.storeBefore[i] = old; this.lastStore.set(a, i); }
+  noteFilled(lib, a) { this.filledBy.set(lib.event, lib.name); this.fills = this.fills || new Map(); const l = this.fills.get(a); if (l) l.push(lib.event); else this.fills.set(a, [lib.event]); }
+  noteCopy(i) {
+    const a = this.rec.addr[i], n = this.rec.length(i);
+    if (!this.rec.codes[this.rec.where[i]] && n > 4000) return;                          // the start values of the program
+    for (let c = Math.floor(a / CELL); c <= Math.floor((a + n - 1) / CELL); c++) { const l = this.copyCells.get(c); if (l) l.push(i); else this.copyCells.set(c, [i]); }
+  }
+  // The last event before `before` that wrote the byte at address a, or -1.
+  lastWrite(a, before) {
+    let best = -1;
+    for (let d = 0; d < 8; d++) {
+      let w = this.lastStore.get(a - d);
+      if (w === undefined) continue;
+      while (w >= before) w = this.storeBefore[w];
+      while (w > best && Math.min(8, this.rec.size[w]) <= d) w = this.storeBefore[w];
+      if (w > best) best = w;
+    }
+    for (const list of [this.copyCells.get(Math.floor(a / CELL)), this.fills && this.fills.get(a)]) {
+      if (!list) continue;
+      for (let q = list.length - 1; q >= 0 && list[q] > best; q--) {
+        const c = list[q];
+        if (c < before && (this.filledBy.has(c) || (this.rec.addr[c] <= a && a < this.rec.addr[c] + this.rec.length(c)))) { best = c; break; }
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- mistakes that the checks of the compiler do not see
+
+  // The variable (local of an open call, or global) that holds address a.
+  variableAt(a, stack = this.stack) {
+    for (let q = stack.length - 1; q >= 0; q--) {
+      const c = stack[q];
+      if (c.die && c.frame && a <= c.frame) for (const v of variables(c.die)) if (v.local) { const from = c.frame + v.die.frame; if (a >= from && a < from + sizeOf(v.type)) return { name: v.name, type: v.type, addr: from, size: sizeOf(v.type), call: c }; }
+    }
+    return this.globalAt(a);
+  }
+  globalAt(a) {
+    const x = a - this.rec.base;
+    if (x < 0 || x >= this.elf.end) return null;
+    for (const u of this.dwarf.units) if (u.globals) for (const g of u.globals) { const t = typeOf(g), size = sizeOf(t); if (x >= g.addr && x < g.addr + size) return { name: g.name, type: t, addr: g.addr + this.rec.base, size, call: null, die: g }; }
+    return null;
+  }
+  // The type of a name like "it->name" in this call.
+  typeOfName(call, name, code) {
+    const parts = name.replace(/\s+/g, '').match(/->|\.|\[[^[\]]*\]|\w+/g);
+    if (!parts || !call.die) return null;
+    const here = variables(call.die).filter(v => v.name === parts[0] && (code === undefined || (code >= v.low && code <= v.high))).pop();
+    let t = here ? here.type : null;
+    if (!t) for (const u of this.dwarf.units) { const g = u.globals && u.globals.find(x => x.name === parts[0]); if (g) { t = typeOf(g); break; } }
+    for (let i = 1; t && i < parts.length; i++) {
+      if (parts[i] === '->' || parts[i] === '.') { if (t.tag === 'pointer') t = typeOf(t); const m = t && members(t).find(x => x.name === parts[i + 1]); t = m ? typeOf(m) : null; i++; } else if (parts[i][0] === '[') t = t.tag === 'array' && lengths(t).length > 1 ? null : typeOf(t);
+    }
+    return t;
+  }
+
+  checkWrite(i, call, place, k) {
+    if (this.findings.length) return;
+    const r = this.rec, a = r.addr[i];
+    if (k === COPY) {                                          // a library function wrote more than there is room
+      if (!place.line) return;
+      const n = r.length(i), name = source.filledArgument(place.file, place.line, place.col, 0).replace(/^\*/, ''), t = name && this.typeOfName(call, name), v = this.variableAt(a);
+      const c = source.callAt(place.file, place.line, place.col);
+      if (!c || this.isOwnFunction(c.name)) return;
+      const room = t && t.tag === 'array' ? sizeOf(t) : v ? v.addr + v.size - a : 0;
+      if (room && n > room) this.findings.push({ kind: 'too_long', event: i, name: name || v.name, wrote: n, room });
+      return;
+    }
+    this.checkRoom(i, call, place);
+    const from = this.steps[call.step] && this.steps[call.step].back;                    // a function gave back the address of its own variable
+    if (from >= 0 && r.size[i] === 8) {
+      const c = this.calls[from], v = r.number(i), old = c.die && c.frame && v < c.frame && variables(c.die).find(x => x.local && v >= c.frame + x.die.frame && v < c.frame + x.die.frame + sizeOf(x.type));
+      if (old) this.findings.push({ kind: 'dead_local', event: i, name: old.name, call: from });
+    }
+  }
+  // a[i] where a points to a local array of another function: did i go outside?
+  checkRoom(i, call, place) {
+    if (this.findings.length || !call.pointer || call.pointer.line !== place.line) return;
+    const a = this.rec.addr[i], p = call.pointer.value;
+    if (a === p || Math.abs(a - p) > 1 << 20 || a < this.stackLow(call)) return;
+    const name = this.nameOf(i);
+    if (!name.endsWith(']') || !name.startsWith(this.nameOf(call.pointer.event) + '[')) return;
+    const v = this.variableAt(p);
+    if (v && v.call && v.type && v.type.tag === 'array' && (a < v.addr || a >= v.addr + v.size)) this.findings.push({ kind: 'outside', event: i, name, variable: v });
+  }
+  stackLow(call) { return call.frame ? call.frame - (1 << 20) : Infinity; }
+
+  // ---------------------------------------------------------------- one step
+
+  // All events of step n, without those of the functions that it called.
+  eventsOf(n) {
+    const s = this.steps[n], out = [], stop = n + 1;
+    void stop;
+    for (let i = s.event, end = this.callEnd(s.call); i <= end; i++) {
+      if (this.stepOf[i] === n) out.push(i);
+      else if (this.stepOf[i] > n && this.callOf[i] === s.call) break;
+      else if (this.rec.kind[i] === ENTER && !this.rec.thread[i] && this.callOf[i] !== s.call) { const c = this.calls[this.callOf[i]]; if (c.end < 0) break; i = c.end; }
+    }
+    return out;
+  }
+  callEnd(c) { return this.calls[c].end < 0 ? this.rec.n - 1 : this.calls[c].end; }
+}
+
+module.exports = { Journey };

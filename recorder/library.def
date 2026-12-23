@@ -1,0 +1,46 @@
+// Library functions that write into memory. The compiler does not tell us about these writes, so we stand in front of
+// each function, call the real one, and note what it wrote.
+//
+// To teach the tool a new function, add ONE line here. Nothing else has to change.
+//   FILL  (return type, name, (parameters), (arguments), where it wrote, how many bytes)
+//   COPYFN(return type, name, (parameters), (arguments), where it wrote, where it read, how many bytes)
+// In "how many bytes" you can use r, the value that the function gave back.
+
+COPYFN(void *, __asan_memcpy, (void *d, const void *s, size_t n), (d, s, n), d, s, n)
+COPYFN(void *, __asan_memmove, (void *d, const void *s, size_t n), (d, s, n), d, s, n)
+FILL(void *, __asan_memset, (void *d, int c, size_t n), (d, c, n), d, n)
+
+COPYFN(char *, strcpy, (char *d, const char *s), (d, s), d, s, strlen(d) + 1)
+COPYFN(char *, strncpy, (char *d, const char *s, size_t n), (d, s, n), d, s, n)
+COPYFN(char *, stpcpy, (char *d, const char *s), (d, s), d, s, strlen(d) + 1)
+FILL(char *, strcat, (char *d, const char *s), (d, s), d, strlen(d) + 1)
+FILL(char *, strncat, (char *d, const char *s, size_t n), (d, s, n), d, strlen(d) + 1)
+FILL(char *, strdup, (const char *s), (s), r, r ? strlen(r) + 1 : 0)
+FILL(char *, strndup, (const char *s, size_t n), (s, n), r, r ? strlen(r) + 1 : 0)
+
+FILL(char *, fgets, (char *d, int n, FILE *f), (d, n, f), d, r ? strlen(d) + 1 : 0)
+FILL(ssize_t, getline, (char **d, size_t *n, FILE *f), (d, n, f), *d, r > 0 ? (size_t)r + 1 : 0)
+FILL(ssize_t, read, (int fd, void *d, size_t n), (fd, d, n), d, r > 0 ? (size_t)r : 0)
+FILL(ssize_t, pread, (int fd, void *d, size_t n, off_t o), (fd, d, n, o), d, r > 0 ? (size_t)r : 0)
+FILL(ssize_t, recv, (int fd, void *d, size_t n, int f), (fd, d, n, f), d, r > 0 ? (size_t)r : 0)
+FILL(size_t, fread, (void *d, size_t s, size_t n, FILE *f), (d, s, n, f), d, r * s)
+
+FILL(int, stat, (const char *p, struct stat *d), (p, d), d, r ? 0 : sizeof *d)
+FILL(int, fstat, (int fd, struct stat *d), (fd, d), d, r ? 0 : sizeof *d)
+FILL(time_t, time, (time_t *d), (d), d, d ? sizeof *d : 0)
+FILL(int, clock_gettime, (clockid_t c, struct timespec *d), (c, d), d, r ? 0 : sizeof *d)
+
+// These need more than one line. They are written by hand in recorder.c.
+SPECIAL(malloc)
+SPECIAL(calloc)
+SPECIAL(realloc)
+SPECIAL(free)
+SPECIAL(qsort)
+SPECIAL(snprintf)
+SPECIAL(sprintf)
+SPECIAL(__isoc99_scanf)
+SPECIAL(__isoc99_fscanf)
+SPECIAL(__isoc99_sscanf)
+SPECIAL(__isoc23_scanf)
+SPECIAL(__isoc23_fscanf)
+SPECIAL(__isoc23_sscanf)

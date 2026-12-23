@@ -1,0 +1,232 @@
+'use strict';
+// Reads the compiler's notes in a program (DWARF version 4, made by clang with -gdwarf-4):
+// which address belongs to which line, and the names and types of all variables.
+// Only the source files that really ran are read, so a very big program is no problem.
+const path = require('path');
+const { text } = require('./elf');
+
+const TAG = {
+  0x01: 'array', 0x02: 'class', 0x04: 'enum', 0x05: 'parameter', 0x0b: 'block', 0x0d: 'member', 0x0f: 'pointer', 0x11: 'unit',
+  0x13: 'struct', 0x15: 'function_type', 0x16: 'typedef', 0x17: 'union', 0x21: 'range', 0x24: 'base', 0x26: 'const', 0x28: 'enumerator',
+  0x2e: 'function', 0x34: 'variable', 0x35: 'volatile', 0x37: 'restrict', 0x47: 'atomic',
+};
+const ATTR = {
+  0x02: 'location', 0x03: 'name', 0x0b: 'size', 0x0d: 'bitSize', 0x10: 'lines', 0x11: 'low', 0x12: 'high', 0x1b: 'dir', 0x1c: 'value', 0x22: 'upper',
+  0x37: 'count', 0x38: 'offset', 0x3b: 'line', 0x3e: 'encoding', 0x3f: 'external', 0x49: 'type', 0x55: 'ranges', 0x6b: 'bitOffset',
+};
+const WRAPPERS = new Set(['typedef', 'const', 'volatile', 'restrict', 'atomic']);
+
+class Reader {
+  constructor(b, at = 0) { this.b = b; this.at = at; }
+  u8() { return this.b[this.at++]; }
+  u16() { const v = this.b.readUInt16LE(this.at); this.at += 2; return v; }
+  u32() { const v = this.b.readUInt32LE(this.at); this.at += 4; return v; }
+  u64() { const v = Number(this.b.readBigUInt64LE(this.at)); this.at += 8; return v; }
+  uleb() { let v = 0, f = 1, c; do { c = this.b[this.at++]; v += (c & 127) * f; f *= 128; } while (c & 128); return v; }
+  sleb() { let v = 0, f = 1, c; do { c = this.b[this.at++]; v += (c & 127) * f; f *= 128; } while (c & 128); return c & 64 ? v - f : v; }
+  str() { const s = text(this.b, this.at); this.at += Buffer.byteLength(s) + 1; return s; }
+  skip(n) { const p = this.at; this.at += n; return this.b.subarray(p, this.at); }
+}
+
+class Dwarf {
+  constructor(elf) {
+    this.info = elf.section('.debug_info'); this.abbrev = elf.section('.debug_abbrev'); this.strings = elf.section('.debug_str');
+    this.lineData = elf.section('.debug_line'); this.rangeData = elf.section('.debug_ranges');
+    this.abbrevs = new Map(); this.units = [];
+    for (let at = 0; at + 11 < this.info.length;) {
+      const r = new Reader(this.info, at), length = r.u32(), version = r.u16();
+      if (version === 4) {
+        const table = r.u32(); r.u8();
+        const unit = { start: at, end: at + 4 + length, table, first: r.at, dies: null, rows: null };
+        unit.die = this.die(new Reader(this.info, r.at), unit);
+        unit.spans = this.spans(unit.die);
+        this.units.push(unit);
+      }
+      at += 4 + length;
+    }
+  }
+
+  abbreviations(at) {
+    let t = this.abbrevs.get(at);
+    if (t) return t;
+    this.abbrevs.set(at, t = []);
+    const r = new Reader(this.abbrev, at);
+    for (let code; (code = r.uleb());) {
+      const a = t[code] = { tag: TAG[r.uleb()] || 'other', kids: r.u8(), attrs: [] };
+      for (;;) { const name = r.uleb(), form = r.uleb(); if (!name && !form) break; a.attrs.push([ATTR[name], form]); }
+    }
+    return t;
+  }
+
+  value(r, form, unit) {
+    switch (form) {
+      case 0x01: return r.u64();                                              // address
+      case 0x08: return r.str();
+      case 0x0e: return text(this.strings, r.u32());
+      case 0x0b: case 0x0c: case 0x11: { const v = r.u8(); return form === 0x11 ? unit.start + v : v; }
+      case 0x05: case 0x12: { const v = r.u16(); return form === 0x12 ? unit.start + v : v; }
+      case 0x06: case 0x17: return r.u32();
+      case 0x13: return unit.start + r.u32();
+      case 0x10: return r.u32();
+      case 0x07: case 0x20: return r.u64();
+      case 0x14: return unit.start + r.u64();
+      case 0x0d: return r.sleb();
+      case 0x0f: return r.uleb();
+      case 0x15: return unit.start + r.uleb();
+      case 0x18: case 0x09: return r.skip(r.uleb());
+      case 0x0a: return r.skip(r.u8());
+      case 0x03: return r.skip(r.u16());
+      case 0x04: return r.skip(r.u32());
+      case 0x19: return true;
+      case 0x16: return this.value(r, r.uleb(), unit);
+      default: throw new Error(`unknown DWARF form ${form}`);
+    }
+  }
+
+  die(r, unit) {
+    const off = r.at, code = r.uleb();
+    if (!code) return null;
+    const a = this.abbreviations(unit.table)[code], d = { off, tag: a.tag, hasKids: a.kids, kids: [], up: null };
+    for (const [name, form] of a.attrs) {
+      const v = this.value(r, form, unit);
+      if (name) d[name] = v;
+      if (name === 'high') d.highIsLength = form !== 0x01;
+    }
+    if (d.high !== undefined && d.highIsLength) d.high += d.low;
+    return d;
+  }
+
+  spans(d) {
+    if (d.high !== undefined) return [[d.low, d.high]];
+    const out = [];
+    if (d.ranges === undefined) return out;
+    const r = new Reader(this.rangeData, d.ranges);
+    for (let base = d.low || 0; ;) {
+      const a = r.b.readBigUInt64LE(r.at), b = r.b.readBigUInt64LE(r.at + 8);
+      r.at += 16;
+      if (!a && !b) return out;
+      if (a === 0xffffffffffffffffn) base = Number(b); else out.push([base + Number(a), base + Number(b)]);
+    }
+  }
+
+  // All names and types of one source file.
+  load(unit) {
+    if (unit.dies) return unit;
+    unit.dies = new Map(); unit.functions = []; unit.globals = [];
+    const r = new Reader(this.info, unit.first), stack = [];
+    while (r.at < unit.end) {
+      const d = this.die(r, unit);
+      if (!d) { stack.pop(); if (!stack.length) break; continue; }
+      d.unit = unit;
+      unit.dies.set(d.off, d);
+      const up = stack[stack.length - 1];
+      if (up) { d.up = up; up.kids.push(d); }
+      if (d.tag === 'function' && d.high !== undefined) unit.functions.push(d);
+      if (d.tag === 'variable' && d.name && d.location && d.location[0] === 0x03) { d.addr = new Reader(d.location, 1).u64(); unit.globals.push(d); }
+      if (d.tag === 'variable' || d.tag === 'parameter') if (d.location && d.location[0] === 0x91) { const p = new Reader(d.location, 1); d.frame = p.sleb(); if (p.at < d.location.length) d.frame = undefined; }
+      if (d.hasKids) stack.push(d);
+    }
+    unit.functions.sort((a, b) => a.low - b.low);
+    return unit;
+  }
+
+  unitAt(addr) {
+    if (!this.index) {
+      this.index = [];
+      for (const u of this.units) for (const [a, b] of u.spans) this.index.push([a, b, u]);
+      this.index.sort((x, y) => x[0] - y[0]);
+    }
+    const x = last(this.index, addr, e => e[0]);
+    return x && addr < x[1] ? x[2] : null;
+  }
+
+  // The address table: rows of [address, file, line, column], sorted.
+  rows(unit) {
+    if (unit.rows) return unit.rows;
+    const r = new Reader(this.lineData, unit.die.lines), end = r.u32() + unit.die.lines + 4, version = r.u16(), start = r.u32() + r.at, rows = unit.rows = [];
+    if (version !== 4) return rows;
+    const min = r.u8(); r.u8(); const isStatement = r.u8(); void isStatement;
+    const base = r.b.readInt8(r.at++), range = r.u8(), first = r.u8(), args = [0];
+    for (let i = 1; i < first; i++) args.push(r.u8());
+    const dirs = [unit.die.dir || ''], files = [null];
+    for (let s; (s = r.str());) dirs.push(path.resolve(dirs[0], s));
+    for (let s; (s = r.str());) { const d = r.uleb(); r.uleb(); r.uleb(); files.push(path.resolve(dirs[d], s)); }
+    r.at = start;
+    let addr = 0, file = 1, line = 1, col = 0;
+    const row = l => rows.push([addr, files[file], l, col]);
+    while (r.at < end) {
+      const op = r.u8();
+      if (op >= first) { addr += Math.floor((op - first) / range) * min; line += base + (op - first) % range; row(line); continue; }
+      switch (op) {
+        case 0: { const n = r.uleb(), next = r.at + n, sub = r.u8(); if (sub === 1) { row(0); addr = 0; file = 1; line = 1; col = 0; } else if (sub === 2) addr = r.u64(); r.at = next; break; }
+        case 1: row(line); break;
+        case 2: addr += r.uleb() * min; break;
+        case 3: line += r.sleb(); break;
+        case 4: file = r.uleb(); break;
+        case 5: col = r.uleb(); break;
+        case 8: addr += Math.floor((255 - first) / range) * min; break;
+        case 9: addr += r.u16(); break;
+        default: for (let i = 0; i < args[op]; i++) r.uleb();
+      }
+    }
+    rows.forEach((x, i) => { x.push(i); });
+    rows.sort((x, y) => x[0] - y[0] || x[4] - y[4]);
+    return rows;
+  }
+
+  // Address -> { fn, file, line, col, die }. Unknown places give line 0.
+  place(addr) {
+    const u = this.unitAt(addr);
+    if (!u) return { fn: '', file: '', line: 0, col: 0, die: null };
+    this.load(u);
+    const row = last(this.rows(u), addr, e => e[0]), f = last(u.functions, addr, e => e.low);
+    return { fn: f && addr < f.high ? f.name : '', file: row ? row[1] : '', line: row ? row[2] : 0, col: row ? row[3] : 0, die: f && addr < f.high ? f : null };
+  }
+}
+
+function last(list, x, key) {                                  // the last entry with key <= x
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (key(list[m]) <= x) lo = m + 1; else hi = m; }
+  return lo ? list[lo - 1] : null;
+}
+
+// ---------------------------------------------------------------- questions about types
+
+function typeOf(d) {                                           // the type of a variable, without typedef and const
+  if (!d || d.type === undefined) return null;
+  let t = d.unit.dies.get(d.type);
+  while (t && WRAPPERS.has(t.tag)) t = t.type === undefined ? null : t.unit.dies.get(t.type);
+  return t || null;
+}
+function lengths(t) { return t.kids.filter(k => k.tag === 'range').map(k => k.count !== undefined ? k.count : k.upper !== undefined && typeof k.upper === 'number' ? k.upper + 1 : 0); }
+function sizeOf(t) {
+  if (!t) return 1;
+  if (t.tag === 'pointer') return 8;
+  if (t.tag === 'array') return lengths(t).reduce((a, b) => a * b, 1) * sizeOf(typeOf(t));
+  return t.size || 1;
+}
+function nameOf(t) {
+  if (!t) return 'void';
+  if (t.tag === 'pointer') return nameOf(typeOf(t)) + ' *';
+  return t.name || t.tag;
+}
+function members(t) { return t.kids.filter(k => k.tag === 'member'); }
+const isChar = t => !!t && t.tag === 'base' && t.size === 1 && (t.encoding === 6 || t.encoding === 8);
+const isFloat = t => !!t && t.tag === 'base' && t.encoding === 4;
+const isSigned = t => !!t && (t.encoding === 5 || t.encoding === 6 || t.encoding === 0x0d);
+
+// Parameters and local variables of a function, each with the part of the code where it exists.
+function variables(fn) {
+  if (fn.vars) return fn.vars;
+  const out = [];
+  const walk = (d, low, high) => {
+    for (const k of d.kids) {
+      if ((k.tag === 'parameter' || k.tag === 'variable') && k.name) out.push({ name: k.name, die: k, type: typeOf(k), parameter: k.tag === 'parameter', local: k.frame !== undefined, low, high });
+      else if (k.tag === 'block') walk(k, k.low === undefined ? low : k.low, k.high === undefined ? high : k.high);
+    }
+  };
+  walk(fn, fn.low, fn.high);
+  return fn.vars = out;
+}
+
+module.exports = { Dwarf, Reader, typeOf, sizeOf, nameOf, lengths, members, isChar, isFloat, isSigned, variables, last };

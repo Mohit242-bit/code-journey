@@ -1,0 +1,290 @@
+'use strict';
+// The bug card: where did it stop, which value was bad, and which way did that value come?
+const path = require('path');
+const { KIND } = require('./recording');
+const { Trail } = require('./trail');
+const source = require('./source');
+const words = require('./words');
+const { show } = require('./values');
+const { LOAD, STORE, ENTER, LEAVE } = KIND;
+
+// Forbidden by the C standard, but often harmless in real programs. These become notes, never "the failure".
+const SMALL = /applying (?:zero|non-zero) offset|pointer index expression|misaligned address|null pointer passed as argument|left shift of/;
+const COPIERS = /^(strcpy|strncpy|stpcpy|strcat|strncat|memcpy|memmove|memset|sprintf|vsprintf|snprintf|vsnprintf|fgets|fread|read|strlen|strcmp|gets)$/;
+
+/** @param {import('./journey').Journey} j
+ *  @param {{report: string, stderr: string, stdout: string, code: number, signal: number, timedOut: boolean, waiting?: boolean, expected?: string}} run */
+function makeCard(j, run) { return new Card(j, run).make(); }
+
+class Card {
+  constructor(j, run) {
+    this.j = j; this.r = j.rec; this.run = run; this.trail = new Trail(j);
+    this.card = { version: 2, status: 'ok', stopped: null, bad: [], chain: [], born: null, trail: 'complete', expected: run.expected === undefined ? null : run.expected, printed: null, notes: [] };
+    this.last = -1;                                            // the last thing that the program did with its memory
+    for (let i = this.r.n - 1; i >= 0 && this.last < 0; i--) if (j.callOf[i] >= 0 && j.stepOf[i] >= 0 && (this.r.kind[i] === LOAD || this.r.kind[i] === STORE)) this.last = i;
+  }
+
+  make() {
+    const { run, j, card } = this, complaints = [...run.report.matchAll(/(\S[^\n]*?):(\d+):\d+: runtime error: (.*)/g)];
+    const complaint = complaints.find(m => !SMALL.test(m[3])), memory = /ERROR: AddressSanitizer: (.*)/.exec(run.report);
+    card.notes = complaints.filter(m => SMALL.test(m[3])).slice(0, 5).map(m => ({ file: m[1], line: +m[2], text: m[3] }));
+    if (j.findings.length) this.own(j.findings[0]);
+    else if (complaint || memory) this.checker(complaint, memory);
+    else if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.lastStep(); }
+    else if (run.timedOut) this.neverEnds();
+    else if (run.signal || run.code > 128) this.stoppedItself();
+    else if (run.expected !== undefined && run.stdout.trim() !== run.expected.trim()) this.wrongOutput();
+    else if (j.unset.length) this.notSet();
+    else if (run.code && run.expected === undefined && run.stderr.trim()) this.gaveUp();
+    return this.finish();
+  }
+
+  // ---------------------------------------------------------------- the kinds of failures
+
+  checker(complaint, memory) {
+    const { card, r, j, last } = this, all = this.run.report, message = complaint ? complaint[3] : memory[1];
+    const stacks = all.split(/\n\s*\n/), frames = this.frames(stacks.find(s => /^\s*#0 /m.test(s)) || ''), own = frames.filter(f => f.own);
+    card.status = 'crash'; card.detail = message; card.why = words.failure(message, all);
+    if (/address 0x[0-9a-f]{1,3}\b|zero page/.test(all) && /SEGV/.test(message)) card.why = words.failure('null pointer');
+    card.stopped = complaint ? { file: complaint[1], line: +complaint[2] } : own[0] || (last >= 0 ? this.spot(last) : null);
+
+    const stackAfter = title => { const p = all.indexOf(title); return p < 0 ? [] : this.frames(all.slice(p).split(/\n\s*\n/)[0]).filter(f => f.own); };
+    const freed = stackAfter('freed by thread')[0];
+    if (freed) return this.add([{ kind: 'freed', made: true, place: freed, event: this.eventAt(freed) }]);
+    if (/stack-overflow/.test(message)) return this.tooDeep();
+
+    const made = stackAfter('allocated by thread')[0], from = [];
+    if (/heap-buffer-overflow/.test(message) && made) {        // two origins: where the room was made, and where the place was calculated
+      const region = /(\d+)-byte region \[(0x[0-9a-f]+)/.exec(all), block = region && j.blockAt(Number(region[2]));
+      this.add([{ kind: 'room', made: false, place: made, event: block ? block.at : -1 }], false);
+      if (block) {
+        const size = this.trail.reads(block.at).find(x => x.event !== undefined && (r.number(x.event) === block.size || (block.size === 1 && r.number(x.event) === 0)));
+        if (size) {
+          const way = this.trail.who(r.addr[size.event], size.event), origin = way.find(s => s.made);
+          from.push(...way.map(s => s.made ? { ...s, kind: 'size', made: false } : s), ...(origin ? this.trail.parts(origin.event) : []));
+          this.add(from, false);
+        }
+      }
+    }
+    if (/negative-size/.test(message)) {
+      const n = BigInt(/size=(-\d+)/.exec(message)[1]);
+      for (let q = last; q > Math.max(0, last - 12); q--) if (r.kind[q] === LOAD && r.big(q) === BigInt.asUintN(8 * Math.min(8, r.size[q]), n)) return this.follow([q]);
+      return this.follow([]);
+    }
+    if (memory && !complaint && frames[0] && !frames[0].own && COPIERS.test(frames[0].fn)) {      // a library function went too far. The mistake is the size, or this line
+      const origin = from.find(s => s.kind === 'size');
+      if (origin) card.born = this.placeOf(origin); else if (made) card.born = made;
+      return this.add([{ kind: 'library', made: true, place: card.stopped, event: last }]);
+    }
+
+    const near = this.readsBefore(last), pick = test => near.filter(test).slice(0, 1);
+    const isPointer = x => r.size[x] === 8, value = x => r.big(x);
+    if (/division/.test(message)) return this.follow(pick(x => value(x) === 0n));
+    if (/null/.test(message) || /empty pointer/.test(card.why)) { const empty = pick(x => value(x) === 0n && isPointer(x)); return this.follow(empty.length ? empty : pick(isPointer)); }
+    if (/integer overflow|shift/.test(message)) return this.add([{ kind: 'made', made: true, place: card.stopped, event: last }]);
+    const index = /index (-?\d+)/.exec(message);
+    if (index) return this.follow(pick(x => value(x) === BigInt.asUintN(8 * Math.min(8, r.size[x]), BigInt(index[1]))));
+    const small = pick(x => r.size[x] === 4 && x !== last);
+    if (/overflow|SEGV|underflow/.test(message)) return this.follow(small.length ? small : pick(isPointer));
+    return this.follow(near.slice(0, 1));
+  }
+
+  // Mistakes that we found ourselves in the recording.
+  own(f) {
+    const { card, j, r } = this;
+    card.status = 'crash'; card.stopped = this.spot(f.event); card.first = true;
+    if (f.kind === 'too_long') {
+      card.why = `wrote ${f.wrote} bytes into ${f.name}, but it has room for ${f.room}`;
+      card.bad = [{ name: f.name, value: `${f.wrote} bytes` }];
+      this.add([{ event: f.event, kind: 'library', made: true }]);
+    } else if (f.kind === 'dead_local') {
+      const call = j.calls[f.call], step = call.last;
+      card.why = `gave back the address of ${f.name}, which is gone when ${call.fn}() ends`;
+      card.bad = [{ name: f.name, value: 'gone' }];
+      this.add([{ event: step >= 0 ? j.steps[step].event : f.event, kind: 'made', made: true }]);
+    } else {
+      card.why = `${f.name} is outside ${f.variable.name}`;
+      const near = this.readsBefore(f.event), index = near.filter(x => r.size[x] === 4);
+      this.follow(index.length ? index.slice(0, 1) : near.slice(0, 1));
+    }
+  }
+
+  tooDeep() {
+    const { card, j } = this, deep = j.calls[j.calls.length - 1], seen = new Set();
+    let check = null;
+    for (const s of j.steps) if (s.call === deep.parent && !check && /\bif\b|\?/.test(source.line(s.file, s.line))) check = s;
+    const depth = deep.depth + 1 + 0 * seen.size;
+    card.bad = [{ name: `${deep.fn}() calls itself`, value: `${depth} times` }];
+    this.add([check ? { kind: 'decided', made: true, place: { file: check.file, line: check.line }, event: check.event } : { kind: 'made', made: true, place: card.stopped, event: this.last }]);
+  }
+
+  // abort() or assert(): the program found the problem itself. We look at its last check.
+  stoppedItself() {
+    const { card, run } = this, signal = run.signal || run.code - 128, assertion = /Assertion [`'](.*)' failed/.exec(run.stderr);
+    card.status = 'stopped_itself';
+    card.why = assertion ? `assert(${assertion[1]}) is not true` : signal === 6 ? 'the program stopped itself with abort()' : `stopped by ${words.SIGNALS[signal] || 'signal ' + signal}`;
+    this.fromLastCheck();
+  }
+  gaveUp() {
+    const { card, run } = this;
+    card.status = 'stopped_itself';
+    card.why = `the program said "${run.stderr.trim().split('\n')[0].slice(0, 120)}" and ended with code ${run.code}`;
+    this.fromLastCheck();
+  }
+  fromLastCheck() {
+    const { card, j, r } = this, end = j.steps.length - 1;
+    if (end < 0) return;
+    const step = j.steps[end], event = step.event, call = step.call, isCheck = s => /\b(if|while|for|switch|assert)\b/.test(source.line(s.file, s.line));
+    card.stopped = this.spot(event);
+    let check = null;
+    for (let s = end; s >= 0 && !check; s--) if (j.steps[s].call === call && isCheck(j.steps[s])) check = j.steps[s];
+    let from = check ? check.line : 0, to = from;
+    if (check) { let open = brackets(source.line(check.file, from)); while (open > 0 && to < from + 9) open += brackets(source.line(check.file, ++to)); }
+    const reads = [];
+    for (let q = j.endOf(end); q >= 0 && reads.length < 12; q--) {
+      if (j.callOf[q] !== call) continue;
+      if (r.kind[q] === ENTER) break;
+      if (r.kind[q] !== LOAD && r.kind[q] !== STORE) continue;
+      const line = j.at(q).line;
+      if (r.kind[q] === LOAD && (!check || (line >= from && line <= to))) reads.push(q); else if (reads.length && check) break;
+    }
+    if (check) this.add([{ kind: 'check', made: false, place: { file: check.file, line: from }, event: check.event }], false);
+    this.follow(this.trail.operands(reads), 3);
+  }
+
+  neverEnds() {
+    const { card, j, r, last } = this;
+    card.status = 'never_ends'; card.why = 'the program did not end';
+    if (last < 0) return;
+    // the loop that goes round is in the function that was open the longest without a new step count: take the outermost open call with a busy loop
+    const call = j.callOf[last], recent = [];
+    for (let s = j.steps.length - 1; s >= 0 && recent.length < 60; s--) if (j.steps[s].call === call) recent.unshift(s);
+    const loops = j.loops.filter(l => l.call === call), loop = loops.length ? loops.reduce((a, b) => b.rounds[b.rounds.length - 1] > a.rounds[a.rounds.length - 1] ? b : a) : null;
+    card.stopped = loop ? { file: loop.file, line: loop.line } : this.spot(last);
+    const values = new Map();
+    if (loop) for (const s of recent) if (j.steps[s].line === loop.line) for (const e of j.eventsOf(s)) if (r.kind[e] === LOAD) { const n = j.nameOf(e); if (!values.has(n)) values.set(n, new Map()); values.get(n).set(r.big(e), e); }
+    for (const [name, v] of values) if (v.size === 1 && name) { const e = [...v.values()][0]; card.bad.push({ name, value: this.value(e), note: 'never changes' }); }
+    const at = [...new Map(recent.map(s => [j.steps[s].line, s])).entries()].sort((a, b) => a[0] - b[0]);
+    this.add(at.map(([line, s]) => ({ kind: 'repeats', made: false, place: { file: j.steps[s].file, line }, event: j.steps[s].event })), false);
+    card.born = card.stopped;
+  }
+
+  wrongOutput() {
+    const { card, j, r, run } = this, got = run.stdout.split(/\s+/).filter(Boolean), want = run.expected.split(/\s+/).filter(Boolean);
+    let k = 0;
+    while (k < Math.max(got.length, want.length) - 1 && got[k] === want[k]) k++;
+    const wrong = got[k] || '';
+    card.status = 'wrong_output'; card.printed = wrong; card.why = `printed "${wrong}", expected "${want[k] || ''}"`;
+    let count = 0;
+    for (const i of j.prints) {
+      const n = r.text(i).split(/\s+/).filter(Boolean).length;
+      if (k >= count + n && i !== j.prints[j.prints.length - 1]) { count += n; continue; }
+      card.stopped = this.spot(i);
+      const reads = this.trail.reads(i), events = reads.filter(x => x.event !== undefined).map(x => x.event), number = /-?\d+(?:\.\d+)?/.exec(wrong);
+      const hit = number ? events.filter(e => isThe(r, e, number[0])) : [], from = reads.find(x => x.call !== undefined);
+      if (!hit.length && from) {                               // printf("%d", f(x)): the value came straight out of a function
+        const way = this.trail.returned(from.call, i, 8, null), end = way[way.length - 1];
+        card.bad = [{ name: j.calls[from.call].fn + '()', value: wrong }];
+        this.add([...way, ...this.trail.parts(end.event), ...this.trail.decided(end.event)]);
+        return;
+      }
+      const ours = events.filter(e => !(r.size[e] === 8 && r.number(e) > 0x500000000000 && r.number(e) < 0x800000000000 && !this.trail.isOurs(r.number(e))));
+      if (hit.length || ours.length) return this.follow(hit.length ? hit.slice(0, 1) : ours.slice(0, 1));
+      card.trail = 'lost';                                     // we do not know which value was wrong. Only show why this line ran
+      return this.add(this.trail.decided(i), false);
+    }
+    card.trail = 'lost';
+  }
+
+  notSet() {
+    const { card, j } = this, i = j.unset[0];
+    card.status = 'used_before_set'; card.stopped = this.spot(i);
+    card.why = `${j.nameOf(i) || 'a value'} was used, but nobody ever set it`;
+    this.follow([i], 1);
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  // Everything that the statement around event `end` read, newest first.
+  readsBefore(end) {
+    const { j, r } = this, out = [];
+    if (end < 0) return out;
+    const call = j.callOf[end];
+    for (let q = end; q >= 0 && out.length < 12; q--) {
+      if (j.callOf[q] !== call) continue;
+      if (r.kind[q] === ENTER || (r.kind[q] === STORE && q !== end) || (out.length && r.kind[q] === LOAD && j.at(q).line !== j.at(out[0]).line)) break;
+      if (r.kind[q] === LOAD) out.push(q);
+    }
+    return out;
+  }
+
+  // Follow these values back. The first one decides what "born" is.
+  follow(events, max = 2) {
+    const { card, j, r, trail } = this;
+    for (const e of events.slice(0, max)) {
+      card.bad.push({ name: j.nameOf(e), value: this.value(e) });
+      const way = trail.who(r.addr[e], e);
+      if (!way.length) continue;
+      const first = !card.born, origin = way.find(s => s.made) || way[way.length - 1];
+      this.add(way, true, j.nameOf(e), this.value(e));
+      if (first) this.add([...trail.parts(origin.event), ...trail.decided(origin.event), ...trail.parts(e)], false);
+    }
+    if (!card.born) { card.born = card.stopped; if (!card.chain.length) card.trail = 'lost'; }
+  }
+
+  add(stops, mayBeBorn = true, name, value) {
+    const { card, j } = this;
+    for (const s of stops) {
+      const place = this.placeOf(s);
+      if (!place || !place.line) continue;
+      const call = s.call !== undefined ? j.calls[s.call] : null, own = s.event >= 0 && this.r.kind[s.event] === STORE ? j.nameOf(s.event) : name;
+      card.chain.push({ file: place.file, line: place.line, kind: s.kind, why: words.stop({ ...s, fn: call ? call.fn : '' }, own || name, value), made: s.made, step: s.event >= 0 ? this.stepNear(s.event) : -1 });
+    }
+    if (mayBeBorn && !card.born && stops.length) { const s = stops.find(x => x.made) || stops[stops.length - 1], p = this.placeOf(s); if (p && p.line) card.born = { file: p.file, line: p.line }; }
+  }
+  placeOf(s) { if (s.place && s.place.line) return { file: s.place.file, line: s.place.line }; if (s.event < 0) return null; return this.spot(s.event); }
+  spot(i) { const p = this.j.at(i); return { file: p.file, line: p.line }; }
+  stepNear(i) { const { stepOf } = this.j; for (let q = i; q < Math.min(this.r.n, i + 50); q++) if (stepOf[q] >= 0) return stepOf[q]; for (let q = i; q >= 0; q--) if (stepOf[q] >= 0) return stepOf[q]; return -1; }
+  lastStep() { const s = this.j.steps[this.j.steps.length - 1]; return s ? { file: s.file, line: s.line } : null; }
+  eventAt(place) { for (let s = this.j.steps.length - 1; s >= 0; s--) { const x = this.j.steps[s]; if (x.freed && x.line === place.line && x.file === place.file) return x.event; } return -1; }
+  value(i) { return show(this.j, i); }
+
+  // "#1 0x55.. (/path/program+0x105c12)" -> file and line, read from the program itself. No other tool, no internet.
+  frames(text) {
+    const { j } = this;
+    return [...text.matchAll(/#\d+ 0x[0-9a-f]+\s+\((.*?)\+0x([0-9a-f]+)\)/g)].map(m => {
+      const at = parseInt(m[2], 16), inside = at < j.elf.end && !/\.so(\.|$)/.test(m[1]), p = inside ? j.dwarf.place(at) : { file: '', line: 0, fn: '' };
+      return { file: p.file, line: p.line, fn: p.fn || (inside ? j.elf.functionAt(at).replace(/^(__interceptor_|___interceptor_|__asan_)/, '') : ''), own: j.files.has(p.file) && !!p.line };
+    });
+  }
+
+  finish() {
+    const { card, j } = this, end = p => p && { ...p, text: source.line(p.file, p.line).trim() }, seen = new Set();
+    card.stopped = end(card.stopped); card.born = end(card.born);
+    if (card.stopped) card.stopped.step = this.stepOfStop();
+    card.chain = card.chain.filter(c => { const k = c.file + ':' + c.line + (c.made ? '!' : ''); if (seen.has(k)) return false; seen.add(k); return true; }).map(c => ({ ...c, text: source.line(c.file, c.line).trim() }));
+    card.path = []; const last = this.last >= 0 ? j.callOf[this.last] : -1;
+    for (let c = last; c >= 0; c = j.calls[c].parent) if (j.calls[c].own) card.path.unshift({ fn: j.calls[c].fn, file: j.calls[c].file, line: j.calls[c].line });
+    if (card.path.length > 40) card.path = [...card.path.slice(0, 5), ...card.path.slice(-5)];
+    return card;
+  }
+  stepOfStop() {
+    const { card, j } = this;
+    for (let s = j.steps.length - 1; s >= 0; s--) if (j.steps[s].line === card.stopped.line && j.steps[s].file === card.stopped.file && !(j.findings.length && j.steps[s].event > j.findings[0].event)) return s;
+    return j.steps.length - 1;
+  }
+}
+
+function brackets(t) { return (t.match(/\(/g) || []).length - (t.match(/\)/g) || []).length; }
+
+// Is the value at event e the printed number?
+function isThe(r, e, text) {
+  const size = Math.min(8, r.size[e]), b = Buffer.alloc(8);
+  b.writeUInt32LE(r.lo[e], 0); b.writeUInt32LE(r.hi[e], 4);
+  if (BigInt.asIntN(size * 8, r.big(e)).toString() === text || BigInt.asUintN(size * 8, r.big(e)).toString() === text) return true;
+  if (!text.includes('.') || size < 4) return false;
+  const v = size === 8 ? b.readDoubleLE(0) : b.readFloatLE(0);
+  return Math.abs(v - Number(text)) < 10 ** -text.split('.')[1].length;
+}
+
+module.exports = { makeCard, base: p => path.basename(p), LEAVE };
