@@ -12,10 +12,10 @@ The main plan is `PLAN-v2.md`. `PLAN.md` is the first plan of the owner: never c
 
 ## Folders
 - `recorder/` `cj-cc` (stands in for the C compiler), `recorder.c` (linked into the program), `library.def` (library functions that write memory: one line each)
-- `engine/` `build` → `run` → `recording` → `journey` (steps, calls, loops, memory) → `card` (uses `trail`, `words`, `values`). `session` puts them together. `elf` and `dwarf` read names and types from the program file.
+- `engine/` `build` → `run` → `recording` → `quiet` (lines that touch no memory) → `journey` (steps, calls, loops, memory, threads) → `card` (uses `trail`, `words`, `values`). `advice` = the fixed table of explanations. `session` puts them together. `elf` and `dwarf` read names and types from the program file and its libraries (each library has a `shift`, so there is one address space).
 - `engine/compare.js` walks through two runs at the same time (`lines` = which old line is which new line, `git` = takes an older version out of git, only reads)
 - `viewer/` the screen (browser and VS Code use the same files), `cli/` the command `cj`, `extension/` VS Code (`worker.js` does the work in its own thread, `pack.js` makes the .vsix). `docs/make-demo.js` makes the demo page `docs/demo`
-- `tests/unit` normal tests, `tests/bugs` 57 programs with one planted bug each, `tests/odd` 15 healthy unusual programs, `tests/real` bugs in real programs that are only read from this computer
+- `tests/unit` normal tests, `tests/bugs` 57 programs with one planted bug each, `tests/odd` 50 unusual programs that are (almost all) healthy: same output, no false alarm, every calculated value is checked, `tests/real` bugs in real programs that are only read from this computer
 - `tests/window` a hidden real VS Code, `tests/big` a project with 236,000 lines
 - `prototype/` the first test code. Not used any more.
 
@@ -27,6 +27,9 @@ The main plan is `PLAN-v2.md`. `PLAN.md` is the first plan of the owner: never c
 ## Things to know
 - Plain JavaScript (CommonJS) without a build step and without any package. Types are written as JSDoc.
 - `DEBUGINFOD_URLS` must stay empty for every program that we start: otherwise some tools ask a server on the internet.
+- The recorder replaces library functions with `--wrap`. Its own calls go through these too: set `busy = 1` around them.
+- A new library function that writes memory: one line in `library.def`. If it fills another argument than the first: also `SECOND` in `engine/source.js`.
+- A LOAD that shows another value than the one that we calculated is remembered in `journey.unseen`: "changed by code that I cannot see".
 - The event before a write is recorded BEFORE the write happens. The value is filled in at the next event (`finish_write`).
 - `engine/source.js` holds the texts of ONE version at a time. Before reading names of another run: `source.remember(run.sources)`.
 - After a change in `viewer/`: `node docs/make-demo.js`, because the demo page has copies.

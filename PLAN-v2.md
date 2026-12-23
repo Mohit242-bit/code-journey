@@ -13,6 +13,8 @@ Written on 23 December 2026. This is the **main plan** since 23 December 2026 ("
 | LLVM tools read names and types | our own reader (`engine/elf.js`, `engine/dwarf.js`) | much faster, and only clang is needed |
 | TanStack Virtual, dagre, Shiki | about 100 lines of our own | the whole extension is about 150 KB |
 | Values of names like `token` and `key` are always hidden | `password`, `secret`, `api_key` and so on: always. `token` and `key`: only if the text looks like a secret | in C programs `key` and `token` are very often harmless (a dictionary, a parser). Hiding them all made the tool useless there. More names: `"hide"` in `journey.json` |
+| With threads, only the main thread is shown | every thread has its own calls, and each sentence says which thread runs | crashes in other threads got wrong values before |
+| Libraries of a project are not followed | `.so` files and plug-ins of the project are followed | real projects are often made of them |
 | Phase after phase, with a "yes" between | Phases 0 to 4 in one go | you asked for it |
 
 "Tested" means I ran it on this computer. "Not tested" means I only thought about it. The test code is in `prototype/one-run/`.

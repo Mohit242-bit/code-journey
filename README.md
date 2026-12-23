@@ -8,7 +8,7 @@ No AI. No breakpoints. Nothing leaves your computer.
 
 > "Code Journey" is a working name. It is not published yet.
 
-## Three things it does
+## What it does
 
 **1. Find the bug.** The program runs once and is recorded. Then the tool follows the bad value back, from the crash to the line where it began.
 
@@ -25,6 +25,8 @@ $ cj run bill.c milk butter
   ★ bill.c:30  return NULL;                   NULL is given back here
     bill.c:25  while (it) {                   this decided that the line runs
 ```
+
+It also says in simple words what this kind of mistake means and what people usually check, and what the compiler already warns about. These explanations are a fixed list (`engine/advice.js`), not a guess about your program.
 
 **2. Watch it run.** Go forward and back, one step or one loop round at a time. One sentence says what each step does. Click a value to see who set it.
 
@@ -64,7 +66,7 @@ node cli/cj.js open
 node extension/pack.js && code --install-extension code-journey-0.1.0.vsix
 ```
 
-It understands single `.c` files, Makefiles and CMake. For other projects write a small `journey.json`: `{ "build": "./build.sh {cc}", "run": "./bill butter" }`.
+It understands single `.c` files (it finds the other files that belong to them), Makefiles, also those that call `gcc` by name, and CMake. Libraries (`.so`) and plug-ins of your own project are followed too. For other projects write a small `journey.json`: `{ "build": "./build.sh {cc}", "run": "./bill butter" }`.
 
 ## How good is it?
 
@@ -80,21 +82,37 @@ We plant a bug, write down the right line **before** the first run, and then loo
 
 So: **good for crashes, weak for wrong results.** The last two groups of ten bugs were new for the tool. On its very first try the right line came first in **none of these 20**. Most of them were wrong results or error messages in parsers. The table shows the numbers after general improvements.
 
-For wrong results use **Compare**. We compared the program before and after the bug was planted, with the same input. The first difference was the right line in **36 of 44** bugs, and at most three lines beside it in 2 more.
+For wrong results use **Compare**. We compared the program before and after the bug was planted, with the same input. The first difference was the right line in **37 of 44** bugs, and at most three lines beside it in 1 more.
 
-Healthy programs must not get a false alarm: 15 of 15 unusual small programs and 5 of 5 runs of real programs are clean.
+Healthy programs must not get a false alarm and must do exactly the same as without us: true for 50 of 50 unusual small programs (threads, `fork`, signals, `longjmp`, a changed `stdout` …) and for 5 of 5 runs of real programs. In the 50 small ones we also compare every value that we calculate with the value that the program really read.
 
 The real programs are six small tools from the Linux kernel sources. Two of the bugs were not planted by us: they were really there.
 
-**Speed:** from Enter to the card about 0.4 seconds for a small program. A project with 236,000 lines: 13 seconds for the first build, then about 2 seconds after a change.
+**Speed:** from Enter to the card about 0.4 seconds for a small program. A project with 236,000 lines: about 15 seconds for the first build, then about 2.5 seconds after a change (measured on a normal PC that was also busy with other work).
 
 ## What it cannot do
 
 - Only C, only Linux on x86-64. No C++, no Windows, no Mac yet.
 - Recording makes a program slower: 30 to 130 times if it only calculates. Programs that run for many minutes are too much.
 - It keeps the last 4 million events. If the beginning is lost, it says so.
-- With more than one thread, only the steps of the main thread are shown.
+- If a project also has C++ files, they are built, but you see nothing of them. The same is true for libraries that you did not build yourself.
+- If something changes a value that we cannot see (for example a library), it says: *"changed by code that I cannot see"*.
+- To protect your computer: a program that takes too much memory is stopped, and a recording needs at most about 250 MB on the disk.
 - It shows facts from the recording and never guesses. Sometimes this means: *"I lost the trail here."*
+
+## Are there other tools like this?
+
+Yes, and some of them are very good. The idea to record a program and go back is not new. This is what we found in December 2026. Please tell us if something is wrong.
+
+| Tool | What it does | What is different here |
+|---|---|---|
+| [CodeTracer](https://github.com/metacraft-labs/codetracer) | records a program, shows loops and where a value came from, many languages | its recorder for C is not open source, and free use is limited per day |
+| [Pernosco](https://pernos.co/) | shows where a value came from, for very big programs | works in the cloud and costs money |
+| [rr](https://rr-project.org/) with gdb | free, very exact, goes back in time | you ask every question yourself, by typing commands |
+| [Undo](https://undo.io/) | goes back in time in very big programs | for companies |
+| [Python Tutor](https://pythontutor.com/c.html) | draws the memory of small C programs, on a web page | 10-second limit, and it does not say where a bad value came from |
+
+What we did not find: a free tool that works only on your own computer, starts with one click, and **by itself** shows the way of the bad value in simple words.
 
 ## Safety
 

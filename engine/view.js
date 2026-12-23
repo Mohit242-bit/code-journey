@@ -42,7 +42,7 @@ class View {
     const { run, card, j } = this, { about } = run, place = p => p && { ...p, file: this.short(p.file) };
     const out = {
       name: about.name, args: about.args, date: about.date, seconds: about.seconds, folder: about.root, expected: card.expected, output: run.stdout.slice(0, 20000), build: run.build || '',
-      card: { ...card, sources: undefined, stopped: place(card.stopped), born: place(card.born), chain: (card.chain || []).map(place), more: (card.more || []).map(place), notes: (card.notes || []).map(place), warnings: (card.warnings || []).map(place), leaks: card.leaks && { ...card.leaks, places: card.leaks.places.map(place) } },
+      card: { ...card, sources: undefined, stopped: place(card.stopped), born: place(card.born), chain: (card.chain || []).map(place), more: (card.more || []).map(place), notes: (card.notes || []).map(place), warnings: (card.warnings || []).map(place), path: (card.path || []).map(place), leaks: card.leaks && { ...card.leaks, places: card.leaks.places.map(place) } },
     };
     out.compare = this.compared();
     if (!j) return { ...out, steps: 0, files: card.stopped ? [{ name: this.short(card.stopped.file), lines: source.lines(card.stopped.file).length, steps: 0 }] : [], text: card.stopped ? source.lines(card.stopped.file) : [] };
