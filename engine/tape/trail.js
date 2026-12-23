@@ -108,6 +108,10 @@ class Trail {
     const { p, t } = this, raw = p.raw(w.val), site = this.s.get(c.site), params = site.params || [], up = c.via >= 0 ? this.s.get(t.a[c.via]) : null, k = params.findIndex(x => nameOf(x) === name);
     const stop = this.add(out, { kind: 'given', event: w.event, call: c.parent, site: up ? up.id : 0, fn: c.fn, name, val: raw, step: c.by, file: c.by >= 0 ? p.steps[c.by].file : c.file, line: up ? up.line : c.by >= 0 ? p.steps[c.by].line : c.line });
     if (up && !c.own_ && up.args) { const next = this.calledBack(c, up, site, k, raw, out, stop); if (next !== undefined) return next; }
+    if (!up && c.parent < 0 && c.fn === 'main' && k === 0 && site.kind === 'function' && this.d.lang.id === 'java') {       // main(String[] args)
+      const x = this.d.objectOf(raw), many = x ? this.d.size(x, w.event) : 0;
+      stop.kind = 'setting'; stop.why = many ? `${name} holds the ${many === 1 ? 'word' : `${many} words`} that you typed behind the name of the program` : `${name} is empty, because the program was started without words behind its name`; stop.made = true; return null;
+    }
     if (!up || !c.own_) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(a => a[1])].filter(Boolean); return null; }
     const from = this.argumentOf(c, up, params, k);
     if (from === 'default' && raw === 'U' && !(site.normal && site.normal[k])) { stop.kind = 'missing'; stop.why = `${c.fn}() is called without ${name} here, so ${name} is undefined`; stop.made = true; return null; }       // JavaScript does not mind

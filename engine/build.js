@@ -77,7 +77,7 @@ function detect(targets, cwd = process.cwd()) {
   const files = targets.filter(t => SOURCE.test(t)).map(t => path.resolve(cwd, t));
   const language = languageOf(targets);
   if (language) return tapeProject(language, targets, cwd);
-  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift|php|ts|tsx|jsx)$/.test(t))) throw new BuildError(`I cannot follow this language yet. I know C, C++ and ${Object.values(LANGUAGES).map(l => l.name).join(', ')}.`);
+  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift|php|ts|tsx|jsx)$/.test(t))) throw new BuildError(`I cannot follow this language yet. I know C, C++, ${Object.values(LANGUAGES).map(l => l.name).join(', ').replace(/, (\w+)$/, ' and $1')}.`);
   if (files.length) {
     for (const f of files) if (!exists(f)) throw new BuildError(`There is no file ${path.relative(cwd, f)}${near(f)}`);
     const root = path.dirname(files[0]);

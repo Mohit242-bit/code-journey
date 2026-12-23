@@ -20,7 +20,8 @@ class TapeView {
     this.d = new Data(p, p.lang); this.r = new Trail(p, this.d); this.story = new Story(p, this.d, this.r, run.card, run.about);
     this.counts = new Map(); this.stepsIn = new Map();
     for (const f of p.sites.files) if (f) { this.counts.set(f.path, new Map()); this.stepsIn.set(f.path, 0); }
-    for (const s of p.steps) { const m = this.counts.get(s.file); if (!m) continue; m.set(s.line, (m.get(s.line) || 0) + (s.how === 'back' ? 0 : 1)); this.stepsIn.set(s.file, this.stepsIn.get(s.file) + 1); }
+    const at = new Map();                                      // for (…) x += 1; in one line: the loop and its body are counted alone, and the line shows the bigger number
+    for (const s of p.steps) { const m = this.counts.get(s.file); if (!m) continue; const key = s.line + ' ' + s.site + ' ' + s.file, k = (at.get(key) || 0) + (s.how === 'back' ? 0 : 1); at.set(key, k); m.set(s.line, Math.max(m.get(s.line) || 0, k)); this.stepsIn.set(s.file, this.stepsIn.get(s.file) + 1); }
     for (const [f, m] of this.counts) if (!m.size) this.counts.delete(f);
     this.fileOf = new Map([...this.counts.keys()].map(f => [this.short(f), f]));
     this.born = this.stepOfPlace(run.card.born);
@@ -84,7 +85,7 @@ class TapeView {
   // ---------------------------------------------------------------- the path
 
   kids({ id }) {
-    const { p } = this, all = id === undefined || id < 0 ? p.roots : p.kidsOf[Number(id)] || [], seen = new Map(), out = [];
+    const { p } = this, all = (id === undefined || id < 0 ? p.roots : p.kidsOf[Number(id)] || []).filter(k => !(p.calls[k].module && p.calls[k].first < 0 && !(p.kidsOf[k] || []).length)), /* a .java file has no lines of its own that run */ seen = new Map(), out = [];
     for (const k of all) { const c = p.calls[k]; let g = seen.get(c.fn); if (!g) { seen.set(c.fn, g = { fn: c.fn, ids: [], count: 0, own: true }); out.push(g); } g.count++; if (g.ids.length < 50000) g.ids.push(k); }
     return out;
   }

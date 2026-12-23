@@ -6,12 +6,14 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { run } = require('../engine/run');
 const { detect } = require('../engine/build');
 const { followTape } = require('../engine/tape/session');
+const { LANGUAGES } = require('../engine/tape/languages');
 const { inParallel } = require('./bugs');
 
 const SETS = { py1: /\.py$/, py2: /\.py$/, js1: /\.js$/, js2: /\.js$/, java1: /\.java$/, java2: /\.java$/, py3: /\.py$/, js3: /\.js$/, java3: /\.java$/ };
+const FLOOR = { py1: 24, py2: 16, py3: 8, js1: 42, js2: 22, js3: 9, java1: 33, java2: 22, java3: 8 };       // so often the right line came first when we last looked. Less is a step back: the test fails
+const here = set => { const l = LANGUAGES[{ py: 'python', js: 'javascript', java: 'java' }[set.replace(/\d$/, '')]], ok = !!l.find(process.cwd()); if (!ok) console.log(`${set}: left out, because ${l.name} is not on this computer`); return ok; };
 const word = (line, name) => { const m = new RegExp(name + ' ("(?:[^"\\\\]|\\\\.)*"|\\S+)').exec(line); return m ? (m[1][0] === '"' ? JSON.parse(m[1]) : m[1]) : undefined; };
 
 async function one(file, work) {
@@ -44,7 +46,7 @@ module.exports = { score, SETS, word };
 
 if (require.main === module) {
   const words = process.argv.slice(2).filter(a => !a.startsWith('--')), sets = words.filter(w => SETS[w]), only = words.filter(w => !SETS[w]);
-  score({ sets: sets.length ? sets : undefined, only }).then(result => {
+  score({ sets: sets.length ? sets : Object.keys(SETS).filter(here), only }).then(result => {
     for (const [set, list] of Object.entries(result)) {
       const count = {};
       for (const x of list) {
@@ -52,8 +54,8 @@ if (require.main === module) {
         if (process.argv.includes('--all')) console.log(`${x.result.padEnd(8)} ${x.name.padEnd(18)} right ${String(x.right).padStart(3)}  star ${String(x.born || '-').padStart(3)}  ${x.card.status}: ${(x.card.why || '').slice(0, 110)}`);
         if (process.argv.includes('--card')) console.log(JSON.stringify({ ...x.card, sources: undefined }, null, 1));
       }
+      if (!only.length && ((count.first || 0) < FLOOR[set] || count.FAILED)) { process.exitCode = 1; console.log(`${set} is worse than before: ${FLOOR[set]} came first`); }
       console.log(`${set}: ${list.length} programs. First: ${count.first || 0}, on the card: ${count['on card'] || 0}, further back: ${count.further || 0}, missed: ${count.missed || 0}${count.FAILED ? `, FAILED: ${count.FAILED}` : ''}`);
     }
   });
 }
-void run;

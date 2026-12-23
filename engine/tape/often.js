@@ -28,6 +28,22 @@ function thrownAway(m) {
   return false;
 }
 
+/** self.money - n   The line calculates something, and nobody keeps the result */
+function notKept(m) {
+  const { p, s, r } = m;
+  for (const stop of m.stops) {
+    if (!stop.name || !stop.val || !(stop.event >= 0)) continue;
+    for (const line of s.list) {
+      const v = line && line.kind === 'line' && line.name === 'expr' && line.value ? s.get(line.value) : null, of = v && v.kind === 'math' && v.parts && v.parts.length === 2 && !v.augment ? s.get(v.parts[0]) : null;
+      if (!of || !['name', 'attr', 'item'].includes(of.kind) || of.name !== stop.name.split('.').pop()) continue;
+      const e = p.lastAt(v.id, 1e15, -1, [OP.v]), raw = e >= 0 ? p.raw(m.t.val[e]) : null;
+      if (!raw || e < stop.event || r.valueOf(of.id, e, p.callAt(e)) !== stop.val) continue;
+      return better(m, { why: `this line calculates ${m.d.text(raw, e, '', 40)}, but nobody keeps it. ${s.text(of)} stays ${shown(m, stop)}`, ...placeOf(m, line, e) });
+    }
+  }
+  return false;
+}
+
 /** swap(x, y): the function only got the values. What it does with its own variables changes nothing outside */
 function onlyCopy(m) {
   const { p, s, r } = m;
@@ -119,9 +135,37 @@ function almost(m) {
   return false;
 }
 
+/** "[1, 2, 3, 4]" and not "[1, 2, 3, 4, 5]": every word is right, but the loop that puts them together ended too early (or too late) */
+function loopLength(m) {
+  const { p, s, t, d } = m, a = wordsOf(m.run.stdout), b = wordsOf(m.run.expected || ''), best = star(m);
+  if (m.card.status !== 'wrong_output' || (best && best.kind === 'setting') || !a.length || a.length === b.length || a.length > 5000 || b.length > 5000) return false;
+  const [few, many] = a.length < b.length ? [a, b] : [b, a], gap = many.length - few.length;
+  if (few.length < 2 || !(few.every((w, i) => w === many[i]) || few.every((w, i) => w === many[i + gap]))) return false;
+  const places = [];                                           // the lines that put something into the text or the list
+  for (const q of m.stops) {
+    const x = q.val ? d.objectOf(q.val) : null;
+    if (x && x.sizes) { const z = p.sizeAt(x, p.n); if (z && z.cause >= 0 && z.cause !== x.born) places.push({ site: s.get(t.a[z.cause]), event: z.cause, call: p.callAt(z.cause), name: q.name }); }
+    else if (q.site && q.call >= 0 && q.event >= 0) places.push({ site: s.get(q.site), event: q.event, call: q.call, name: q.name });
+  }
+  for (const q of places) {
+    let check = null, loop = null;
+    for (let up = s.get((q.site || {}).up); up && !['function', 'module'].includes(up.kind); up = s.get(up.up)) {
+      if (up.kind === 'if' && !check) check = up;
+      if (up.kind === 'for' || up.kind === 'while') { loop = up; break; }
+    }
+    const l = loop ? p.loops.findLast(y => y.site === loop.id && y.call === q.call && y.event <= q.event) : null;
+    if (!l || l.late || l.rounds.length < 1) continue;
+    const from = loop.kind === 'for' && loop.value ? s.get(loop.value) : null, counts = loop.kind === 'while' || (from && from.kind === 'call' && from.name === 'range');
+    if (check) return better(m, { why: `this check decides what gets into the result, and the result is too ${a.length < b.length ? 'short' : 'long'}`, ...placeOf(m, check, p.lastAt(check.id, q.event + 1, q.call, [OP.t])) });
+    if (!counts) continue;
+    return better(m, { why: `this loop ended after ${l.rounds.length} ${l.rounds.length === 1 ? 'round' : 'rounds'}, and the result is too ${a.length < b.length ? 'short' : 'long'}`, step: l.last >= 0 ? l.last : l.rounds[l.rounds.length - 1], file: s.pathOf(loop), line: loop.line });
+  }
+  return false;
+}
+
 function often(m) {
-  if (wrongOrder(m) || almost(m)) return;
-  if (m.card.status === 'wrong_output' && (thrownAway(m) || onlyCopy(m))) return;
+  if (wrongOrder(m) || loopLength(m) || almost(m)) return;
+  if (m.card.status === 'wrong_output' && (thrownAway(m) || notKept(m) || onlyCopy(m))) return;
   if (/^(wrong_output|crash)$/.test(m.card.status)) neverSet(m);
 }
 

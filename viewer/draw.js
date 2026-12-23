@@ -32,7 +32,8 @@ function drawThings(list, act, wide) {
   const by = new Map(list.map(t => [t.id, t])), into = new Set(), place = new Map(), extra = [];
   for (const t of list) for (const l of t.links) if (l.shown && l.to !== t.id) into.add(l.to);
   const twoWays = list.some(t => t.links.some(l => l.to !== t.id && by.get(l.to) && by.get(l.to).links.some(k => k.to === t.id)));       // next and prev: a list, not a tree
-  const starts = [...list.filter(t => !into.has(t.id)), ...list.filter(t => t.tags.length), ...list], W = 92, H = 74, main = [];
+  const starts = [...list.filter(t => !into.has(t.id)), ...list.filter(t => t.tags.length), ...list], H = 74, main = [];
+  const W = Math.max(92, ...list.map(t => 30 + Math.max(cut(t.title, 18).length * 7.9, Math.min(150, small(t).length * 6.7))));       // so wide that two boxes never touch
   let column = 0, deep = 0;
   const put = first => {                                       // children first, then the parent above the middle of them
     const stack = [{ t: first, y: 0, i: 0, xs: [] }];
@@ -60,7 +61,7 @@ function drawThings(list, act, wide) {
   const line = ([a, b, l], back) => { const x1 = X(a), y1 = Y(a) + 44, x2 = X(b), y2 = Y(b) - 3; return h('path', { class: `${back ? 'back' : ''}${l.isNew ? ' new' : ''}`, 'marker-end': 'url(#tip-of-arrow)', d: a === b ? `M${x1 + 26} ${Y(a) + 14} c34 -26 34 34 2 20` : back ? `M${x1 + 30} ${Y(a) + 24} C${x1 + 74} ${Y(a) + 24} ${x2 + 74} ${Y(b) + 16} ${x2 + 34} ${Y(b) + 16}` : `M${x1} ${y1} C${x1} ${y1 + 13} ${x2} ${y2 - 13} ${x2} ${y2}` }); };
   return h('div', { class: 'pic', style: { height: high * scale + 12 + 'px' } }, h('div', { style: { transform: `scale(${scale})`, width: Math.max(total, wide / scale) + 'px', height: high + 'px' } },
     h('svg', {}, h('defs', {}, h('marker', { id: 'tip-of-arrow', viewBox: '0 0 8 8', refX: '6', refY: '4', markerWidth: '7', markerHeight: '7', orient: 'auto' }, h('path', { d: 'M0 0 8 4 0 8z' }))), main.map(m => line(m)), extra.map(m => line(m, true))),
-    list.map(t => { const rest = t.fields.filter(f => f.name !== t.main), first = t.fields.find(f => f.name === t.main); return h('button', { class: `node${t.isNew || t.fields.some(f => f.isNew) ? ' new' : ''}${t.gone ? ' gone' : ''}`, title: [t.name || t.type, ...t.fields.map(f => `${f.name} = ${f.text}`), ...t.links.map(l => `${l.name} ${l.to > 0 ? '→' : l.to ? 'not set yet' : '= ' + NOTHING}`)].join('\n'), style: { left: X(t.id) + 'px', top: Y(t.id) + 'px' }, on: { click: e => act.thing(t, e.currentTarget) } }, t.tags.length ? h('span', { class: 'tag' }, cut(t.tags.join(', '), 26)) : null, first && first.kind !== 'text' && first.kind !== 'plain' ? h('span', { class: first.kind }, t.title) : cut(t.title, 18), rest.length ? h('small', {}, cut(rest.slice(0, 2).map(f => `${f.name} ${f.kind === 'unset' ? '–' : f.text}`).join(', '), 24)) : h('small', {}, t.main || t.type)); })));
+    list.map(t => { const first = t.fields.find(f => f.name === t.main); return h('button', { class: `node${t.isNew || t.fields.some(f => f.isNew) ? ' new' : ''}${t.gone ? ' gone' : ''}`, title: [t.name || t.type, ...t.fields.map(f => `${f.name} = ${f.text}`), ...t.links.map(l => `${l.name} ${l.to > 0 ? '→' : l.to ? 'not set yet' : '= ' + NOTHING}`)].join('\n'), style: { left: X(t.id) + 'px', top: Y(t.id) + 'px' }, on: { click: e => act.thing(t, e.currentTarget) } }, t.tags.length ? h('span', { class: 'tag' }, cut(t.tags.join(', '), 26)) : null, first && first.kind !== 'text' && first.kind !== 'plain' ? h('span', { class: first.kind }, t.title) : cut(t.title, 18), h('small', {}, small(t))); })));
 }
 
 // ---------------------------------------------------------------- rounds of a loop
@@ -82,7 +83,9 @@ function drawRounds(box, t, round, act) {
 // ---------------------------------------------------------------- the card
 
 const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', not_there: 'Something was used that is not there', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
-const big = t => (/^\S+ (became|=|is|was (copied|set|changed)|points)\b/.test(t) && !/^(it|nobody|memory)\b/.test(t) ? t : t.replace(/^./, x => x.toUpperCase()));      // the name of a variable stays as it is
+/** The small line in a box of the memory picture */
+const small = t => { const rest = t.fields.filter(f => f.name !== t.main); return rest.length ? cut(rest.slice(0, 2).map(f => `${f.name} ${f.kind === 'unset' ? '–' : f.text}`).join(', '), 24) : t.main || t.type; };
+const big = t => (/^\S+ (=|(became|is|was (copied|set|changed|taken|given|made)|points|has|got|gets|holds|stays)\b)/.test(t) && !/^(it|nobody|memory)\b/.test(t) ? t : t.replace(/^./, x => x.toUpperCase()));      // the name of a variable stays as it is
 
 function drawCard(box, info, act) {
   const c = info.card, at = p => `${p.file}:${p.line}`, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line;

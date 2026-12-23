@@ -170,7 +170,7 @@ class Story {
     if (x) out.push({ text: x.type });
     const p = this.printed(n);
     if (p.out || p.err) out.push({ text: 'prints ' + short(quote((p.out || p.err).replace(/\n$/, '')), 50) });
-    return out;
+    return out.filter((q, i) => !q.text || q.answer !== undefined || out.findIndex(z => z.text === q.text) === i);
   }
   throwAt(n) { if (!this.throwsAt) { this.throwsAt = new Map(); for (const x of this.p.throws.values()) this.throwsAt.set(x.step, x); } return this.throwsAt.get(n) || null; }
 

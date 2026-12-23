@@ -24,6 +24,7 @@ module.exports = { python };
 
 // ---------------------------------------------------------------- what an exception means
 
+python.strange = /None|\bnan\b|<[\w.]+/;
 python.prints = /^(print|write|writelines)$/;
 python.pieceOf = (k, args) => Math.floor(k / 2);               // print("a", b): the text "a", a space, b, the end of the line
 python.isCheck = x => x.type === 'AssertionError';

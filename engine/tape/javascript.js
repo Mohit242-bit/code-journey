@@ -22,7 +22,7 @@ const javascript = {
   // "an array", "a text", "undefined"
   kindOf: (raw, x) => (x ? (NAMES[x.kind] ? AN(NAMES[x.kind]) : x.kind === 'class' ? `the class ${x.type}` : x.kind === 'object' ? (x.type === 'Object' ? 'an object' : AN(x.type)) : x.kind === 'error' ? AN(x.type) : javascript.other(x.type)) : raw === 'fNaN' ? 'NaN (not a number)' : { i: 'a number', f: 'a number', s: 'a text', S: 'a text', T: 'true', F: 'false', n: 'null', U: 'undefined', k: 'a function' }[raw[0]] || 'a value'),
   boxName: kind => NAMES[kind] || kind,
-  prints: /^(log|info|debug|write|table|dir)$/,
+  strange: /\[object\b|undefined|NaN|\[Function/, prints: /^(log|info|debug|write|table|dir)$/,
   oneText: true,                                               // console.log("a", b) writes one text for all its parts
   isCheck: () => false, exits: () => false,
   /** './config' in /shop/main.js is /shop/config.js, or /shop/config/index.js */

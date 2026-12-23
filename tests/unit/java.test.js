@@ -117,3 +117,11 @@ test('the command: java Main.java with words, --expect, and nothing new in the f
   const card = JSON.parse(two.stdout); assert.equal(card.status, 'wrong_output'); assert.deepEqual(at(card.born), ['Calc.java', 3]);
   assert.deepEqual(fs.readdirSync(folder).sort(), ['.journey', 'Calc.java', 'Main.java']);
 });
+
+test('a printed word is followed exactly: printf, a word in the line itself, the words behind the name', only, async () => {
+  const t = main('double pay = part(12);\nint n = args.length;\nSystem.out.printf("%s costs %.2f (%d)%n", "tea", pay, n);', '  static double part(double p) { return p / 10; }\n');
+  const [value, word, words] = await Promise.all(['tea costs 12.00 (0)', 'tea cost 1.20 (0)', 'tea costs 1.20 (3)'].map(expected => java(t, { expected, most: 0 })));
+  assert.equal(value.card.born.line, 2); assert.deepEqual(value.card.bad.map(b => [b.name, b.value]), [['pay', '1.2']]);
+  assert.equal(word.card.born.line, 6); assert.match(word.card.chain[0].why, /written in this line itself/); assert.deepEqual(word.card.bad, []);
+  assert.match(words.card.chain.map(c => c.why).join(), /started without words behind its name/);
+});

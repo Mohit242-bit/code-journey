@@ -178,7 +178,8 @@ class Maker {
       put({ why: s && s.kind === 'call' ? `${s.name}() takes the last thing out of ${name || 'it'} here` : `${name || 'it'} is empty since here`, step: p.stepOf[last[0]], line: s ? s.line : undefined });
       return;
     }
-    const b = this.r.bornIn(x), s = b.site;
+    const b = this.r.bornIn(x), s = b.site, main = !s && this.lang.id === 'java' ? p.calls.find(c => c.parent < 0 && c.fn === 'main' && c.args[0] && p.raw(c.args[0].val) === 'o' + x.id) : null;
+    if (main) { put({ why: `${main.args[0].name} is empty, because the program was started without words behind its name`, step: p.stepOf[main.args[0].event] >= 0 ? p.stepOf[main.args[0].event] : main.first, file: main.file, line: main.line }); return; }
     if (!s) {
       if (b.put && b.put.rest) { put({ why: `nothing is left for ${name || 'it'} here`, step: p.stepOf[b.event], file: this.s.pathOf(b.put), line: b.put.line, made: true }); this.moreParts([b.put.rest], b); }
       return;
@@ -252,9 +253,13 @@ class Maker {
     let k = 0, at = 0, word = '';
     for (const w of a) { if (w && !/^\s+$/.test(w)) { if (w !== b[k]) { word = w; break; } k++; } at += w.length; }
     card.status = 'wrong_output'; card.printed = word; card.why = word ? `printed "${short(word, 60)}", expected "${short(b[k] || '', 60)}"` : `printed nothing more, expected "${short(b[k] || '', 60)}"`;
-    if (word && b[k]) { let i = 0; while (i < word.length && word[i] === b[k][i]) i++; const digits = /[\d.]+$/.exec(word.slice(0, i)), more = /^[\d.]/.test(word.slice(i)) || /^[\d.]/.test(b[k].slice(i)); at += Math.min(digits && more ? i - digits[0].length : i, word.length - 1); }      // 58.32 and 58.4: the whole number is wrong, not only one digit
+    const { strange } = this.lang, odd = word && b[k] && strange && !strange.test(b[k]) ? strange.exec(word) : null;
+    if (odd) at += odd.index;                                  // "3[object Promise]": this part cannot be meant
+    else if (word && b[k]) { let i = 0; while (i < word.length && word[i] === b[k][i]) i++; const digits = /[\d.]+$/.exec(word.slice(0, i)), more = /^[\d.]/.test(word.slice(i)) || /^[\d.]/.test(b[k].slice(i)); at += Math.min(digits && more ? i - digits[0].length : i, word.length - 1); }      // 58.32 and 58.4: the whole number is wrong, not only one digit
     let sum = 0, e = -1, off = 0;
     for (const q of p.prints) { if (t.op[q] !== OP.P) continue; const n = JSON.parse(t.valueAt(q)).length; if (sum + n > at) { e = q; off = at - sum; break; } sum += n; }
+    const full = got.trimEnd(), rest = word ? '' : want.slice(full.length), ends = p.prints.filter(q => t.op[q] === OP.P).pop();
+    if (!word && full && ends !== undefined && want.startsWith(full) && /^[^\S\n]*\S/.test(rest) && JSON.parse(t.valueAt(ends)).trim()) { e = ends; off = JSON.parse(t.valueAt(e)).trimEnd().length - 1; word = full.split(/\s+/).pop(); }       // the last line is only too short
     if (!word || e < 0) {                                      // something is missing at the end
       const last = [...p.prints].reverse().find(q => t.op[q] === OP.P), n = last === undefined ? p.steps.length - 1 : p.stepOf[last];
       card.stopped = this.spotOf(n);
@@ -276,7 +281,11 @@ class Maker {
     const bare = x && this.lang.noText ? this.lang.noText(this, x, this.text(site), JSON.parse(t.valueAt(e)), now) : null;
     if (bare) { this.stops.push({ kind: 'setting', made: true, ...bare }); return; }
     if (x && this.inList(x, site, found.text, found.off, now)) { this.letIn(); return; }
-    if (s.kind === 'const') { this.decided(p.steps[n].site, now); return; }
+    if (s.kind === 'const') {
+      this.decided(p.steps[n].site, now);
+      if (!this.stops.length) this.stops.push({ kind: 'setting', made: true, why: `"${short(word, 40)}" is written in this line itself`, step: n, file: card.stopped.file, line: s.line });
+      return;
+    }
     this.follow(site, now);
     if (!this.stops.length) this.useParts(s.kind === 'choice' ? s.test : site, now, false);
     this.goDeeper(found.text, found.off);
@@ -386,11 +395,22 @@ class Maker {
     const star = args.findIndex(a => a[0] === '*');
     if (star >= 0 && k >= star) { const o = this.d.objectOf(this.raw(args[star][1], now) || 'u'); return o ? { site: args[star][1], text: '', off: 0, place: k - star } : null; }
     if (k >= args.length) k = args.length - 1;
+    if (this.lang.places && this.lang.places(this, c.site, now)) {       // printf() writes its text in small pieces
+      const end = p.prints.filter(q => q > e).findIndex(q => { for (let i = e + 1; i < q; i++) if (t.op[i] !== OP.P && t.op[i] !== OP.E) return true; return false; }), later = p.prints.filter(q => q > e), rest = end < 0 ? later : later.slice(0, end), words = q => (t.op[q] === OP.P ? JSON.parse(t.valueAt(q)) : '');
+      off += order.slice(0, -1).map(words).join('').length;
+      return this.deeper(c.site.id, [...order, ...rest].map(words).join(''), off, now, c.site);
+    }
     return this.deeper(this.lang.oneText ? c.site.id : args[k] && args[k][1], text, off, now, c.site);
   }
   deeper(site, text, off, now, all) {
     for (let deep = 0; site && deep < 6; deep++) {
       const s = this.s.get(site), whole = s === all, args = s.kind === 'call' ? s.args : [];       // console.log(a, b): one text for all parts
+      const places = this.lang.places && s.kind === 'call' ? this.lang.places(this, s, now) : null, m = places && new RegExp('^' + places.pattern, 'd').exec(text);
+      if (m) {                                                 // printf("%s: %.2f", a, b): the text says exactly which value stands where
+        const g = m.indices.findIndex((q, i) => i > 0 && q && q[1] > off);
+        if (g < 0 || m.indices[g][0] > off) { const fmt = places.of; return { site: fmt, text, off }; }      // the wrong letter stands between the values
+        off -= m.indices[g][0]; text = m[g]; site = places.sites[g - 1]; continue;
+      }
       if (s.kind === 'call' && s.name === 'join' && !whole) {  // which thing of the list?
         const list = [s.of, args[0] && args[0][1]].find(q => q && LISTS.has((this.d.objectOf(this.raw(q, now) || 'u') || {}).kind)), o = list && this.d.objectOf(this.raw(list, now));
         let from = 0;

@@ -21,7 +21,7 @@ const java = {
   // "a list", "a text", "null"
   kindOf: (raw, x) => (x ? (x.kind === 'list' && isArray(x) ? 'an array' : NAMES[x.kind] ? 'a ' + NAMES[x.kind] : ['StringBuilder', 'StringBuffer'].includes(x.type) ? 'a StringBuilder' : x.kind === 'object' || x.kind === 'error' ? AN(x.type) : java.other(x.type)) : /^r"'/.test(raw) ? 'a letter' : { i: 'a whole number', f: 'a number with a point', s: 'a text', S: 'a text', T: 'true', F: 'false', n: 'null', k: 'a function' }[raw[0]] || 'a value'),
   boxName: (kind, type = '') => (/\[\]$/.test(type) ? 'array' : NAMES[kind] || kind),
-  prints: /^(println|print|printf|format)$/,
+  strange: /null|NaN|[\w$.]+@[0-9a-f]{4,}/, prints: /^(println|print|printf|format)$/,
   pieceOf: () => 0,
   isCheck: x => x.type === 'AssertionError', exits: () => false,
   isModule: () => false,
@@ -174,6 +174,8 @@ function neverSet(m) {
   if (!s || !s.field || !s.empty) return;
   const home = m.s.get(s.up), sets = m.s.list.filter(q => q && q.kind === 'attr' && q.set && !q.field && q.name === s.name && (m.s.get(q.of) || {}).name === 'this' && m.s.functionOf(q.id).class_ === home.name);
   last.kind = 'setting'; last.why = `${s.name} gets no value here, so Java puts null into it`;
+  const o = m.t.op[last.event] === OP.W ? m.t.valueAt(last.event) : '', ran = y => { for (let e = m.p.n - 1; e >= 0 && o; e--) if (m.t.op[e] === OP.W && m.t.a[e] === y.id && m.t.valueAt(e) === o) return true; return false; };
+  if (sets.some(ran)) { if (m.stops.length > 1) { last.made = false; m.stops[0].made = true; } return; }       // a chain of objects: its last one always points to null
   const q = sets.find(y => y.id && m.p.lastAt(y.id, 1e15, -1, [OP.W]) < 0) || sets[0];
   if (q) { last.made = false; m.stops.push({ kind: 'setting', made: true, why: `${s.name} would get its value here, but this line did not run for this object`, step: -1, file: m.s.pathOf(q), line: q.line }); return; }
   // Shop(String name) { name = name; }: the parameter gets its own value, and the field gets nothing
@@ -256,6 +258,22 @@ function format(m, now, { raw, kind, say, calls, name }) {
   if (x.type === 'IllegalFormatConversionException' && i >= 0) { const k = values[i][1]; say(`${specs[i][0]} needs ${/[dxo]/.test(specs[i][2]) ? 'a whole number' : 'a number with a point'}, but ${name(k)} is ${kind(raw(k))}`); m.show(k, now); m.follow(k, now); return true; }
   return false;
 }
+
+/** printf("%s: %5.2f%n", a, b): the text that comes out as a pattern with one group for every value */
+java.places = (m, s, now) => {
+  if (!/^(printf|format|formatted)$/.test(s.name)) return null;
+  const all = s.args.map(a => a[1]), isText = q => q && /^[sS]/.test(m.raw(q, now) || '');
+  if (s.name !== 'formatted' && !isText(all[0])) all.shift();  // format(Locale.US, "…", x)
+  const of = s.name === 'formatted' ? s.of : all.shift(), first = isText(of) ? m.d.parse(m.raw(of, now)).plain : undefined, sites = [], plain = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (first === undefined || all.some(q => { const x = m.d.objectOf(m.raw(q, now) || 'u'); return x && /^Object\[\]$/.test(x.type); })) return null;
+  let pattern = '', at = 0, next = 0;
+  for (const q of first.matchAll(/%(?:(\d+)\$)?[-#+ 0,(]*\d*(?:\.\d+)?(?:[tT])?([a-zA-Z%])/g)) {
+    pattern += plain(first.slice(at, q.index)); at = q.index + q[0].length;
+    if (q[2] === 'n') pattern += '\\n'; else if (q[2] === '%') pattern += '%';
+    else { const site = all[q[1] ? q[1] - 1 : next++]; if (!site) return null; sites.push(site); pattern += '([^]*?)'; }
+  }
+  return { of, sites, pattern: pattern + plain(first.slice(at)) + '\\n?$' };
+};
 
 Object.assign(java, require('./java-odd')(java));
 

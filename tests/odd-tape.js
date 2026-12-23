@@ -54,7 +54,7 @@ async function one(language, name, work) {
 
 async function odd({ only = [], jobs = Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2) } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-odd-')), list = [];
-  for (const [language, pattern] of Object.entries(HOMES)) if (LANGUAGES[language] && fs.existsSync(path.join(home, language))) for (const f of fs.readdirSync(path.join(home, language)).sort()) if (pattern.test(f) && (!only.length || only.includes(f.replace(pattern, '')) || only.includes(language))) list.push([language, f]);
+  for (const [language, pattern] of Object.entries(HOMES)) if (LANGUAGES[language] && LANGUAGES[language].find(process.cwd()) && fs.existsSync(path.join(home, language))) for (const f of fs.readdirSync(path.join(home, language)).sort()) if (pattern.test(f) && (!only.length || only.includes(f.replace(pattern, '')) || only.includes(language))) list.push([language, f]);
   try { return await inParallel(list, jobs, ([language, f]) => one(language, f, work).catch(e => ({ name: f, problems: [e.stack] }))); } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 module.exports = { odd, askAll };

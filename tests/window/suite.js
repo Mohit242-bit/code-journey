@@ -62,6 +62,12 @@ exports.run = async () => {
     const roots = await j.path.getChildren(), kids = await j.path.getChildren(roots[0]); assert.deepEqual(kids.map(k => k.fn), ['average', 'average']);
     await vscode.window.showTextDocument(doc);
   });
+  await check('Java: the button at the top and the way of the value', async () => {
+    const java = await vscode.workspace.openTextDocument(path.join(folder, 'School.java')); await vscode.window.showTextDocument(java);
+    await j.run(java.uri); assert.equal(j.info.name, 'School.java'); assert.equal(j.info.card.status, 'crash', j.info.card.why); assert.equal(j.step.line, 7); assert.equal(j.info.card.born.line, 13);
+    const roots = await j.path.getChildren(), kids = await j.path.getChildren(roots[0]); assert.deepEqual(kids.map(k => k.fn), ['average', 'average']);
+    await vscode.window.showTextDocument(doc);
+  });
   await check('a changed file is not painted over', async () => {
     await j.start({ line: 'bill.c milk butter', cwd: folder });
     const e = new vscode.WorkspaceEdit(); e.insert(doc.uri, new vscode.Position(0, 0), '\n'); await vscode.workspace.applyEdit(e);
