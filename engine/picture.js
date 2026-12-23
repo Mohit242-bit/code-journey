@@ -6,6 +6,7 @@ const { plain } = require('./values');
 const { isSecret } = require('./secrets');
 const { functionRange } = require('./syntax');
 const { boxOf, itemOf, contents, textOf, isMap, hasTable, LISTS } = require('./plus');
+const { KIND } = require('./recording');
 
 const BOXES = 20, THINGS = 40;
 
@@ -249,10 +250,11 @@ class Picture {
   codeOf(k) {                                                  // where call number k of the open calls is now
     const { j } = this;
     if (k) return this.from[k] ? this.from[k] - j.rec.base - 1 : 0;
-    let e = this.n >= 0 ? j.endOf(this.n) : this.end;          // also for the memory before the step: the same variables
-    if (this.n >= 0 && j.rec.kind[j.steps[this.n].event] === 4) return j.rec.addr[j.steps[this.n].event] - j.rec.base - 1;          // the step only calls a function
+    if (this.n < 0) { let e = this.end; while (e > 0 && !(j.callOf[e] === this.open[0].id && j.places[j.rec.where[e]].line)) e--; return j.rec.codes[j.rec.where[e]] - j.rec.base - 1; }
+    let e = j.endOf(this.n);          // also for the memory before the step: the same variables
+    if (this.n >= 0 && j.rec.kind[j.steps[this.n].event] === KIND.ENTER) return j.rec.addr[j.steps[this.n].event] - j.rec.base - 1;          // the step only calls a function
     while (e > j.steps[this.n].event && !(j.stepOf[e] === this.n && j.callOf[e] === j.steps[this.n].call && j.places[j.rec.where[e]].line)) e--;
-    return this.n >= 0 ? j.codeOfStep(this.n, e) : j.rec.codes[j.rec.where[e]] - j.rec.base - 1;
+    return j.codeOfStep(this.n, e);
   }
   globals() {                                                  // only the global variables whose names stand in the function that we look at
     const { j } = this, c = this.open[0], body = functionText(c), out = [];

@@ -30,6 +30,7 @@ class Journey {
     addQuietLines(r, this.elf, this.dwarf, (file, line) => !!file && this.isOwn(file) && !/^\s*(?:[{}\s;]*|(?:}\s*)?else\s*{?|do\s*{?|default\s*:|case\b[^:]*:)\s*$/.test(source.line(file, line)));
     this.places = r.codes.map(code => this.place(code));
     this.files = new Set(this.places.filter(p => p.own).map(p => p.file));
+    this.hasPlus = [...this.files].some(f => PLUS.test(f));
     this.walk();
   }
 
@@ -100,6 +101,7 @@ class Journey {
     const p = this.places[this.rec.where[i]];
     if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
     if (!p.exact && p.own && this.rec.kind[i] === LOAD && this.callOf[i] >= 0) { p.exact = true; p.name = this.exactName(i, p); }
+    if (p.own && !p.noCall) { p.noCall = true; if (/[.>]\w+$/.test(p.name) && PLUS.test(p.file)) { const t = source.line(p.file, p.line), at = t.indexOf(p.name); if (at >= 0 && /^\s*(?:<[^()]*>)?\(/.test(t.slice(at + p.name.length))) p.name = p.name.replace(/\s*(?:->|\.)\s*\w+$/, ''); } }      // v.size(): the variable is v
     return p.name;
   }
   // To read p->list[i], the program reads p, then p->list, then the element. All three stand at almost the same place in the text. Types and addresses tell which one it is.
@@ -250,7 +252,8 @@ class Journey {
   // An exception: { event, type, text, thread, call, step, caught }
   thrown(i, c) {
     const [type, ...rest] = this.rec.text(i).split('\n'), h = c && !c.own ? this.calls[c.host] : c;
-    const x = { event: i, type, text: rest.join('\n'), thread: this.rec.thread[i], call: h ? h.id : -1, step: h ? h.step : -1, lib: c && !c.own ? c.id : -1, caught: -1 };
+    const x = { event: i, type, text: rest.join('\n'), thread: this.rec.thread[i], call: h ? h.id : -1, step: h ? h.step : -1, lib: -1, caught: -1 };
+    for (let q = c; q && !q.own; q = this.calls[q.parent]) x.lib = q.id;                      // the library function that WE called
     if (h) this.callOf[i] = c.id;
     if (x.step >= 0) (this.steps[x.step].throws = this.steps[x.step].throws || []).push(x);
     return x;

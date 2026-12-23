@@ -4,8 +4,9 @@
 //   kind  how the value got here: given, copied, returned, made, never, start, filled, library, outside, long_ago
 //   made  true if the value was really made here, and not only passed on
 const { KIND } = require('./recording');
-const { variables, sizeOf, nameOf, typeOf } = require('./dwarf');
+const { variables, sizeOf, nameOf, typeOf, members } = require('./dwarf');
 const { typeAt } = require('./values');
+const { boxOf, wordOf } = require('./plus');
 const source = require('./source');
 const { LOAD, STORE, BLOCK, ENTER, LEAVE, PRINT, COPY, FROM } = KIND;
 
@@ -35,7 +36,7 @@ class Trail {
     while (q >= 0) {
       const k = kind[q];
       if (callOf[q] !== c || k === ENTER) {
-        if (callOf[q] >= 0 && k === LEAVE && calls[callOf[q]].parent === c) { const id = callOf[q]; if (back < 0 && (!block || this.j.siteOf(calls[id]).line === line)) { back = id; out.push({ call: id }); } q = calls[id].at - 1; continue; }
+        if (callOf[q] >= 0 && k === LEAVE && calls[callOf[q]].parent === c) { const id = callOf[q]; if (this.isAccess(calls[id])) { q = calls[id].at - 1; continue; } if (back < 0 && (!block || this.j.siteOf(calls[id]).line === line)) { back = id; out.push({ call: id }); } q = calls[id].at - 1; continue; }
         if (k === ENTER && callOf[q] === c) break;
         q--; continue;
       }
@@ -45,6 +46,21 @@ class Trail {
       q--;
     }
     return out;
+  }
+
+  // C++: a library function that only finds a place, like v[i] or *it, or that cleans up. It makes no value.
+  isAccess(call) {
+    if (call.own || call.leads || !this.j.isPlus(call)) return false;
+    if (call.access === undefined) { const t = call.die && typeOf(call.die); call.access = !call.die || /~/.test(call.fn) || !t || t.tag === 'reference' || boxOf(t) === 'iterator'; }
+    return call.access;
+  }
+  /** The container that a library function like size() works on: { addr, type, word }  word: the place in memory that tells how many things are in it. */
+  boxOfCall(call) {
+    const type = call.die && call.die.of, self = type && call.frame ? variables(call.die).find(v => v.name === 'this') : null;
+    if (!self || !self.local || !boxOf(type)) return null;
+    const { r } = this;
+    for (let e = call.at + 1; e < Math.min(r.n, call.at + 30); e++) if (r.kind[e] === STORE && r.addr[e] === call.frame + self.die.frame) { const addr = r.number(e); return { addr, type, word: addr + wordOf(type) }; }
+    return null;
   }
 
   /** Follow the value at address a back while it is only passed on. Gives the lines of the project only. */
@@ -69,6 +85,8 @@ class Trail {
   follow(a, before, depth = 0) {
     if (depth > 300) return [];
     const { j, r } = this, w = j.lastWrite(a, before), block = j.blockAt(a, before);
+    const maker = w < 0 || (block && w < block.at) || r.kind[w] !== LOAD ? this.maker(a, w, before) : null;
+    if (maker) return [maker];
     if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true }];
     const v = j.variableAt(a, [...j.openElsewhere(before), ...this.callsOpenAt(before)]);
     if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, place: { file: v.call.file, line: this.declared(v) } }];
@@ -82,7 +100,7 @@ class Trail {
       if (v && v.die && !r.lost) return [{ event: -1, kind: 'start', made: true, name: v.name, place: { file: j.dwarf.rows(v.die.unit)[0][1], line: v.die.line } }];
       return [];
     }
-    if (r.kind[w] === LOAD) return [{ event: w, kind: 'unseen', made: true }];
+    if (r.kind[w] === LOAD) return this.givenBack(a, w) || [{ event: w, kind: 'unseen', made: true }];
     if (j.fills && j.fills.has(a) && j.fills.get(a).includes(w)) return [{ event: w, kind: 'filled', made: true, name: j.filledBy.get(w) }];
     if (!r.codes[r.where[w]]) return [{ event: w, kind: 'outside', made: true }];
     if (r.kind[w] === COPY) {
@@ -104,7 +122,7 @@ class Trail {
     if (first && first.call !== undefined && library) return [{ event: w, kind: 'library_gave', made: true, name: library }];                          // our function was only its helper (bsearch, qsort)
     if (first && first.call !== undefined && !math) {
       const way = this.result(first.call, w, size, value, depth + 1, a - r.addr[w]), f = j.calls[first.call], end = way.find(s => s.made) || way.at(-1);
-      if (!f.own && !f.leads && (!end || !this.isMine(end))) return [{ event: w, kind: 'library_gave', made: true, name: shortOf(f) }];       // n = v.size(): made in the library
+      if (!f.own && !f.leads && (!end || (end.event >= f.at && end.event <= f.end))) return [{ event: w, kind: 'library_gave', made: true, name: shortOf(f) }];       // n = v.size(): made in the library
       return [{ event: w, kind: f.own ? 'returned' : 'copied', made: false, call: first.call }, ...way];
     }
     if (first && !math && r.big(first.event) === value) return [{ event: w, kind: 'copied', made: false }, ...this.follow(r.addr[first.event] + a - r.addr[w], first.event, depth + 1)];
@@ -116,6 +134,40 @@ class Trail {
     }
     return [{ event: w, kind: library && !parts.length ? 'library_gave' : 'made', made: true, name: library }];
   }
+  // C++: a member that no constructor sets. The line of the constructor is the place where it is missing.
+  maker(a, w, before) {
+    const { j } = this;
+    if (!j.hasPlus) return null;
+    for (let q = this.lastCallBefore(before), n = 0; q >= 0 && n < 20000; q--, n++) {
+      const c = j.calls[q];
+      if (c.at < w) break;
+      if (!c.own || !c.die || !c.die.of || c.die.short !== c.die.of.name || !c.frame) continue;
+      const self = variables(c.die).find(v => v.name === 'this' && v.local), from = self ? this.storedIn(c, c.frame + self.die.frame) : 0;
+      if (from && a >= from && a < from + sizeOf(c.die.of)) { const m = members(c.die.of).find(m => a >= from + (m.offset || 0) && a < from + (m.offset || 0) + sizeOf(typeOf(m))); return { event: c.at, kind: 'never', made: true, name: m ? m.name : '', maker: true, place: { file: c.file, line: c.line } }; }
+    }
+    return null;
+  }
+  // C++: a function gives back an object, and the compiler wrote its fixed value without telling us (return std::nullopt).
+  // The function got the address where the object should go. So we know which function it was, and at which return it ended.
+  givenBack(a, before) {
+    const { j, r } = this;
+    if (!j.hasPlus) return null;
+    const me = j.calls[j.callOf[before]], own = me && me.own && me.die ? typeOf(me.die) : null;
+    if (own && own.tag === 'struct' && me.last >= 0 && a < me.frame && a > me.frame - (1 << 20) && !j.variableAt(a, [me])) { const s = j.steps[this.lastReturn(me)]; return [{ event: s.event, kind: 'made', made: true, place: { file: s.file, line: s.line } }]; }        // a small object
+    for (let q = this.lastCallBefore(before), n = 0; q >= 0 && n < 5000; q--, n++) {
+      const c = j.calls[q], t = c.own && c.die ? typeOf(c.die) : null;
+      if (!t || t.tag !== 'struct' || c.end < 0 || c.end > before || c.last < 0) continue;
+      let hit = false;
+      for (let e = c.at + 1; e < Math.min(r.n, c.at + 30) && !hit; e++) hit = r.kind[e] === STORE && r.size[e] === 8 && j.callOf[e] === c.id && !j.places[r.where[e]].col && a >= r.number(e) && a < r.number(e) + sizeOf(t);
+      if (!hit) continue;
+      const s = j.steps[this.lastReturn(c)];
+      return [{ event: before, kind: 'returned', made: false, call: c.id }, { event: s.event, kind: 'made', made: true, place: { file: s.file, line: s.line } }];
+    }
+    return null;
+  }
+  lastReturn(c) { const { j } = this; for (let s = c.last; s >= c.first; s--) if (j.steps[s].call === c.id && /\breturn\b/.test(source.line(j.steps[s].file, j.steps[s].line))) return s; return c.last; }
+  storedIn(c, at) { const { r } = this; for (let e = c.at + 1; e < Math.min(r.n, c.at + 30); e++) if (r.kind[e] === STORE && r.addr[e] === at) return r.number(e); return 0; }
+  lastCallBefore(e) { const { calls } = this.j; let lo = 0, hi = calls.length; while (lo < hi) { const m = (lo + hi) >> 1; if (calls[m].at < e) lo = m + 1; else hi = m; } return lo - 1; }
   isMine(s) { const p = s.place && s.place.line ? s.place : s.event >= 0 ? this.j.at(s.event) : null; return !!p && !!p.line && (p.own || this.j.files.has(p.file)); }
   // A write inside the C++ library. We do not read its source text. We only ask: which of the values that it just read is the same one?
   inLibrary(w, a, size, value, depth) {
@@ -218,8 +270,19 @@ class Trail {
       const key = place.file + ':' + place.line;
       if (!out.has(key)) out.set(key, { event: w, kind: 'part', made: false, name: j.nameOf(x), place });
     }
+    if (r.kind[i] !== LOAD || this.returnsMath(i)) for (const x of this.uses(r.kind[i] === LOAD && j.stepOf[i] >= 0 ? j.steps[j.stepOf[i]].event : i)) {        // return a.legs() + 3: the value came out of a function of ours
+      const c = x.call !== undefined ? j.calls[x.call] : null, s = c && c.own && c.end >= 0 && c.end <= i + 200 && c.last >= 0 ? j.steps[this.lastReturn(c)] : null;
+      if (s && !(s.line === at.line && s.file === at.file) && !out.has(s.file + ':' + s.line) && j.hasPlus) out.set(s.file + ':' + s.line, { event: s.event, kind: 'returned', made: false, call: c.id, place: { file: s.file, line: s.line } });
+    }
+    if (j.hasPlus) for (const x of this.reads(end, end === i ? undefined : j.callOf[i])) {        // n = v.size(): who changed v?
+      const c = x.call !== undefined ? j.calls[x.call] : null, box = c && !c.own ? this.boxOfCall(c) : null;
+      if (!box) continue;
+      const stop = this.who(box.word, c.at).find(s => { const p = this.placeOfStop(s); return p && p.line && p.line !== at.line; }), place = stop && this.placeOfStop(stop);
+      if (place && !out.has(place.file + ':' + place.line)) out.set(place.file + ':' + place.line, { ...stop, made: false, place });
+    }
     return [...out.values()].slice(0, 4);
   }
+  placeOfStop(s) { return s.place && s.place.line ? s.place : s.event >= 0 ? this.j.at(s.event) : null; }
 
   // Where was this written? An argument is "written" by the line that calls the function.
   placeOfWrite(w) {
@@ -241,7 +304,7 @@ class Trail {
     for (const e of j.eventsOf(step)) if (r.kind[e] === LOAD) out.push({ event: e });
     for (let q = i, end = j.callEnd(call); q <= end; q++) {    // the calls in this line, up to the next step of the same function
       if (r.thread[q] !== r.thread[i]) continue;
-      if (r.kind[q] === ENTER && j.calls[j.callOf[q]].parent === call) { const c = j.calls[j.callOf[q]]; if (j.siteOf(c).line === line) out.push({ call: c.id }); if (c.end < 0) break; q = c.end; } else if (j.callOf[q] === call && j.stepOf[q] > step && j.steps[j.stepOf[q]].line !== line) break;
+      if (r.kind[q] === ENTER && j.calls[j.callOf[q]].parent === call) { const c = j.calls[j.callOf[q]]; if (j.siteOf(c).line === line && !this.isAccess(c)) out.push({ call: c.id }); if (c.end < 0) break; q = c.end; } else if (j.callOf[q] === call && j.stepOf[q] > step && j.steps[j.stepOf[q]].line !== line) break;
     }
     return out.reverse();
   }
@@ -268,15 +331,32 @@ class Trail {
     if (!last || id < 0 || j.stepOf[u] < 0) return out;
     const sets = new RegExp(`(?:\\b${last}\\b(?:\\s*\\[[^\\]]*\\])*\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\b${last}\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*${last}\\b)`), first = j.callOf[d] === id && j.stepOf[d] >= 0 ? j.stepOf[d] : j.calls[id].first, ran = new Set(), checks = new Map();
     for (let q = j.stepOf[u] - 1, n = 0; q > first && n < 5000; q--, n++) if (j.steps[q].call === id) { ran.add(j.steps[q].line); if (!checks.has(j.steps[q].line)) checks.set(j.steps[q].line, j.steps[q]); }
+    if (j.hasPlus) this.grows = this.grows || new Map();
+    const fills = j.hasPlus ? new RegExp(`\\b${last}\\s*(?:\\.|->)\\s*(?:push\\w*|insert\\w*|emplace\\w*|append|pop\\w*|erase|clear|resize|assign|reset)\\s*\\(`) : null;
     for (const [line, s] of checks) {
       const t = source.line(s.file, line);
       if (!/^\s*(?:}\s*)?(?:else\s+)?(?:if|while|for|switch)\b/.test(t)) continue;
       const deep = source.indent(t), body = [];
       let k = line + 1;
+      if (fills && !ran.has(line) === false && fills.test(t) && !this.ranOn(s, line, fills)) body.push(line);          // if (x > limit) out.push_back(x); on one line
       for (; k < line + 60; k++) { const x = source.line(s.file, k); if (x.trim() && source.indent(x) <= deep && !/^\s*[{]/.test(x)) break; body.push(k); }
-      if (body.some(q => !ran.has(q) && sets.test(source.line(s.file, q)))) out.push({ event: s.event, kind: 'could', made: false, name: last, place: { file: s.file, line } });
+      if (body.some(q => (q === line || !ran.has(q)) && ((q !== line && sets.test(source.line(s.file, q))) || (fills && fills.test(source.line(s.file, q)))))) out.push({ event: s.event, kind: 'could', made: false, name: last, place: { file: s.file, line } });
     }
     return out;
+  }
+  // Was the function in this line ever called from this call? (if (x > limit) out.push_back(x);)
+  ranOn(s, line, pattern) {
+    const { j } = this, name = pattern;
+    void name;
+    for (const c of j.calls) if (c.parent === s.call && c.from) { const p = j.siteOf(c); if (p.line === line && /^(push|insert|emplace|append|pop|erase|clear|resize|assign|reset)/.test(shortOf(c))) return true; }
+    return false;
+  }
+  /** A list was made at this event and stayed empty: which checks said no to filling it? */
+  neverFilled(event) {
+    const { j } = this, call = event >= 0 ? j.calls[j.callAt(event)] : null, at = event >= 0 ? j.at(event) : null;
+    if (!call || !call.die || call.last < 0) return [];
+    const v = variables(call.die).find(x => x.die.line === at.line && boxOf(x.type));
+    return v ? this.couldChange(event, j.steps[call.last].event, v.name) : [];
   }
   isFile(event) { const t = typeAt(this.j, event); return !!t && t.tag === 'pointer' && /^(FILE|_IO_FILE)$/.test(nameOf(typeOf(t))); }
 
@@ -285,7 +365,8 @@ class Trail {
     const { j, r } = this, out = [], queue = from.map(event => ({ event, far: 0 })), seen = new Set(), before = i => { const s = j.stepOf[i]; return s < 0 ? 'e' + i : 's' + s; };
     const add = (stop, name) => {
       const p = stop.place && stop.place.line ? stop.place : stop.event >= 0 ? j.at(stop.event) : null;
-      if (!p || !p.line || !j.files.has(p.file) || /^\s*[{}]\s*$/.test(source.line(p.file, p.line))) return;
+      const text = p ? source.line(p.file, p.line) : '';
+      if (!p || !p.line || !j.files.has(p.file) || /^\s*[{}]\s*$/.test(text) || (stop.kind === 'outside' && /\bmain\s*\(\s*(void)?\s*\)/.test(text)) || /^\s*(struct|class)\b[^;()]*\{\s*$/.test(text)) return;
       const key = p.file + ':' + p.line;
       if (!known.has(key) && out.length < limit) { known.add(key); out.push({ ...stop, name: stop.name || name, place: { file: p.file, line: p.line } }); }
     };

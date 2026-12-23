@@ -61,7 +61,7 @@ function stop(s, name, value) {
     case 'copied': return `${what}${is} was copied here`;
     case 'returned': return `given back by ${s.fn}()`;
     case 'made': return `${what} became ${value === undefined ? 'this' : value} here`;
-    case 'never': return s.name ? `${s.name} gets no value here` : 'this memory gets no value here';
+    case 'never': if (s.maker) return `this constructor gives ${s.name || 'it'} no value`; return s.name ? `${s.name} gets no value here` : 'this memory gets no value here';
     case 'start': return `${s.name} has this value from the start`;
     case 'filled': return `filled by ${s.name}()`;
     case 'library': return s.lib === 'calloc' ? 'calloc() set it to 0 here' : s.lib ? `written by ${s.lib}()` : s.set ? `${what} was set here` : 'written by a library function';
@@ -80,6 +80,9 @@ function stop(s, name, value) {
     case 'freed': return 'the memory was given back here';
     case 'room': return 'the memory was made here';
     case 'thrown': return `the exception ${s.name || ''} is thrown here`.replace('  ', ' ');
+    case 'second': return 'here a second pointer to the same memory was made';
+    case 'order': return 'this comparison decides the order';
+    case 'closes': return 'this makes the ring: the way comes back to the same place';
     case 'size': return 'the size came from here';
     case 'check': return 'this check failed';
     case 'repeats': return 'runs again and again';

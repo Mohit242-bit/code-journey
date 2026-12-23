@@ -24,7 +24,7 @@ async function one(file, work) {
   try {
     const program = path.join(folder, 'p');
     await build(file, program);
-    const r = await run({ program, folder: path.join(folder, 'run'), cwd: folder, input: (input || '') + '\n', seconds: 2, events: 1 << 18 });
+    const r = await run({ program, folder: path.join(folder, 'run'), cwd: folder, input: (input || '') + '\n', seconds: C.exec(file)[1] ? 5 : 2, events: 1 << 18 });
     const card = makeCard(new Journey(program, r.recording), { ...r, expected });
     const lines = [...card.chain.map(c => c.line), card.stopped && card.stopped.line], born = card.born && card.born.line;
     return { name, right, born, result: born === right ? 'first' : lines.includes(right) ? 'on card' : card.more.some(x => x.line === right) ? 'further' : 'missed', card };

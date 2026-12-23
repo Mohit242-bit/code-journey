@@ -96,6 +96,10 @@ function contents(m, addr, t, most = 20) {
   }
 }
 
+/** Which place in a container tells how many things are in it? For a smart pointer or an iterator: the pointer itself. */
+const wordOf = t => ({ vector: 8, string: 8, view: 0, deque: 48, list: 16, tree: 40, hash: 24, optional: sizeOf(itemOf(t)) }[boxOf(t)] ?? (boxOf(t) === 'adapter' ? adapterWord(t) : 0));
+function adapterWord(t) { const c = members(t).find(m => m.name === 'c'), k = c && typeOf(c); return k && boxOf(k) !== 'adapter' ? (c.offset || 0) + wordOf(k) : 0; }
+
 /** The text of a std::string or string_view: { text, open, length }, or null if we do not know it. */
 function textOf(m, addr, t, most = 80) {
   const view = boxOf(t) === 'view', at = word(m, addr + (view ? 8 : 0)), n = word(m, addr + (view ? 0 : 8));
@@ -105,4 +109,4 @@ function textOf(m, addr, t, most = 80) {
 }
 const LISTS = new Set(['vector', 'bits', 'array', 'span', 'short_list', 'deque', 'list', 'forward_list', 'tree', 'hash', 'adapter']);
 
-module.exports = { boxOf, itemOf, contents, textOf, shortName, isMap, inStd, hasTable, LISTS };
+module.exports = { boxOf, itemOf, contents, textOf, shortName, isMap, inStd, hasTable, wordOf, LISTS };
