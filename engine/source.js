@@ -2,16 +2,25 @@
 // Looks at the text of a source line. The recording knows WHERE something happened (line and column),
 // this file finds out what is written there, for example the name "p->price".
 const fs = require('fs');
-const cache = new Map();
+let cache = new Map(), texts = null, other = null;
+const split = new WeakMap();
 
+const real = file => (other && file.startsWith(other.root + '/') ? other.folder + file.slice(other.root.length) : file);
 function lines(file) {
   let t = cache.get(file);
-  if (!t) { try { t = fs.readFileSync(file, 'utf8').split('\n'); } catch { t = []; } cache.set(file, t); }
+  if (!t) { try { t = fs.readFileSync(real(file), 'utf8').split('\n'); } catch { t = []; } cache.set(file, t); }
   return t;
 }
+const has = file => cache.has(file) || fs.existsSync(real(file));
 const line = (file, n) => lines(file)[n - 1] || '';
-const forget = () => cache.clear();
-function remember(texts) { cache.clear(); for (const [f, t] of Object.entries(texts)) cache.set(f, t.split('\n')); }      // use these texts, not the files on the disk
+/** Read the files from the disk again. instead: the files of the folder `root` are now in `folder` (an older version of the project). */
+function forget(instead = null) { cache = new Map(); texts = null; other = instead; }
+/** Use these texts, not the files on the disk. It is quick to go from one version to another and back. */
+function remember(now) {
+  if (texts === now) return;
+  if (!split.has(now)) split.set(now, new Map(Object.entries(now).map(([f, t]) => [f, t.split('\n')])));
+  cache = split.get(now); texts = now; other = null;
+}
 
 const PATH = '[A-Za-z_]\\w*(?:\\s*(?:->|\\.)\\s*[A-Za-z_]\\w*|\\[[^\\[\\]]*\\])*';
 const AT_START = new RegExp('^' + PATH), BEFORE_MEMBER = new RegExp(PATH + '\\s*(?:->|\\.)\\s*$');
@@ -71,4 +80,4 @@ function rightSide(file, n, col) {
 }
 const indent = t => t.length - t.trimStart().length;
 
-module.exports = { lines, line, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };
+module.exports = { lines, line, has, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };

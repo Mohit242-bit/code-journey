@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
+const { splitWords } = require('../engine/command');
 
 const VIEWER = path.join(__dirname, '../viewer');
 
@@ -330,18 +331,6 @@ class Journey {
     await vscode.env.openExternal(vscode.Uri.parse(await this.engine.ask('page', { root })));
   }
   round(d) { const l = this.step && this.step.loops[0]; if (l) return this.go(d > 0 ? l.next : l.back); }
-}
-
-// "./bill 'white bread' 2" -> ["./bill", "white bread", "2"]
-function splitWords(line) {
-  const out = [];
-  let now = null, quote = '';
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) { if (c === quote) quote = ''; else if (c === '\\' && quote === '"' && /["\\]/.test(line[i + 1] || '')) now += line[++i]; else now += c; } else if (c === '"' || c === "'") { quote = c; now = now || ''; } else if (c === '\\' && i + 1 < line.length) now = (now || '') + line[++i]; else if (/\s/.test(c)) { if (now !== null) out.push(now); now = null; } else now = (now || '') + c;
-  }
-  if (now !== null) out.push(now);
-  return out;
 }
 
 function activate(context) {

@@ -15,7 +15,7 @@ function readInto(fd, buffer, position) {
 
 class Recording {
   constructor(path) {
-    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(56);
+    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(64);
     try {
       readInto(fd, head, 0);
       const h = i => Number(head.readBigUInt64LE(i * 8));
@@ -23,7 +23,8 @@ class Recording {
       const capacity = h(1), total = h(2);
       this.base = h(3); this.threads = h(4); this.touched = h(5) !== 0; this.asked = h(6) !== 0; this.total = total;
       const n = this.n = Math.min(total, capacity);
-      this.lost = total - n;                                   // how many of the oldest events were overwritten
+      this.short = h(7) !== 0 && total > n;                    // only the beginning was kept, and the run went on after it
+      this.lost = this.short ? 0 : total - n;                  // how many of the oldest events were overwritten
       const raw = Buffer.from(new ArrayBuffer(n * BYTES));
       const oldest = this.lost ? total % capacity : 0;
       readInto(fd, raw.subarray(0, (n - oldest) * BYTES), HEADER + oldest * BYTES);

@@ -17,7 +17,9 @@ const HELP = `
   cj run                          do the last run again
   cj open                         show the last run in the browser, step by step
   cj compare --good bread --bad butter ./bill      one input works, the other does not
-  cj compare --before HEAD ./bill butter           my code now, and my code in git
+  cj compare ./bill butter                         my code now, and my last commit in git
+  cj compare --before HEAD~3 ./bill butter         my code now, and an older commit
+  cj compare --run 1                               the last saved run, and a new one
   cj doctor                       is everything here that the tool needs?
   cj forget                       delete all saved recordings of this project
 
@@ -98,7 +100,7 @@ async function main([command, ...words]) {
   switch (command) {
     case 'run': return doRun(words);
     case 'open': return require('./open').open(words, projectWithRuns());
-    case 'compare': return require('./compare').compare(options(words, { good: 1, bad: 1, before: 1, json: 0, yes: 0, expect: 1, run: 1 }), allow);
+    case 'compare': return require('./compare').compare(options(words, { good: 1, bad: 1, 'good-input': 1, 'bad-input': 1, input: 1, before: 1, run: 1, seconds: 1, json: 0, yes: 0 }), allow, projectWithRuns());
     case 'doctor': return require('./doctor').doctor();
     case 'forget': return forget(words);
     case '--version': case 'version': console.log(require('../package.json').version); return 0;

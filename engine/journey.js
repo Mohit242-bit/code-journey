@@ -1,7 +1,6 @@
 'use strict';
 // Turns a recording into something people can follow: calls, steps, loop rounds, and the memory at every step.
 // One pass over all events. No guessing: what the recording does not say stays unknown.
-const fs = require('fs');
 const { Elf } = require('./elf');
 const { Dwarf, variables, typeOf, sizeOf, members, lengths } = require('./dwarf');
 const { Recording, KIND } = require('./recording');
@@ -34,7 +33,7 @@ class Journey {
   }
   exists(file) {
     this.known = this.known || new Map();
-    if (!this.known.has(file)) this.known.set(file, fs.existsSync(file) && (!this.options.own || this.options.own(file)));
+    if (!this.known.has(file)) this.known.set(file, source.has(file) && (!this.options.own || this.options.own(file)));
     return this.known.get(file);
   }
 

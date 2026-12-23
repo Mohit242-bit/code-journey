@@ -14,6 +14,7 @@ class BuildError extends Error {
   constructor(message, output = '', card = null) { super(message); this.output = output; this.card = card; }
 }
 
+const QUIET = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };              // git must not even refresh its own list of files
 const exists = f => fs.existsSync(f);
 const inside = (root, f) => { const r = path.relative(root, f); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 function upwards(from, test) { for (let d = path.resolve(from); ; d = path.dirname(d)) { const x = test(d); if (x) return x; if (d === path.dirname(d)) return null; } }
@@ -62,7 +63,7 @@ function detect(targets, cwd = process.cwd()) {
     if (m && exists(m[1])) return cmake(m[1], program, path.relative(cache, program));
   }
   const make = upwards(start, d => { const f = ['GNUmakefile', 'makefile', 'Makefile'].find(x => exists(path.join(d, x))); return f && { root: d }; });
-  if (make) return { kind: 'make', root: make.root, program, commands: ['make CC=cj-cc'] };
+  if (make) return { kind: 'make', root: make.root, base: baseOf(make.root), program, commands: ['make CC=cj-cc'] };
   const lists = upwards(start, d => exists(path.join(d, 'CMakeLists.txt')) && d);
   if (lists) return cmake(lists, program, path.basename(program));
 
@@ -73,12 +74,18 @@ function detect(targets, cwd = process.cwd()) {
   const all = [main, ...beside.filter(f => f !== main && !hasMain(f))].map(f => path.join(start, f));
   return { kind: 'files', root: start, files: all, program, commands: [`cc ${all.map(f => path.basename(f)).join(' ')}`] };
 }
+// A Makefile may use files outside its own folder, for example ../include. Then we also need the folder above: the whole git project.
+function baseOf(root) {
+  const outside = fs.readdirSync(root).some(f => /^(GNUm|M|m)akefile$|\.mk$/.test(f) && /\.\.\//.test(fs.readFileSync(path.join(root, f), 'utf8')));
+  return outside ? gitTop(root) || root : root;
+}
+function gitTop(folder) { const r = spawnSync('git', ['-C', folder, 'rev-parse', '--show-cdup'], { env: QUIET }); return r.status ? null : path.resolve(folder, r.stdout.toString().trim() || '.'); }
 function cmake(root, program, relative) { return { kind: 'cmake', root, program, relative, commands: ['cmake -DCMAKE_C_COMPILER=cj-cc', 'cmake --build'] }; }
 
 // ---------------------------------------------------------------- the copy
 
 function listFiles(root) {
-  const tracked = new Set(), git = spawnSync('git', ['-C', root, 'ls-files', '-z'], { maxBuffer: 1 << 28 });
+  const tracked = new Set(), git = spawnSync('git', ['-C', root, 'ls-files', '-z'], { maxBuffer: 1 << 28, env: QUIET });
   if (git.status === 0) for (const f of git.stdout.toString().split('\0')) if (f) tracked.add(f);
   const out = [], walk = d => {
     for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
@@ -146,11 +153,11 @@ async function locked(folder, work) {                          // two builds at 
 /** Builds the project with our compiler. Gives back the path of the new program.
  *  @param {ReturnType<typeof detect>} project
  *  @param {{checks?: ''|'memory'|'none', onLine?: (text: string) => void, source?: string, folder?: string}} [o]
- *  source: build the files in this folder instead (an older version of the project) */
+ *  source: build the files in this folder instead (an older version of the project, with everything from project.base on) */
 async function build(project, o = {}) {
   const clang = findClang();
   if (!clang) throw new BuildError('This tool needs the C compiler "clang", version 14 or newer. On Ubuntu or Debian: sudo apt install clang');
-  const checks = o.checks || '', home = ownFolder(project.root), key = path.join(home, 'build', (o.folder || 'now') + (checks && '-' + checks)), source = o.source || project.root;
+  const checks = o.checks || '', home = ownFolder(project.root), key = path.join(home, 'build', (o.folder || 'now') + (checks && '-' + checks)), base = o.source ? project.top || project.root : project.base || project.root, source = o.source || base, inner = path.relative(base, project.root);
   fs.mkdirSync(key, { recursive: true });
   const version = execFileSync('cksum', [WRAPPER]).toString().split(' ')[0], stamp = path.join(key, 'made-by');
   if (!exists(stamp) || fs.readFileSync(stamp, 'utf8') !== version) { for (const f of fs.readdirSync(key)) fs.rmSync(path.join(key, f), { recursive: true, force: true }); fs.writeFileSync(stamp, version); }
@@ -160,26 +167,27 @@ async function build(project, o = {}) {
     delete env.CJ_FILE; delete env.MAKEFLAGS;
     let program, result;
     if (project.kind === 'files') {
-      const files = project.files.map(f => path.join(source, path.relative(project.root, f)));
+      const files = project.files.map(f => path.join(source, path.relative(base, f))).filter((f, i) => !i || exists(f));
       program = path.join(key, path.basename(project.program));
-      if (source !== project.root) env.CJ_MAP = `${source}=${project.root}`;
-      result = await command(WRAPPER, ['-o', program, ...files, '-lm'], { cwd: source, env }, o.onLine);
+      if (o.source) env.CJ_MAP = `${source}=${base}`;
+      result = await command(WRAPPER, ['-o', program, ...files, '-lm'], { cwd: path.join(source, inner), env }, o.onLine);
     } else if (project.kind === 'cmake') {
-      if (source !== project.root) env.CJ_MAP = `${source}=${project.root}`;
-      result = exists(path.join(tree, 'CMakeCache.txt')) ? { code: 0, output: '' } : await command('cmake', ['-S', source, '-B', tree, `-DCMAKE_C_COMPILER=${WRAPPER}`, '-DCMAKE_BUILD_TYPE=Debug'], { env }, o.onLine);
+      if (o.source) env.CJ_MAP = `${source}=${base}`;
+      result = exists(path.join(tree, 'CMakeCache.txt')) ? { code: 0, output: '' } : await command('cmake', ['-S', path.join(source, inner), '-B', tree, `-DCMAKE_C_COMPILER=${WRAPPER}`, '-DCMAKE_BUILD_TYPE=Debug'], { env }, o.onLine);
       if (!result.code) result = await command('cmake', ['--build', tree, '-j', jobs], { env }, o.onLine);
       program = [path.join(tree, project.relative), ...find(tree, path.basename(project.program))].find(exists);
     } else {
       copyProject(source, tree);
-      env.CJ_MAP = `${tree}=${project.root}`;
-      program = path.join(tree, path.relative(project.root, project.program));
-      if (project.kind === 'own') result = await command('sh', ['-c', project.settings.build.replace(/\{cc\}/g, `'${WRAPPER}'`)], { cwd: tree, env: { ...env, CC: WRAPPER } }, o.onLine);
+      env.CJ_MAP = `${tree}=${base}`;
+      program = path.join(tree, path.relative(base, project.program));
+      const place = path.join(tree, inner);
+      if (project.kind === 'own') result = await command('sh', ['-c', project.settings.build.replace(/\{cc\}/g, `'${WRAPPER}'`)], { cwd: place, env: { ...env, CC: WRAPPER } }, o.onLine);
       else {
-        result = await command('make', ['-j', jobs, `CC=${WRAPPER}`], { cwd: tree, env }, o.onLine);
-        if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${WRAPPER}`, path.relative(tree, program)], { cwd: tree, env }, o.onLine);
+        result = await command('make', ['-j', jobs, `CC=${WRAPPER}`], { cwd: place, env }, o.onLine);
+        if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${WRAPPER}`, path.relative(place, program)], { cwd: place, env }, o.onLine);
       }
     }
-    const output = result.output.split(tree).join(project.root).split(source).join(project.root);
+    const output = result.output.split(tree).join(base).split(source).join(base);
     if (result.code) throw new BuildError('The program could not be built.', output, failedCard(output, project.root));
     if (!program || !exists(program)) throw new BuildError(`The build worked, but it did not make ${path.basename(project.program)}.`, output);
     return program;
@@ -208,4 +216,4 @@ function failedCard(output, root) {
   return card;
 }
 
-module.exports = { detect, build, findClang, ownFolder, BuildError, WRAPPER, inside, upwards };
+module.exports = { gitTop, QUIET, isProgram, MADE_BY_A_BUILD, detect, build, findClang, ownFolder, BuildError, WRAPPER, inside, upwards };

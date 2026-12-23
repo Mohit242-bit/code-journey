@@ -26,6 +26,7 @@ const KEEP_RUNS = 10;
  * @param {string} [o.expected]    what the program should print
  * @param {number} [o.seconds]
  * @param {boolean} [o.deep]       true: always do the second check. false: never
+ * @param {(project: any) => {source: string, folder: string, name: string, top: string}} [o.version]   follow an older version of the project, see git.js
  * @param {(commands: string[], file: string) => Promise<boolean>} [o.allow]   asked before commands from a journey.json run for the first time
  * @param {(stop: () => void) => void} [o.onStart]   gives you a function that stops the program
  * @param {(what: string) => void} [o.onState]  @param {(text: string) => void} [o.onBuild]  @param {(text: string, isError: boolean) => void} [o.onOutput]
@@ -33,15 +34,17 @@ const KEEP_RUNS = 10;
 async function follow(o) {
   const cwd = o.cwd || process.cwd(), state = o.onState || (() => {}), project = detect(o.targets, cwd), settings = project.settings || {};
   if (project.kind === 'own') await askOnce(project, o.allow);
+  const old = o.version ? o.version(project) : null, how = old ? { source: old.source, folder: old.folder } : {};
+  if (old) project.top = old.top;
   const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = newFolder(home);
   const small = project.kind === 'files', name = o.targets[0] && !/\.c$/.test(o.targets[0]) ? o.targets[0] : './' + path.basename(project.program);
-  const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected };
+  const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected, code: old ? old.name : undefined };
 
   state('build');
   let program, second = null;
   try {
-    if (small && o.deep !== false) second = build(project, { checks: 'memory' }).catch(() => null);
-    program = await build(project, { onLine: o.onBuild });
+    if (small && o.deep !== false) second = build(project, { ...how, checks: 'memory' }).catch(() => null);
+    program = await build(project, { ...how, onLine: o.onBuild });
   } catch (e) {
     if (second) await second;
     if (!(e instanceof BuildError) || !e.card) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
@@ -58,7 +61,7 @@ async function follow(o) {
   let normal = null;
   const slow = setTimeout(() => {
     if (o.deep === false || o.terminal || o.stream || quickLook(path.join(folder, 'run.rec')).touched) return;
-    normal = build(project, { checks: 'none' }).then(p => run({ ...options, input: o.input === undefined ? '' : o.input, program: p, folder: path.join(folder, 'plain'), seconds: options.seconds - 1.5 })).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
+    normal = build(project, { ...how, checks: 'none' }).then(p => run({ ...options, input: o.input === undefined ? '' : o.input, program: p, folder: path.join(folder, 'plain'), seconds: options.seconds - 1.5 })).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
   }, 1000);
   const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput, onStart: o.onStart });
   clearTimeout(slow);
@@ -69,16 +72,17 @@ async function follow(o) {
   fs.writeFileSync(path.join(folder, 'err.txt'), result.stderr, { mode: 0o600 });
 
   state('read');
-  source.forget(); useNames(settings.hide);
+  source.forget(old ? { root: old.top, folder: old.source } : null); useNames(settings.hide);
   const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) });
   let card = makeCard(journey, { ...result, expected: o.expected });
+  if (journey.rec.short) card = { ...card, stopped: null, born: null, bad: [], chain: [], more: [] };      // the end was not recorded: we cannot say where it stopped
 
   // May we run it again? Not if it changed something outside, and not if a person typed something that we did not see.
   const again = o.deep !== false && !journey.rec.touched && (!journey.rec.asked || result.input !== undefined), repeat = { ...options, input: result.input === undefined ? '' : result.input };
   if (['used_before_set', 'wrong_output', 'ok'].includes(card.status) && (small || o.deep || card.status === 'used_before_set')) {
     if (again || o.deep) {
       state('second check');
-      const p = await (second || build(project, { checks: 'memory' }).catch(() => null)), found = p && await secondCheck(p, { ...repeat, folder: path.join(folder, 'second') });
+      const p = await (second || build(project, { ...how, checks: 'memory' }).catch(() => null)), found = p && await secondCheck(p, { ...repeat, folder: path.join(folder, 'second') });
       fs.rmSync(path.join(folder, 'second'), { recursive: true, force: true });
       if (found && found.fine && card.status === 'used_before_set') card = makeCard(journey, { ...result, expected: o.expected, allSet: true });      // our own idea was wrong: a library set the value
       else if (found && !found.fine) useSecond(card, found, journey);

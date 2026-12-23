@@ -38,8 +38,8 @@
 enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT };
 
 typedef struct { uint64_t head, addr, value; } Event;          // head = code address:48 | kind:4 | log2(size):3 | thread:9
-typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked; } Header;
-// touched: the program changed something outside, for example a file.  asked: it read from its standard input
+typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked, first; } Header;
+// touched: the program changed something outside, for example a file.  asked: it read from its standard input.  first: the beginning is kept, not the end
 typedef struct { uint64_t when, head; } Writer;                // the last write to one place in memory
 
 extern char __executable_start;
@@ -87,7 +87,7 @@ static void start(void) {
     snprintf(other, sizeof other, "%s.data", path);
     data_file = open(other, O_RDWR | O_CREAT | O_TRUNC, 0600);
     snprintf(writers_path, sizeof writers_path, "%s.writers", path);
-    keep_first = getenv("CJ_FIRST") != 0;
+    h->first = keep_first = getenv("CJ_FIRST") != 0;
     if (!keep_first) {                                         // one cell for every 4 bytes. Only cells that are used take real memory
         writers = mmap(0, 1ULL << 40, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (writers == MAP_FAILED) writers = 0;
