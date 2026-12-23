@@ -151,7 +151,10 @@ class Journey {
     switch (r.kind[i]) {
       case ENTER: {
         const die = this.places[r.where[i]].die, frame = r.number(i);
-        if (die) for (const v of variables(die)) if (v.local) m.mark(frame + v.die.frame, sizeOf(v.type), NOT_SET);
+        if (die) for (const v of variables(die)) if (v.local && !(v.parameter && v.die.frame > 0)) m.mark(frame + v.die.frame, sizeOf(v.type), NOT_SET);
+        for (const p of this.byValue(i)) {                     // a big struct as an argument: the compiler copies it without telling us
+          if (p.from) { const x = m.snapshotOf(p.from, p.size); m.write(p.to, x.data, x.states); } else m.mark(p.to, p.size, UNKNOWN);
+        }
         break;
       }
       case ALLOC: m.mark(a, r.number(i), NOT_SET); break;
@@ -176,6 +179,21 @@ class Journey {
         m.put(a, size, r.lo[i], r.hi[i]);                                  // now we know it, even if a library wrote it without telling us
       }
     }
+  }
+
+  // Big structs that this call got as arguments: where they are, and where they were copied from (if the source says it simply).
+  byValue(i) {
+    const { rec: r } = this, die = this.places[r.where[i]].die, call = this.calls[this.callOf[i]];
+    if (!die) return [];
+    if (die.big === undefined) die.big = variables(die).filter(v => v.parameter).map((v, k) => ({ v, k })).filter(x => x.v.local && x.v.die.frame > 0);
+    if (!die.big.length) return [];
+    const up = call && call.parent >= 0 ? this.calls[call.parent] : null, site = up ? this.siteOf(call) : null, text = site && site.line ? source.callAt(site.file, site.line, site.col) : null;
+    return die.big.map(({ v, k }) => {
+      const name = text && /^[A-Za-z_]\w*$/.test(text.args[k] || '') ? text.args[k] : null, code = up ? r.addr[i] - r.base - 1 : 0;
+      const from = name && up.die && variables(up.die).filter(x => x.name === name && code >= x.low && code <= x.high && sizeOf(x.type) === sizeOf(v.type)).pop();
+      const at = from ? from.local ? up.frame + from.die.frame : from.die.addr ? r.base + from.die.addr : 0 : 0;
+      return { to: r.number(i) + v.die.frame, from: at, size: sizeOf(v.type), name: v.name };
+    });
   }
 
   load(s, i, call, place) {

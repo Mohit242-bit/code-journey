@@ -67,9 +67,8 @@ async function follow(o) {
 
   state('read');
   source.forget();
-  const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) }), card = makeCard(journey, { ...result, expected: o.expected });
-  card.leaks = leaks(result.report, journey);
-  card.engine = `clang ${findClang().version}, full recording`;
+  const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) });
+  let card = makeCard(journey, { ...result, expected: o.expected });
 
   // May we run it again? Not if it changed something outside, and not if a person typed something that we did not see.
   const again = o.deep !== false && !journey.rec.touched && (!journey.rec.asked || result.input !== undefined), repeat = { ...options, input: result.input === undefined ? '' : result.input };
@@ -78,7 +77,8 @@ async function follow(o) {
       state('second check');
       const p = await (second || build(project, { checks: 'memory' }).catch(() => null)), found = p && await secondCheck(p, { ...repeat, folder: path.join(folder, 'second') });
       fs.rmSync(path.join(folder, 'second'), { recursive: true, force: true });
-      if (found) useSecond(card, found, journey, result, o);
+      if (found && found.fine && card.status === 'used_before_set') card = makeCard(journey, { ...result, expected: o.expected, allSet: true });      // our own idea was wrong: a library set the value
+      else if (found && !found.fine) useSecond(card, found, journey);
       else if (card.status === 'used_before_set') card.sure = false;
     } else if (card.status === 'used_before_set') card.sure = false;
   } else if (second) await second;
@@ -87,19 +87,15 @@ async function follow(o) {
     card.status = 'too_slow'; card.bad = []; card.chain = [];
     card.why = `the normal program ends after ${plain.seconds.toFixed(1)} seconds, but recording makes it slower. Give it more time, for example: --seconds ${Math.max(60, 2 * options.seconds)}`;
   }
+  card.leaks = leaks(result.report, journey);
+  card.engine = `clang ${findClang().version}, full recording`;
   save(folder, about, card, journey);
   forgetOld(home);
   return { card, folder, project, about, result, journey };
 }
 
 // What the second check found goes on the card.
-function useSecond(card, found, journey, result, o) {
-  if (found.fine) {
-    if (card.status !== 'used_before_set') return;
-    Object.assign(card, { status: 'ok', why: undefined, stopped: null, born: null, bad: [], chain: [], trail: 'complete' });       // our own idea was wrong: a library set the value
-    if (o.expected !== undefined && result.stdout.trim() !== o.expected.trim()) card.status = 'wrong_output';
-    return;
-  }
+function useSecond(card, found, journey) {
   const end = p => ({ file: p.file, line: p.line, text: source.line(p.file, p.line).trim() }), old = card.status === 'used_before_set' ? card.chain : [];
   const known = old.find(c => c.kind === 'never'), start = known || found.way.find(w => w.kind === 'never');
   if (known) found.way = found.way.filter(w => w.kind !== 'never');

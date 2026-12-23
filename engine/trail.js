@@ -4,7 +4,8 @@
 //   kind  how the value got here: given, copied, returned, made, never, start, filled, library, outside, long_ago
 //   made  true if the value was really made here, and not only passed on
 const { KIND } = require('./recording');
-const { variables, sizeOf } = require('./dwarf');
+const { variables, sizeOf, nameOf, typeOf } = require('./dwarf');
+const { typeAt } = require('./values');
 const source = require('./source');
 const { LOAD, STORE, BLOCK, ENTER, LEAVE, PRINT, COPY, FROM } = KIND;
 
@@ -52,6 +53,10 @@ class Trail {
     if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true }];
     const v = j.variableAt(a, this.callsOpenAt(before));
     if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, place: { file: v.call.file, line: this.declared(v) } }];
+    if (v && v.call && !v.call.cut && w < v.call.at && this.isParameter(v)) {                                               // a big struct that was given by value
+      const p = j.byValue(v.call.at).find(x => a >= x.to && a < x.to + x.size), site = j.siteOf(v.call);
+      if (p && site.line) return [{ event: v.call.at, kind: 'given', made: !p.from, call: v.call.id, place: site }, ...(p.from ? this.who(p.from + a - p.to, v.call.at, depth + 1) : [])];
+    }
     if (w < 0) {
       const code = r.oldWriters.get(a);
       if (code) return [{ event: -1, kind: 'long_ago', made: true, place: j.place(code) }];
@@ -164,6 +169,7 @@ class Trail {
     }
     const events = this.reads(end, end === i ? undefined : j.callOf[i]).filter(x => x.event !== undefined && j.at(x.event).line === at.line).map(x => x.event);
     for (const x of this.operands(events)) {
+      if (this.isFile(x)) continue;                            // the file that we print to is never the reason
       const w = j.lastWrite(r.addr[x], x), old = r.oldWriters.get(r.addr[x]), place = w >= 0 ? this.placeOfWrite(w) : old ? j.place(old) : null;
       if (!place || !place.line || place.line === at.line) continue;
       const key = place.file + ':' + place.line;
@@ -211,6 +217,25 @@ class Trail {
     return out;
   }
 
+  // Between the line that set a value (event d) and the line that used it (event u): was there a check around another line that sets it too?
+  // Then the value could have changed there, but the check said no.
+  couldChange(d, u, name) {
+    const { j } = this, last = (/(\w+)(?:\[[^[\]]*\])*\s*$/.exec(name || '') || [])[1], id = j.callOf[u], out = [];
+    if (!last || id < 0 || j.stepOf[u] < 0) return out;
+    const sets = new RegExp(`(?:\\b${last}\\b(?:\\s*\\[[^\\]]*\\])*\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\b${last}\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*${last}\\b)`), first = j.callOf[d] === id && j.stepOf[d] >= 0 ? j.stepOf[d] : j.calls[id].first, ran = new Set(), checks = new Map();
+    for (let q = j.stepOf[u] - 1, n = 0; q > first && n < 5000; q--, n++) if (j.steps[q].call === id) { ran.add(j.steps[q].line); if (!checks.has(j.steps[q].line)) checks.set(j.steps[q].line, j.steps[q]); }
+    for (const [line, s] of checks) {
+      const t = source.line(s.file, line);
+      if (!/^\s*(?:}\s*)?(?:else\s+)?(?:if|while|for|switch)\b/.test(t)) continue;
+      const deep = source.indent(t), body = [];
+      let k = line + 1;
+      for (; k < line + 60; k++) { const x = source.line(s.file, k); if (x.trim() && source.indent(x) <= deep && !/^\s*[{]/.test(x)) break; body.push(k); }
+      if (body.some(q => !ran.has(q) && sets.test(source.line(s.file, q)))) out.push({ event: s.event, kind: 'could', made: false, name: last, place: { file: s.file, line } });
+    }
+    return out;
+  }
+  isFile(event) { const t = typeAt(this.j, event); return !!t && t.tag === 'pointer' && /^(FILE|_IO_FILE)$/.test(nameOf(typeOf(t))); }
+
   // Follow everything further back, the nearest first. Gives at most `limit` new lines. `known` holds the lines that are already shown.
   further(from, known, limit = 10) {
     const { j, r } = this, out = [], queue = from.map(event => ({ event, far: 0 })), seen = new Set(), before = i => { const s = j.stepOf[i]; return s < 0 ? 'e' + i : 's' + s; };
@@ -226,12 +251,13 @@ class Trail {
       const x = queue.splice(best, 1)[0];
       if (x.event < 0 || seen.has(before(x.event))) continue;
       seen.add(before(x.event));
-      const uses = this.uses(x.event), loads = this.operands(uses.filter(u => u.event !== undefined).map(u => u.event));
+      const uses = this.uses(x.event), loads = this.operands(uses.filter(u => u.event !== undefined && !this.isFile(u.event)).map(u => u.event));
       for (const u of [...uses.filter(u => u.call !== undefined), ...loads.map(event => ({ event }))]) {
         const way = this.origin(u, x.event), end = way.find(s => s.made) || way.at(-1), pointer = u.event !== undefined && r.size[u.event] === 8 && r.number(u.event) > 4294967296;
         if (pointer && /^(never|library_gave|start)$/.test(end ? end.kind : 'never')) continue;                             // where the memory comes from says nothing about a wrong value in it
         for (const s of way) add(s, u.event !== undefined ? j.nameOf(u.event) : undefined);
         for (const s of way) if (s.event >= 0 && (s === end || s.kind === 'made')) queue.push({ event: s.event, far: x.far + (pointer ? 2 : 1) });
+        if (u.event !== undefined && way.length) for (const c of this.couldChange(way[0].event, u.event, j.nameOf(u.event))) { add(c); queue.push({ event: c.event, far: x.far + 1.5 }); }
       }
       const at = j.at(x.event), checks = this.decided(x.event);
       for (const k of this.guards(at.file, at.line).slice(0, 3)) if (!checks.some(d => d.place.line === k)) { const event = this.lastEventOn(j.callOf[x.event], at.file, k, x.event); if (event >= 0) checks.push({ event, kind: 'decided', made: false, place: { file: at.file, line: k } }); }
@@ -255,11 +281,11 @@ class Trail {
       if (!d) break;
       mine = d;
     }
+    if (!out.length) { const g = this.guards(at.file, at.line)[0]; if (g) out.push(g); }
     if (!out.length) {
       const done = j.loops.filter(l => l.call === j.callOf[i] && j.steps[l.rounds[l.rounds.length - 1]].event < i && l.line !== at.line);
       if (done.length) out.push(done[done.length - 1].line);
     }
-    if (!out.length) { const g = this.guards(at.file, at.line)[0]; if (g) out.push(g); }
     return out.map(k => ({ event: this.lastEventOn(j.callOf[i], at.file, k, i), kind: 'decided', made: false, place: { file: at.file, line: k } }));
   }
   // Checks above this line that could have left the function or the round before we came here: if (x) return;
@@ -269,7 +295,7 @@ class Trail {
       const t = source.line(file, k), d = source.indent(t);
       if (!t.trim() || /^\s*(#|\w+:\s*$)/.test(t)) continue;
       if (d < mine || /^[}{]?\s*$/.test(t) && !d) break;
-      if (d > mine || !/^\s*if\b/.test(t)) continue;
+      if (d > mine || !/^\s*(?:}\s*else\s+)?if\b/.test(t)) continue;
       let body = t;
       for (let q = k + 1; q < line && (source.indent(source.line(file, q)) > d || !source.line(file, q).trim()); q++) body += source.line(file, q);
       if (/\b(return|continue|break|goto|exit)\b/.test(body)) out.push(k);

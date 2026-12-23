@@ -10,8 +10,9 @@ const { WRAPPER } = require('../../engine/build');
 
 const FDT = ['fdt.c', 'fdt_ro.c', 'fdt_rw.c', 'fdt_sw.c', 'fdt_wip.c', 'fdt_strerror.c', 'fdt_empty_tree.c', 'fdt.h', 'libfdt.h', 'libfdt_env.h', 'libfdt_internal.h'];
 // program -> its files in the folder scripts/ of the kernel. The first one is changed, if a case does not name another file.
-const SOURCES = { unifdef: ['unifdef.c'], asn1: ['asn1_compiler.c'], kallsyms: ['kallsyms.c'], fixdep: ['basic/fixdep.c'], fdt: FDT.map(f => 'dtc/libfdt/' + f) };
-const OURS = { fdt: ['fdt-main.c'] };                          // files that we wrote ourselves
+const TREE = ['livetree.c', 'flattree.c', 'data.c', 'treesource.c', 'util.c', 'srcpos.c', 'fstree.c', 'dtc.h', 'srcpos.h', 'util.h', 'version_gen.h'];
+const SOURCES = { unifdef: ['unifdef.c'], asn1: ['asn1_compiler.c'], kallsyms: ['kallsyms.c'], fixdep: ['basic/fixdep.c'], fdt: FDT.map(f => 'dtc/libfdt/' + f), tree: [...TREE.map(f => 'dtc/' + f), ...FDT.filter(f => f !== 'fdt_empty_tree.c').map(f => 'dtc/libfdt/' + f)] };
+const OURS = { fdt: ['fdt-main.c'], tree: ['tree-main.c'] };                          // files that we wrote ourselves
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'cases.json'), 'utf8'));
 
 const fileOf = c => (c.file ? SOURCES[c.program].find(f => path.basename(f) === c.file) : SOURCES[c.program][0]);

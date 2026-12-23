@@ -13,7 +13,8 @@ const SMALL = /applying (?:zero|non-zero) offset|pointer index expression|misali
 const COPIERS = /^(strcpy|strncpy|stpcpy|strcat|strncat|memcpy|memmove|memset|sprintf|vsprintf|snprintf|vsnprintf|fgets|fread|read|strlen|strcmp|gets)$/;
 
 /** @param {import('./journey').Journey} j
- *  @param {{report: string, stderr: string, stdout: string, code: number, signal: number, timedOut: boolean, waiting?: boolean, expected?: string}} run */
+ *  @param {{report: string, stderr: string, stdout: string, code: number, signal: number, timedOut: boolean, waiting?: boolean, expected?: string, allSet?: boolean}} run
+ *  allSet: the second check found that every value was set */
 function makeCard(j, run) { return new Card(j, run).make(); }
 
 class Card {
@@ -34,9 +35,9 @@ class Card {
     else if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.lastStep(); }
     else if (run.timedOut) this.neverEnds();
     else if (run.signal || run.code > 128) this.stoppedItself();
-    else if (run.expected !== undefined && run.stdout.trim() !== run.expected.trim()) this.wrongOutput();
-    else if (j.unset.length) this.notSet();
-    else if (run.code && run.expected === undefined && run.stderr.trim()) this.gaveUp();
+    else if (run.expected !== undefined && run.stdout.trim() !== run.expected.trim() && !(run.code && run.stderr.trim())) this.wrongOutput();
+    else if (j.unset.length && !run.allSet && (run.expected === undefined || run.stdout.trim() !== run.expected.trim())) this.notSet();
+    else if (run.code && run.stderr.trim() && (run.expected === undefined || run.stdout.trim() !== run.expected.trim())) this.gaveUp();
     return this.finish();
   }
 
@@ -74,8 +75,10 @@ class Card {
       for (let q = last; q > Math.max(0, last - 12); q--) if (r.kind[q] === LOAD && r.big(q) === BigInt.asUintN(8 * Math.min(8, r.size[q]), n)) return this.follow([q]);
       return this.follow([]);
     }
-    if (memory && !complaint && frames[0] && !frames[0].own && COPIERS.test(frames[0].fn)) {      // a library function went too far. The mistake is the size, or this line
+    if (memory && !complaint && frames[0] && !frames[0].own && COPIERS.test(frames[0].fn) && !/empty pointer/.test(card.why)) {      // a library function went too far. The mistake is the size, or this line
       const origin = from.find(s => s.kind === 'size');
+      this.starts.push(...(room ? [room.at] : []), last);
+      if (room) for (const s of trail.further([room.at], new Set(), 6)) if (s.kind === 'could') this.add([s], false);
       if (origin) card.born = this.placeOf(origin); else if (made) card.born = made;
       return this.add([{ kind: 'library', made: true, place: card.stopped, event: last }]);
     }
@@ -209,6 +212,24 @@ class Card {
     const at = [...new Map(recent.map(s => [j.steps[s].line, s])).entries()].sort((a, b) => a[0] - b[0]);
     this.add(at.map(([line, s]) => ({ kind: 'repeats', made: false, place: { file: j.steps[s].file, line }, event: j.steps[s].event })), false);
     card.born = card.stopped;
+    if (!loop) return;
+    // Values that were made before the loop and that the loop only reads: who made them?
+    const begin = j.steps[recent[0]].event, lines = new Set(at.map(([line]) => line)), seen = new Set(), trail = this.trail;
+    for (const s of recent) for (const e of j.eventsOf(s)) {
+      if (r.kind[e] !== LOAD || seen.has(r.addr[e]) || seen.size > 12) continue;
+      seen.add(r.addr[e]);
+      const w = j.lastWrite(r.addr[e], e);
+      if (w >= begin || w < 0 || (w >= 0 && j.callOf[w] === call && lines.has(j.at(w).line))) continue;
+      const way = trail.who(r.addr[e], e), end = way.find(x => x.made) || way.at(-1);
+      if (!end) continue;
+      this.starts.push(end.event);
+      const own = r.size[e] === 8 && r.number(e) && r.addr[e] === r.number(w) + (r.addr[e] - r.number(e));
+      if (own && r.addr[e] >= r.number(e) && r.addr[e] < r.number(e) + 4096 && (j.blockAt(r.number(e)) || {}).addr === (j.blockAt(r.addr[e]) || {}).addr && j.blockAt(r.addr[e])) {
+        this.add([{ ...way[0], kind: 'ring', made: false }], false, j.nameOf(e));                   // the thing points to itself
+        const p = this.placeOf(way[0]);
+        if (p) card.born = p;
+      } else this.add([{ ...end, made: false }], false, j.nameOf(e), this.value(e));
+    }
   }
 
   wrongOutput() {
@@ -217,14 +238,21 @@ class Card {
     while (k < Math.max(got.length, want.length) - 1 && got[k] === want[k]) k++;
     const wrong = got[k] || '';
     card.status = 'wrong_output'; card.printed = wrong; card.why = `printed "${wrong}", expected "${want[k] || ''}"`;
-    let count = 0;
-    for (const i of j.prints) {
-      const n = r.text(i).split(/\s+/).filter(Boolean).length;
-      if (k >= count + n && i !== j.prints[j.prints.length - 1]) { count += n; continue; }
+    // Which print made the first wrong letter? Programs often print a word in many small pieces.
+    const all = j.prints.map(i => r.text(i)), whole = all.join(''), spots = [...whole.matchAll(/\S+/g)], skipped = run.stdout.split(/\S+/g).length - 1 - spots.length;       // a long recording may have lost the first prints
+    const hit = spots[k - Math.max(0, skipped)], good = want[k] || '';
+    let same = 0;
+    while (same < wrong.length - 1 && same < good.length && wrong[same] === good[same]) same++;
+    if (hit && /\d/.test(wrong[same]) && !/^\D*$/.test(good)) while (same && /[\d.]/.test(wrong[same - 1])) same--;                     // 130 and 170: the number is wrong, not the letter "3"
+    const at = hit ? hit.index + same : whole.length;
+    let which = j.prints.length - 1;
+    for (let q = 0, end = 0; q < all.length; q++) { end += all[q].length; if (at < end) { which = q; break; } }
+    const i = j.prints[which];
+    if (i !== undefined) {
       card.stopped = this.spot(i);
-      const reads = this.trail.reads(i), events = reads.filter(x => x.event !== undefined).map(x => x.event), number = /-?\d+(?:\.\d+)?/.exec(wrong);
-      const hit = number ? events.filter(e => isThe(r, e, number[0])) : [], from = reads.find(x => x.call !== undefined);
-      if (!hit.length && from) {                               // printf("%d", f(x)): the value came straight out of a function
+      const reads = this.trail.reads(i), events = reads.filter(x => x.event !== undefined && !this.trail.isFile(x.event)).map(x => x.event), number = /-?\d+(?:\.\d+)?/.exec(wrong);
+      const same = number ? events.filter(e => isThe(r, e, number[0])) : [], from = reads.find(x => x.call !== undefined);
+      if (!same.length && from) {                               // printf("%d", f(x)): the value came straight out of a function
         const way = this.trail.returned(from.call, i, 8, null), end = way[way.length - 1];
         card.bad = [{ name: j.calls[from.call].fn + '()', value: wrong }];
         this.add([...way, ...this.trail.parts(end.event), ...this.trail.decided(end.event)]);
@@ -233,7 +261,7 @@ class Card {
       }
       const ours = events.filter(e => !(r.size[e] === 8 && r.number(e) > 0x500000000000 && r.number(e) < 0x800000000000 && !this.trail.isOurs(r.number(e))));
       this.starts.push(i);
-      if (hit.length) return this.follow(hit.slice(0, 1));
+      if (same.length) return this.follow(same.slice(0, 1));
       if (ours.length) return this.follow([...ours.filter(e => r.size[e] < 8), ...ours.filter(e => r.size[e] === 8)], 2);      // a text: first its length, then where it is
       card.trail = 'lost';                                     // we do not know which value was wrong. Only show why this line ran
       return this.add(this.trail.decided(i), false);

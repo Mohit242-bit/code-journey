@@ -909,5 +909,205 @@
   "files": {},
   "expected": null,
   "note": "planted: the end mark of the name is not copied"
+ },
+ {
+  "name": "t5_grow",
+  "set": 5,
+  "program": "tree",
+  "file": "data.c",
+  "edits": [
+   [
+    "while ((d.len + xlen) > newsize)",
+    "while (xlen > newsize)"
+   ]
+  ],
+  "right": "while (xlen > newsize)",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: forgets what is already in the block"
+ },
+ {
+  "name": "t5_child_ring",
+  "set": 5,
+  "program": "tree",
+  "file": "livetree.c",
+  "edits": [
+   [
+    "\tchild->next_sibling = NULL;\n\tchild->parent",
+    "\tchild->next_sibling = child;\n\tchild->parent"
+   ]
+  ],
+  "right": "child->next_sibling = child;",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: a list that never ends"
+ },
+ {
+  "name": "t5_string_len",
+  "set": 5,
+  "program": "tree",
+  "file": "flattree.c",
+  "edits": [
+   [
+    "\tinb->ptr += len;\n\n\tflat_realign",
+    "\tinb->ptr += len - 1;\n\n\tflat_realign"
+   ]
+  ],
+  "right": "inb->ptr += len - 1;",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: one letter too few, the program reports it itself"
+ },
+ {
+  "name": "t5_order",
+  "set": 5,
+  "program": "tree",
+  "file": "flattree.c",
+  "edits": [
+   [
+    "\tproplen = flat_read_word(dtbuf);\n\tstroff = flat_read_word(dtbuf);",
+    "\tstroff = flat_read_word(dtbuf);\n\tproplen = flat_read_word(dtbuf);"
+   ]
+  ],
+  "right": "stroff = flat_read_word(dtbuf);",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: two numbers read in the wrong order"
+ },
+ {
+  "name": "t5_copy_len",
+  "set": 5,
+  "program": "tree",
+  "file": "data.c",
+  "edits": [
+   [
+    "\td.len = len;\n\tmemcpy(d.val, mem, len);",
+    "\td.len = len - 1;\n\tmemcpy(d.val, mem, len);"
+   ]
+  ],
+  "right": "d.len = len - 1;",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: one letter too few is remembered"
+ },
+ {
+  "name": "t5_guess",
+  "set": 5,
+  "program": "tree",
+  "file": "treesource.c",
+  "edits": [
+   [
+    "if (p[i] == '\\0')",
+    "if (p[i] != '\\0')"
+   ]
+  ],
+  "right": "if (p[i] != '\\0')",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: a condition the wrong way round, wrong output"
+ },
+ {
+  "name": "t5_width",
+  "set": 5,
+  "program": "tree",
+  "file": "treesource.c",
+  "edits": [
+   [
+    "\"0x%02\"PRIx32, dtb_ld32(p)",
+    "\"0x%02\"PRIx32, dtb_ld16(p)"
+   ]
+  ],
+  "right": "dtb_ld16(p)",
+  "which": -1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: reads only half of the number, wrong output"
+ },
+ {
+  "name": "t5_forgets",
+  "set": 5,
+  "program": "tree",
+  "file": "livetree.c",
+  "edits": [
+   [
+    "\tprop->next = NULL;\n\n\tp = &node->proplist;",
+    "\tnode->proplist = NULL;\n\n\tp = &node->proplist;"
+   ]
+  ],
+  "right": "node->proplist = NULL;",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: older entries are lost, wrong output"
+ },
+ {
+  "name": "t5_no_name",
+  "set": 5,
+  "program": "tree",
+  "file": "livetree.c",
+  "edits": [
+   [
+    "\tnew->name = xstrdup(name);\n\tnew->val = val;",
+    "\tnew->val = val;"
+   ]
+  ],
+  "right": "memset(new, 0, sizeof(*new));",
+  "which": 2,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": null,
+  "note": "planted: the name is never stored"
+ },
+ {
+  "name": "t5_table",
+  "set": 5,
+  "program": "tree",
+  "file": "flattree.c",
+  "edits": [
+   [
+    "data_append_data(*d, str, strlen(str)+1);",
+    "data_append_data(*d, str, strlen(str));"
+   ]
+  ],
+  "right": "data_append_data(*d, str, strlen(str));",
+  "which": 1,
+  "args": [
+   "tree.bin"
+  ],
+  "files": {},
+  "expected": "plain",
+  "note": "planted: names run into each other, wrong output"
  }
 ]
