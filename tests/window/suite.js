@@ -40,6 +40,12 @@ exports.run = async () => {
     assert.equal(roots[0].fn, 'main'); assert.deepEqual(kids.map(k => k.fn + '(' + k.args + ')'), ['add("bread", 40)', 'add("milk", 28)', 'add("eggs", 72)', 'price_of("milk", 2)', 'price_of("butter", 2)']);
     assert.equal((await j.path.find(j.step.way)).fn, 'price_of');
   });
+  await check('compare two inputs: the other side opens too', async () => {
+    await j.startCompare({ mode: 'inputs', targets: ['bill.c'], args: [], good: ['bread'], bad: ['butter'], cwd: folder });
+    assert.equal(j.step.line, 26); assert.equal(j.info.compare.side, 1);
+    const d = j.info.compare.list[j.info.compare.first]; await j.parts[0].hear({ other: { run: j.info.compare.runs[0], step: d.a.step } });
+    assert.equal(j.info.compare.side, 0); assert.equal(j.step.line, 26); assert.equal(j.step.loops[0].round, 2);
+  });
   await check('a healthy program', async () => { await j.start({ line: 'sort.c', cwd: folder }); assert.equal(j.info.card.status, 'ok'); assert.equal(j.n, 0); await run('go', 14); });
   await check('a program that cannot be built', async () => { await j.start({ line: 'broken.c', cwd: folder }); assert.deepEqual(await j.path.getChildren(), []); assert.equal(j.info.card.status, 'build_failed'); assert.equal(j.info.card.stopped.line, 3); });
   await check('a changed file is not painted over', async () => {
@@ -48,6 +54,7 @@ exports.run = async () => {
     assert.ok(j.changedFiles.has('bill.c')); await vscode.commands.executeCommand('undo'); await vscode.workspace.saveAll();
   });
   await j.start({ line: 'bill.c milk butter', cwd: folder });
+  if (process.env.COMPARE) await j.startCompare({ mode: 'inputs', targets: ['bill.c'], args: [], good: ['bread'], bad: ['butter'], cwd: folder });
   if (process.env.LIGHT) { await vscode.workspace.getConfiguration('workbench').update('colorTheme', 'Default Light Modern', true); await j.start({ line: 'sort.c', cwd: folder }); await run('go', 20); }
   await vscode.commands.executeCommand('notifications.clearAll');
   fs.appendFileSync(process.env.CJ_RESULT, 'ready for the picture\n');

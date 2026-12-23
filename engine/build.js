@@ -10,6 +10,17 @@ const WRAPPER = path.resolve(__dirname, '../recorder/cj-cc');
 const LEAVE_OUT = new Set(['.git', '.journey', 'node_modules', '.svn', '.hg', '.vscode']);
 const MADE_BY_A_BUILD = /\.(o|obj|lo|la|a|so|d|gcno|gcda|gch|pch)$/;
 
+// make gives the name of the compiler to the shell without quotes. So it may not contain a space: then we use a link in a temporary folder.
+function wrapperForMake() {
+  if (!/[^\w./+@%:,=-]/.test(WRAPPER)) return WRAPPER;
+  if (!wrapperForMake.link) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-link-'));
+    wrapperForMake.link = path.join(folder, 'cj-cc'); fs.symlinkSync(WRAPPER, wrapperForMake.link);
+    process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true }));
+  }
+  return wrapperForMake.link;
+}
+
 class BuildError extends Error {
   constructor(message, output = '', card = null) { super(message); this.output = output; this.card = card; }
 }
@@ -181,10 +192,10 @@ async function build(project, o = {}) {
       env.CJ_MAP = `${tree}=${base}`;
       program = path.join(tree, path.relative(base, project.program));
       const place = path.join(tree, inner);
-      if (project.kind === 'own') result = await command('sh', ['-c', project.settings.build.replace(/\{cc\}/g, `'${WRAPPER}'`)], { cwd: place, env: { ...env, CC: WRAPPER } }, o.onLine);
+      if (project.kind === 'own') result = await command('sh', ['-c', project.settings.build.replace(/\{cc\}/g, `'${WRAPPER}'`)], { cwd: place, env: { ...env, CC: wrapperForMake() } }, o.onLine);
       else {
-        result = await command('make', ['-j', jobs, `CC=${WRAPPER}`], { cwd: place, env }, o.onLine);
-        if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${WRAPPER}`, path.relative(place, program)], { cwd: place, env }, o.onLine);
+        result = await command('make', ['-j', jobs, `CC=${wrapperForMake()}`], { cwd: place, env }, o.onLine);
+        if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${wrapperForMake()}`, path.relative(place, program)], { cwd: place, env }, o.onLine);
       }
     }
     const output = result.output.split(tree).join(base).split(source).join(base);

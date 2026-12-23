@@ -3,6 +3,7 @@
 const { parentPort } = require('worker_threads');
 const path = require('path');
 const { follow } = require('../engine/session');
+const { compare } = require('../engine/compare');
 const { detect } = require('../engine/build');
 const { Desk, serve } = require('../viewer/server');
 
@@ -18,6 +19,12 @@ const does = {
       onState: state => tell({ state }), onOutput: (text, isError) => tell({ output: text, isError }), onStart: f => { stop = f; }, allow: commands => ask({ allow: commands }) });
     stop = null;
     return { root: r.project.root, run: path.basename(r.folder), status: r.card.status, why: r.card.why || '' };
+  },
+  async compare(o) {
+    const names = { good: 'the input that works', bad: 'the other input', before: 'the older version', now: 'the program', again: 'a second look' };
+    const r = await compare({ ...o, input: o.input === undefined ? '' : o.input, onState: (state, what) => tell({ state: state === 'compare' ? 'comparing' : `${{ build: 'building', run: 'running', read: 'reading' }[state] || state} ${names[what] || ''}` }), onStart: f => { stop = f; }, allow: commands => ask({ allow: commands }) });
+    stop = null;
+    return { root: r.b.about.root, run: r.b.id, differences: r.result.list.length };
   },
   stop() { if (stop) stop(); },
   detect({ targets, cwd }) { const p = detect(targets, cwd); return { kind: p.kind, root: p.root }; },

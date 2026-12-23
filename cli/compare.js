@@ -33,7 +33,7 @@ function printCompare(r, { cwd, root }) {
     const rest = r.list.filter((_, i) => i !== r.first);
     if (rest.length) { out.push('', `  ${c.bold(r.first ? 'Other differences' : 'After that')}`); rest.slice(0, 5).forEach(d => show(d, false)); if (rest.length > 5) out.push(c.dim(`    and ${rest.length - 5} more`)); }
   }
-  if (!r.output.same) { out.push('', `  ${c.bold('The output')} is different in line ${r.output.line}`); [r.output.a, r.output.b].forEach((t, k) => out.push(`      ${label(k)}  ${!t ? c.dim('nothing') : cut(clean(t), 90)}`)); }
+  if (!r.output.same) { out.push('', `  ${c.bold('The output')} is different in line ${r.output.line}`); [r.output.a, r.output.b].forEach((t, k) => out.push(`      ${label(k)}  ${t === null ? c.dim('nothing') : cut(clean(t), 90)}`)); }
   if (r.noise) out.push('', c.dim(`  Note  ${r.noise} ${r.noise === 1 ? 'place is' : 'places are'} different in every run (time, random numbers). I did not count them.`));
   if (r.touched) out.push(c.dim('  Note  the program changes files. So the second run may see other files than the first.'));
   if (r.short) out.push(c.dim('  Note  a long run: only the beginning was compared.'));

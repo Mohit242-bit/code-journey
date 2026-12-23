@@ -25,12 +25,15 @@ function matchLines(old, now) {
 
 const words = t => t.match(/\w+|[^\s\w]/g) || [];
 function alike(x, y) {
-  const a = words(x), b = words(y), left = new Map();
-  if (!a.some(w => /\w/.test(w)) || !b.some(w => /\w/.test(w))) return false;
-  for (const w of a) left.set(w, (left.get(w) || 0) + 1);
+  const names = t => t.match(/\w+/g) || [];
+  return share(names(x), names(y)) >= 0.5 && share(words(x), words(y)) >= 0.6;
+}
+function share(a, b) {                                         // how much do two lists have in common? 0 = nothing, 1 = everything
+  const left = new Map();
   let both = 0;
+  for (const w of a) left.set(w, (left.get(w) || 0) + 1);
   for (const w of b) { const n = left.get(w); if (n) { both++; left.set(w, n - 1); } }
-  return 2 * both / (a.length + b.length) >= 0.6;
+  return a.length && b.length ? 2 * both / (a.length + b.length) : 0;
 }
 
 function same(a, b) {

@@ -1,6 +1,7 @@
 'use strict';
 // Answers the questions of the screen: what is at step 17, who set this value, what are the rounds of this loop?
 // The browser page and VS Code ask the same questions. Every answer is plain data (text and numbers), never HTML.
+const fs = require('fs');
 const path = require('path');
 const { KIND } = require('./recording');
 const { Picture, quote } = require('./picture');
@@ -38,6 +39,7 @@ class View {
       name: about.name, args: about.args, date: about.date, seconds: about.seconds, folder: about.root, expected: card.expected, output: run.stdout.slice(0, 20000), build: run.build || '',
       card: { ...card, sources: undefined, stopped: place(card.stopped), born: place(card.born), chain: (card.chain || []).map(place), more: (card.more || []).map(place), notes: (card.notes || []).map(place), leaks: card.leaks && { ...card.leaks, places: card.leaks.places.map(place) } },
     };
+    out.compare = this.compared();
     if (!j) return { ...out, steps: 0, files: card.stopped ? [{ name: this.short(card.stopped.file), lines: source.lines(card.stopped.file).length, steps: 0 }] : [], text: card.stopped ? source.lines(card.stopped.file) : [] };
     const lost = j.rec.lost, stop = card.stopped ? card.stopped.step : -1;
     return {
@@ -45,6 +47,8 @@ class View {
       files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: source.lines(f).length, steps: [...this.counts.get(f).values()].reduce((a, b) => a + b, 0) })),
     };
   }
+  // Was this run compared with another one? Then both runs know the result.
+  compared() { try { return JSON.parse(fs.readFileSync(path.join(this.run.folder, 'compare.json'), 'utf8')); } catch { return null; } }
   stepOfPlace(p) {
     if (!p || !this.j) return -1;
     const known = [...(this.card.chain || []), ...(this.card.more || [])].find(c => c.file === p.file && c.line === p.line && c.step >= 0);

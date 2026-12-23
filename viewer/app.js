@@ -22,13 +22,14 @@
     $('info').textContent = info.steps ? `${plural(info.steps, 'step')}, ${plural(info.calls, 'call')}, ${plural(info.loops, 'loop')}` : '';
     if (info.lost) $('info').textContent += '. A long run: only the last part was kept';
     if (info.threads) $('info').textContent += '. Only the main thread is shown';
-    drawCard($('card'), info, act);
+    if (info.compare) drawCompare($('card'), info, act); else drawCard($('card'), info, act);
     if (!info.steps) return drawNoRun(info);
     document.body.classList.remove('norun');
     $('range').max = info.steps - 1;
     $('error').hidden = info.stop < 0;
     const start = /^#(\d+)$/.exec(location.hash);
-    await go(first >= 0 ? first : start ? Math.min(info.steps - 1, start[1] - 1) : info.first, false, told);
+    const c = info.compare, d = c && c.list[c.first], x = d && (c.side ? d.b : d.a);
+    await go(first >= 0 ? first : x ? x.step : start ? Math.min(info.steps - 1, start[1] - 1) : info.first, false, told);
     drawTime(true);
   }
   // The build failed, or there is no recording: show the file and the message.
@@ -164,7 +165,7 @@
     if (!l) return $('rounds').replaceChildren();
     const from = S.roundsFrom !== null ? S.roundsFrom : Math.max(0, Math.floor(l.round / 40) * 40 - (l.round >= l.count && l.count ? 40 * (l.round % 40 === 0) : 0)), key = `${l.id}:${from}`;
     if (!S.rounds.has(key)) S.rounds.set(key, await ask('rounds', { id: l.id, from, count: 40 }));
-    if (n === S.n) drawRounds($('rounds'), S.rounds.get(key), l.round, act);
+    if (n === S.n) { drawRounds($('rounds'), S.rounds.get(key), l.round, act); if (!part && S.file === S.now.file) codeRows.show(S.now.line - 1); }      // the table needs room: the line must still be visible
   }
   function drawOutput() {
     const p = S.now.printed, whole = S.info.output, done = p.text.slice(0, p.text.length - p.fresh);
@@ -230,6 +231,8 @@
     thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : 'NULL', kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
     rounds: from => { S.roundsFrom = from; drawLoop(); },
     whole: near => pop(drawWay(S.info, act), near),
+    differences: near => pop(drawDifferences(S.info, act), near),
+    side: (c, k, x) => { const n = x ? x.step : -1; if (k === c.side) return n >= 0 ? step(n) : undefined; if (code) return code.postMessage({ other: { run: c.runs[k], step: n } }); return openRun(c.runs[k], n); },
   };
 
   function help(near) {

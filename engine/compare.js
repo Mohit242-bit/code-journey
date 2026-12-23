@@ -214,8 +214,8 @@ function valueOf(view, n, e) {
 // The first line of the output that is not the same
 function outputs(a, b) {
   if (a === b) return { same: true };
-  const x = a.split('\n'), y = b.split('\n'), i = x.findIndex((l, k) => l !== y[k]), n = i < 0 ? x.length : i;
-  return { same: false, line: n + 1, a: n < x.length ? x[n].slice(0, 200) : null, b: n < y.length ? y[n].slice(0, 200) : null };
+  const x = a.replace(/\n$/, '').split('\n'), y = b.replace(/\n$/, '').split('\n'), i = x.findIndex((l, k) => l !== y[k]), n = i < 0 ? x.length : i;
+  return { same: false, line: n + 1, a: a && n < x.length ? x[n].slice(0, 200) : null, b: b && n < y.length ? y[n].slice(0, 200) : null };
 }
 
 /** Compares two opened runs. again: one more run of the first side, to find values that change in every run. */
@@ -281,7 +281,7 @@ async function compare(o) {
     fs.rmSync(again.folder, { recursive: true, force: true });
   }
   result.runs = [a.id, b.id]; result.cards = [a, b].map(r => ({ status: r.card.status, why: r.card.why || '', seconds: r.about.seconds }));
-  fs.writeFileSync(path.join(b.folder, 'compare.json'), JSON.stringify(result), { mode: 0o600 });
+  [a, b].forEach((r, side) => fs.writeFileSync(path.join(r.folder, 'compare.json'), JSON.stringify({ ...result, side }), { mode: 0o600 }));      // the screen can show both sides
   return { result, a, b };
 }
 

@@ -95,6 +95,30 @@ function drawCard(box, info, act) {
     stop ? h('button', { class: 'box stop', on: { click: () => act.place(stop, info.stop) } }, h('b', {}, '✕ ' + (c.status === 'crash' || c.status === 'stopped_itself' ? big(c.why) : `${TITLES[c.status]}: ${c.why}`)), h('span', { class: 'mono' }, stop.text), h('small', {}, at(stop), bad && !(star && star.why.startsWith(bad.name)) ? `   ${bad.name} = ${bad.value}${bad.note ? ', ' + bad.note : ''}` : '')) : h('div', { class: 'box stop' }, h('b', {}, '✕ ' + TITLES[c.status]), h('small', {}, c.why || '')),
     h('span', { class: 'grow' }), all].filter(Boolean));
 }
+// Two runs were compared: the first difference, with both sides
+function sideWords(d, x) {                                     // what this side does at this difference
+  if (!x) return 'this side does not come here';
+  if (d.kind === 'value') return [d.given ? `calls ${d.given} with ` : null, d.moved ? `writes to ${x.place} of ${x.name}` : x.value === null ? `${x.name || 'the data'} has other content` : [h('span', { class: 'mono' }, `${x.name || 'value'} ${/^(→|NULL)/.test(x.value) ? '' : '= '}${x.value}`)]];
+  return x.stops ? 'the program stops here' : x.next ? [`then line ${x.next.line}: `, h('span', { class: 'mono' }, cut(x.next.text, 60))] : 'then this function ends';
+}
+const noteOf = d => (d.changed ? 'this line was changed' : d.added ? 'this line is new' : d.removed ? 'this line was taken away' : '');
+function drawCompare(box, info, act) {
+  const c = info.compare, d = c.list[c.first], side = (k, x) => h('button', { class: `box side${k ? ' other' : ''}${c.side === k ? ' here' : ''}`, title: c.side === k ? 'You see this run now' : 'Show this run at this place', on: { click: () => act.side(c, k, x) } },
+    h('b', {}, c.labels[k], c.side === k ? h('i', {}, 'shown') : null), h('span', {}, d ? sideWords(d, x) : c.cards[k].status === 'ok' ? 'finished without an error' : c.cards[k].why));
+  box.replaceChildren(
+    d ? h('button', { class: 'box first', on: { click: () => act.side(c, c.side, c.side ? d.b : d.a) } }, h('b', {}, '● The first difference'), h('span', { class: 'mono' }, d.at.text), h('small', {}, `${d.at.file}:${d.at.line}`, noteOf(d) ? `   ${noteOf(d)}` : ''))
+      : h('div', { class: 'box fine' }, h('b', {}, c.output.same ? '✓ No difference' : 'Only the output is different'), h('small', {}, c.short ? 'as far as both runs were recorded' : 'Both runs do the same.')),
+    side(0, d && d.a), side(1, d && d.b), h('span', { class: 'grow' }), h('button', { class: 'all', on: { click: e => act.differences(e.currentTarget) } }, 'All differences'));
+}
+function drawDifferences(info, act) {
+  const c = info.compare;
+  return [h('h3', {}, `${c.labels[0]}  against  ${c.labels[1]}`),
+    c.output.same ? h('p', { class: 'dim' }, 'Both printed the same.') : h('p', {}, `The output is different in line ${c.output.line}: `, h('span', { class: 'mono' }, c.output.a === null ? 'nothing' : c.output.a), ' and ', h('span', { class: 'mono' }, c.output.b === null ? 'nothing' : c.output.b)),
+    h('div', { class: 'diffs' }, c.list.map((d, i) => h('div', { class: i === c.first ? 'diff made' : 'diff' }, h('div', {}, h('span', { class: 'mono' }, d.at.text), h('small', {}, `${d.at.file}:${d.at.line}  ${noteOf(d)}`)),
+      [d.a, d.b].map((x, k) => h('button', { disabled: !x, on: { click: () => { act.close(); act.side(c, k, x); } } }, h('small', {}, c.labels[k]), h('span', {}, sideWords(d, x))))))),
+    c.noise ? h('p', { class: 'dim' }, `${plural(c.noise, 'place')} different in every run (time, random numbers) are not counted.`) : null,
+    c.touched ? h('p', { class: 'dim' }, 'The program changes files. So the second run may see other files than the first.') : null];
+}
 // The whole way of the bad value, as a list
 function drawWay(info, act) {
   const c = info.card, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line, row = (x, sign, kind) => h('button', { class: kind, on: { click: () => { act.close(); act.place(x, x.step); } } }, h('i', {}, sign), h('span', {}, h('span', { class: 'mono' }, x.text || x.line), h('small', {}, `${x.file}:${x.line}  ${x.why || ''}`)));

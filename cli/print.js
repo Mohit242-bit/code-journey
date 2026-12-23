@@ -36,6 +36,12 @@ function printCard(card, { cwd, journey, output }) {
         out.push(`  ${star ? c.yellow('★') : ' '} ${c.blue(places[i].padEnd(wide))}  ${cut(clean(x.text), code).padEnd(code)}  ${card.status === 'never_ends' ? '' : c.dim(clean(x.why))}`);
       });
     }
+    if (card.status !== 'never_ends' && (card.more || []).length) {
+      out.push('', `  ${c.bold('Further back')}${c.dim('   (these lines had an influence)')}`);
+      const list = card.more.slice(0, 6), wide = Math.min(34, Math.max(...list.map(x => at(x).length)));
+      for (const x of list) out.push(`    ${c.blue(at(x).padEnd(wide))}  ${cut(clean(x.text), 48).padEnd(48)}  ${c.dim(clean(x.why || ''))}`);
+      if (card.more.length > 6) out.push(c.dim(`    and ${card.more.length - 6} more: cj open`));
+    }
     if (card.trail === 'lost') out.push('', c.yellow('  I lost the trail here. I do not know where this value came from.'), c.dim('  Compare can help: cj compare --good <input that works> --bad <this input> <program>'));
     if (card.status === 'build_failed' && output) out.push('', ...clean(output).split('\n').slice(0, 25).map(l => c.dim('  ' + l)));
   }

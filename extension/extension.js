@@ -51,6 +51,7 @@ class Part {
     const { journey } = this;
     if (m.ready) { if (journey.now) this.send({ open: journey.now.run, at: journey.n }); return; }
     if (m.shown !== undefined) { journey.seen[this.name] = m.shown; return; }
+    if (m.other) return journey.open(journey.now.root, m.other.run, m.other.step);
     if (m.moved) return journey.moved(m.moved, this);
     if (!m.id) return;
     try { this.send({ id: m.id, answer: m.question === 'runs' ? [] : await journey.ask(m.question, m.with, m.run) }); } catch (e) { this.send({ id: m.id, error: e.message }); }
@@ -148,7 +149,7 @@ class Journey {
   // ---------------------------------------------------------------- running
 
   async allow(commands) { return (await vscode.window.showWarningMessage('journey.json wants to run these commands. Allow them for this project?', { modal: true, detail: commands.join('\n') }, 'Allow')) === 'Allow'; }
-  news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] }); }
+  news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] || m.state }); }
 
   /** What to run: the last command of this folder, or the C file in the editor. */
   async run(uri) {
@@ -167,24 +168,55 @@ class Journey {
     if (line && line.trim()) return this.start({ line: line.trim(), cwd });
   }
   async start(what) {
-    if (this.running) { vscode.window.showInformationMessage('A program is still running.'); return; }
-    if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('Code Journey starts programs. So it only works in a folder that you trust.'); return; }
     const [program, ...args] = splitWords(what.line);
-    await vscode.workspace.saveAll(false);
     await this.context.workspaceState.update('last', what);
-    this.log.clear(); this.running = true;
+    const r = await this.work(`Journey: ${what.line}`, () => this.engine.ask('run', { targets: [program], args, cwd: what.cwd, input: what.input, seconds: this.seconds() }));
+    if (r && r.status === 'waits_for_input') this.askInput(what);
+  }
+  /** Does something in the worker, shows how far it is, and opens the run that comes back. */
+  async work(title, job) {
+    if (this.running) { vscode.window.showInformationMessage('A program is still running.'); return null; }
+    if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('Code Journey starts programs. So it only works in a folder that you trust.'); return null; }
+    this.running = true;
     try {
-      const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Journey: ${what.line}`, cancellable: true }, (progress, cancel) => {
+      await vscode.workspace.saveAll(false);
+      this.log.clear();
+      const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, cancel) => {
         this.progress = progress; cancel.onCancellationRequested(() => this.engine.ask('stop'));
-        return this.engine.ask('run', { targets: [program], args, cwd: what.cwd, input: what.input, seconds: vscode.workspace.getConfiguration('codeJourney').get('seconds') });
+        return job();
       });
       await this.open(r.root, r.run);
-      if (r.status === 'waits_for_input') this.askInput(what);
+      return r;
     } catch (e) {
       if (e.details) this.log.append('\n' + e.details);
-      if ((await vscode.window.showErrorMessage(`Code Journey: ${e.message}`, 'Show the output')) === 'Show the output') this.log.show();
+      vscode.window.showErrorMessage(`Code Journey: ${e.message}`, 'Show the output').then(x => { if (x) this.log.show(); });
+      return null;
     } finally { this.running = false; this.progress = null; }
   }
+  /** Compare: which two runs? */
+  async compare() {
+    const last = this.context.workspaceState.get('last');
+    if (!last) { vscode.window.showInformationMessage('First run your program with Journey. Then I can compare that run.'); return; }
+    const [program, ...args] = splitWords(last.line), ways = [
+      { label: '$(git-commit) With my last commit', description: last.line, detail: 'The same input. Did my last change break something?', mode: 'before', before: 'HEAD' },
+      { label: '$(git-branch) With another version in git…', description: last.line, detail: 'For example HEAD~3, main or v1.0', mode: 'before' },
+      { label: '$(check) With an input that works…', description: last.line, detail: 'The same program, two inputs. Where does it go another way?', mode: 'inputs' },
+      { label: '$(history) With an older run…', detail: 'A saved run against a new one', mode: 'run' }];
+    const way = await vscode.window.showQuickPick(ways, { title: 'Compare: where does the first difference begin?' });
+    if (!way) return;
+    const o = { mode: way.mode, targets: [program], args, cwd: last.cwd, input: last.input, before: way.before };
+    if (way.mode === 'before' && !o.before) { o.before = await vscode.window.showInputBox({ title: 'Which version?', value: 'HEAD~1', ignoreFocusOut: true }); if (!o.before) return; }
+    if (way.mode === 'inputs') { const good = await vscode.window.showInputBox({ title: 'The words that work', prompt: `The words after ${program}. The other side is: ${args.join(' ') || 'nothing'}`, ignoreFocusOut: true }); if (good === undefined) return; Object.assign(o, { args: [], good: splitWords(good), bad: args }); }
+    if (way.mode === 'run') {
+      const root = this.now ? this.now.root : this.lastRoot, runs = root ? await this.engine.ask('ask', { root, question: 'runs' }) : [], x = await vscode.window.showQuickPick(runs.map(r => ({ label: [r.name, ...r.args].join(' '), description: r.status === 'ok' ? 'no error' : r.why, detail: new Date(r.date).toLocaleString(), folder: path.join(root, '.journey/runs', r.id) })), { title: 'Which run?' });
+      if (!x) return;
+      o.run = x.folder;
+    }
+    return this.startCompare(o);
+  }
+  startCompare(o) { return this.work(`Compare: ${[...o.targets, ...o.args].join(' ')}`, () => this.engine.ask('compare', { ...o, seconds: this.seconds() })); }
+  seconds() { return vscode.workspace.getConfiguration('codeJourney').get('seconds'); }
+
   async askInput(what) {
     if ((await vscode.window.showInformationMessage('The program waits for something that you type.', 'Type it now')) !== 'Type it now') return;
     const text = await vscode.window.showInputBox({ title: 'Input for the program', prompt: 'Write \\n for a new line.', ignoreFocusOut: true });
@@ -193,16 +225,17 @@ class Journey {
 
   // ---------------------------------------------------------------- opening a run
 
-  async open(root, run) {
+  async open(root, run, at = -1) {
     this.info = null; this.now = { root, run }; this.lastRoot = root; this.changedFiles.clear();
     const info = this.info = await this.ask('start');
     const flag = (k, v) => vscode.commands.executeCommand('setContext', 'codeJourney.' + k, v);
     await flag('open', info.steps > 0); await flag('failed', info.stop >= 0);
     this.path.reset(); this.runs.changed.fire(undefined);
-    this.n = info.first; this.step = null;
-    this.parts.forEach(p => p.send({ open: run, at: info.first }));
+    const c = info.compare, d = c && c.list[c.first], x = d && (c.side ? d.b : d.a), first = at >= 0 ? at : x ? x.step : info.first;
+    this.n = first; this.step = null;
+    this.parts.forEach(p => p.send({ open: run, at: first }));
     for (const v of ['path', 'data', 'story']) await vscode.commands.executeCommand(`codeJourney.${v}.focus`).then(undefined, () => {});
-    if (info.steps) await this.go(info.first);
+    if (info.steps) await this.go(first);
     else if (info.card.stopped) { await this.show(info.card.stopped.file, info.card.stopped.line, false); this.paint(); }
     this.status.text = info.steps ? '' : `$(error) ${info.card.why}`; this.status.show();
     if (info.steps) this.drawStatus();
@@ -335,7 +368,7 @@ class Journey {
 
 function activate(context) {
   const j = new Journey(context), c = { language: 'c', scheme: 'file' }, on = (name, f) => context.subscriptions.push(vscode.commands.registerCommand('codeJourney.' + name, (...a) => Promise.resolve(f(...a)).catch(e => { vscode.window.showErrorMessage(`Code Journey: ${e.message}`); })));
-  on('run', uri => j.run(uri)); on('runWith', () => j.runWith()); on('openRun', (root, run) => j.open(root, run)); on('close', () => j.close());
+  on('run', uri => j.run(uri)); on('runWith', () => j.runWith()); on('compare', () => j.compare()); on('openRun', (root, run) => j.open(root, run)); on('close', () => j.close());
   on('go', n => j.go(n)); on('next', () => j.go(j.n + 1)); on('back', () => j.go(j.n - 1)); on('nextRound', () => j.round(1)); on('backRound', () => j.round(-1));
   on('toError', () => j.info && j.info.stop >= 0 && j.go(j.info.stop)); on('toStart', () => j.info && j.info.born >= 0 && j.go(j.info.born));
   on('who', v => j.who(v)); on('find', () => j.find()); on('browser', () => j.browser());

@@ -32,7 +32,7 @@ function waitsForInput(pid) {
 function run(o) {
   const folder = path.resolve(o.folder), recording = path.join(folder, 'run.rec'), report = path.join(folder, 'report');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const checks = `symbolize=0:log_path=${report}:allocator_may_return_null=1`;
+  const mark = report.includes("'") ? '"' : "'", checks = `symbolize=0:log_path=${mark}${report}${mark}:allocator_may_return_null=1`;      // in quotes: the folder may have a space in its name
   const env = { ...process.env, ...o.env, CJ_FILE: recording, CJ_EVENTS: String(o.events || 1 << 22), DEBUGINFOD_URLS: '', ASAN_OPTIONS: checks + ':detect_leaks=1', UBSAN_OPTIONS: checks, MSAN_OPTIONS: checks, LSAN_OPTIONS: 'exitcode=0' };
   if (o.first) env.CJ_FIRST = '1'; else delete env.CJ_FIRST;
 
