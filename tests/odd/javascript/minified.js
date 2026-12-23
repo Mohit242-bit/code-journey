@@ -1,0 +1,1 @@
+!function(e){"use strict";var t=0,n={a:1,b:function(e,r){return e?r?e+r:e:n.b(1,2)}};for(var r=0,o=[3,1,2];r<o.length;r++)t+=o[r],t>3&&(t-=1);if(e)console.log(t,n.b());else throw new Error;var i=function(e){return e<2?e:i(e-1)+i(e-2)};console.log(i(10),void 0===n.c?"no":"yes",[1,2,3].map((e=>e*2)).filter((e=>e>2)));do{t--}while(t>0);return t||console.log("end"),t}(1);

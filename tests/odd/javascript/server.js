@@ -1,0 +1,3 @@
+const http = require('http');
+const server = http.createServer((req, res) => { const { pathname, searchParams } = new URL(req.url, 'http://x'); if (pathname === '/sum') { const n = ['a', 'b'].map(k => Number(searchParams.get(k))); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ sum: n[0] + n[1] })); } else { res.statusCode = 404; res.end('no'); } });
+server.listen(0, '127.0.0.1', async () => { const base = `http://127.0.0.1:${server.address().port}`; const get = p => new Promise((ok, no) => http.get(base + p, r => { let t = ''; r.on('data', d => { t += d; }); r.on('end', () => ok([r.statusCode, t])); }).on('error', no)); console.log(await get('/sum?a=2&b=3'), await get('/x')); server.close(() => console.log('closed')); });

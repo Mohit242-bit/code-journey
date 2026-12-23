@@ -9,6 +9,7 @@ const words = require('./words');
 const LEAVES = new Set(['const', 'function']);
 
 class Maker {
+  get OP() { return OP; }
   /** @param {import('./play').Play} play  @param {import('./data').Data} data  @param {import('./trail').Trail} trail
    *  @param {{stdout: string, stderr: string, code: number, signal: number, timedOut: boolean, waiting?: boolean, seconds?: number, expected?: string}} run */
   constructor(play, data, trail, run) {
@@ -18,7 +19,7 @@ class Maker {
 
   make() {
     const { card, run, p } = this, good = run.expected === undefined || run.stdout.trim() === run.expected.trim(), x = p.uncaught || this.inThread();
-    if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.spotOf(p.steps.length - 1); } else if (run.tooMuch) { card.status = 'too_much_memory'; card.why = `the program used more than ${run.tooMuch} MB of memory, so I stopped it`; card.stopped = this.spotOf(p.steps.length - 1); this.endless(true); } else if (run.timedOut) this.endless(); else if (x) this.thrown(x); else if (run.signal) { card.status = 'crash'; card.why = `the program was stopped by the system (signal ${run.signal})`; card.stopped = this.spotOf(p.steps.length - 1); } else if (!good) this.wrong(); else if (run.code) this.exit();
+    if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.spotOf(p.steps.length - 1); } else if (run.tooMuch) { card.status = 'too_much_memory'; card.why = `the program used more than ${run.tooMuch} MB of memory, so I stopped it`; card.stopped = this.spotOf(p.steps.length - 1); this.endless(true); } else if (run.timedOut) this.endless(); else if (x) this.thrown(x); else if (run.signal) { card.status = 'crash'; card.why = `the program was stopped by the system (signal ${run.signal})`; card.stopped = this.spotOf(p.steps.length - 1); } else if (!good && !(run.code && run.expected.trim().startsWith(run.stdout.trim()))) this.wrong(); else if (run.code) this.exit();
     return this.finish();
   }
   inThread() { for (const x of this.p.throws.values()) if (x.thread) return x; return null; }
@@ -34,7 +35,7 @@ class Maker {
     if (!card.stopped) return;
     const f = this.failing(x), at = f ? this.s.get(f) : null, now = { x, site: at, e: x.event, call: x.call, n };
     const raise = at && this.s.statement(at.id), own = raise && raise.kind === 'line' && raise.name === 'raise' && at.id === raise.id;
-    card.exception = x.type;
+    card.exception = x.type; card.message = short(x.text, 300);
     if (raise && raise.kind === 'line' && raise.name === 'assert' && this.lang.isCheck(x)) this.assertion(now, raise);
     else if (own) { card.status = 'stopped_itself'; card.why = `nobody caught the exception ${x.type}${x.text ? ': ' + short(x.text, 200) : ''}`; this.decided(raise.id, now); } else if (this.lang.exits(x)) { this.exit(x); return; } else this.lang.failure(this, now);
     if (!card.why) card.why = `${x.type}${x.text ? ': ' + short(x.text, 200) : ''}`;
@@ -112,7 +113,9 @@ class Maker {
       if (s.kind !== 'branch' || !up || !up.test) { if (s.kind === 'except') { const x = p.throws.get(p.steps[this.lastStepOf(s.id, now)]?.caught); if (x && x.step >= 0) this.stops.push({ kind: 'setting', why: `the exception ${x.type} came from here`, step: x.step, file: x.file || p.steps[x.step].file, line: x.line || p.steps[x.step].line, made: true }); return; } continue; }
       const e = p.lastAt(up.id, now.e, now.call, [OP.t]);
       if (e < 0) continue;
-      this.stops.push({ kind: 'decided', event: e, site: up.id, call: now.call, step: p.stepOf[e], file: this.s.pathOf(up), line: up.line });
+      const odd = this.lang.oddCheck && this.lang.oddCheck(this.r, up.test);
+      this.stops.push({ kind: 'decided', event: e, site: up.id, call: now.call, step: p.stepOf[e], file: this.s.pathOf(up), line: up.line, ...(odd ? { kind: 'setting', why: odd, made: true } : {}) });
+      if (odd) return;
       this.useParts(up.test, { ...now, e }, true);
       return;
     }
@@ -142,12 +145,14 @@ class Maker {
   empties() {
     const last = this.stops[this.stops.length - 1];
     if (!last || last.kind !== 'library_gave' || !/^(len|size|length)$/.test(last.lib || '')) return;
-    const s = this.s.get(last.site), of = s.kind === 'call' ? (s.args[0] ? s.args[0][1] : s.of) : 0, inner = this.callIn(s, /^(len|size)$/), arg = inner || of, raw = arg && this.r.valueOf(arg, last.event + 1, last.call), x = raw && this.d.objectOf(raw);
+    const s0 = this.s.get(last.site), s = s0.from ? this.s.get(s0.from) : s0, of = s.kind === 'call' ? (s.args[0] ? s.args[0][1] : s.of) : s.kind === 'attr' ? s.of : 0, inner = this.callIn(s, /^(len|size)$/), arg = inner || of, raw = arg && this.r.valueOf(arg, last.event + 1, last.call), x = raw && this.d.objectOf(raw);
     if (!x) return;
     last.made = false;
     if (!this.d.size(x, last.event)) { this.whyEmpty(x, last.event, this.text(arg), last.call); return; }
     const z = this.p.sizeAt(x, last.event);
-    if (z.cause >= 0 && z.cause !== x.born) this.stops.push({ kind: 'setting', name: this.text(arg), why: `${this.text(arg)} has ${z.val} ${z.val === 1 ? 'thing' : 'things'} since here`, made: true, step: this.p.stepOf[z.event], file: this.s.pathOf(this.s.get(this.t.a[z.cause])), line: this.s.get(this.t.a[z.cause]).line });
+    const by = z.cause >= 0 && z.cause !== x.born ? this.s.get(this.t.a[z.cause]) : null, other = by && by.of ? this.text(by.of) : '';
+    if (other && other !== this.text(arg) && !/^\w+$/.test(other) && this.twoOwners(x, this.text(arg), other, by.of, { site: by.id, event: z.cause, call: this.p.callAt(z.cause) }, [{ kind: 'setting', why: `${other} gets another thing here`, step: this.p.stepOf[z.event], file: this.s.pathOf(by), line: by.line }])) return;
+    if (by) this.stops.push({ kind: 'setting', name: this.text(arg), why: `${this.text(arg)} has ${z.val} ${z.val === 1 ? 'thing' : 'things'} since here`, made: true, step: this.p.stepOf[z.event], file: this.s.pathOf(this.s.get(this.t.a[z.cause])), line: this.s.get(this.t.a[z.cause]).line });
     else this.stops.push(...this.r.ofSite(arg, last.event + 1, last.call));
     this.shared(x);
   }
@@ -183,6 +188,12 @@ class Maker {
       if (o && LISTS.has(o.kind) && !this.d.size(o, b.event)) { put({ ...at, why: `${name || 'it'} is empty, because ${short(this.text(s.lists[0][0]), 30)} is empty`, made: false }); this.whyEmpty(o, b.event, this.text(s.lists[0][0]), b.call); return; }
       if (checks.length) { put({ ...at, why: `nothing passed the check ${short(this.text(checks[0]), 60)}`, made: true }); this.moreParts(checks, b); return; }
       put({ ...at, why: `${name || 'it'} was made empty here` });
+      return;
+    }
+    if (s.kind === 'call' && s.name === 'filter') {
+      const no = this.r.noMatch(s, p.lastAt(s.id, b.event, b.call, [OP.c]));
+      put({ ...at, why: no.why.replace('found nothing', 'gave back nothing') });
+      if (no.site) this.moreParts([no.site], { event: no.event, call: no.call });
       return;
     }
     if (s.kind === 'build') {
@@ -252,13 +263,96 @@ class Maker {
     const found = this.piece(c, e, off, now), site = found && found.site;
     if (!site) return;
     const s = this.s.get(site), x = this.d.objectOf(this.raw(site, now) || 'u');
-    if (found.place !== undefined) { const f = x && this.d.field(x, String(found.place), now.e); if (f) this.stops.push(...this.r.follow({ object: x.id, key: f.key, e: now.e })); return; }
+    if (found.place !== undefined) { const f = x && this.d.field(x, String(found.place), now.e); if (x && this.changedInLoop(x, now)) return; if (f) { this.show(site, now); this.stops.push(...this.r.follow({ object: x.id, key: f.key, e: now.e })); this.goDeeper(found.text, found.off); this.letIn(); } return; }
     this.show(site, now);
     if (x && this.inList(x, site, found.text, found.off, now)) { this.letIn(); return; }
     if (s.kind === 'const') { this.decided(p.steps[n].site, now); return; }
     this.follow(site, now);
-    if (!this.stops.length) this.useParts(site, now, false);
+    if (!this.stops.length) this.useParts(s.kind === 'choice' ? s.test : site, now, false);
+    this.goDeeper(found.text, found.off);
+    this.empties();
     this.letIn();
+    this.twins(site, now);
+    if (!this.fell()) this.chosen();
+  }
+  /** The value is a text that was put together: "01:tea". In which part is the wrong letter? Then we go on there */
+  goDeeper(text, off) {
+    for (let k = 0; k < 6; k++) {
+      const last = this.stops[this.stops.length - 1], s0 = last && last.made && last.site ? this.s.get(last.site) : null, s = s0 && s0.from ? this.s.get(s0.from) : s0;
+      if (!s || !['math', 'text', 'call'].includes(s.kind) || !text) return;
+      const now = { e: last.event + 1, call: last.call }, found = this.deeper(s.id, text, off, now), length = this.stops.length;
+      if (!found || (found.site === s.id && found.place === undefined)) return;
+      if (found.place !== undefined) { const o = this.d.objectOf(this.raw(found.site, now) || 'u'), f = o && this.d.field(o, String(found.place), now.e); if (f) this.stops.push(...this.r.follow({ object: o.id, key: f.key, e: now.e })); } else this.follow(found.site, now);
+      if (found.note) { last.kind = 'setting'; last.why = found.note; for (const q of this.stops) q.made = q === last; return; }
+      if (this.stops.length === length) return;
+      last.made = false; text = found.text; off = found.off;
+    }
+  }
+  /** The variable was only set once. Is there a second one with the same name? Or does it get its value later? */
+  twins(site, now) {
+    const { p } = this, s = this.s.get(site), c = s.kind === 'name' ? p.owner(p.calls[now.call], s) : null, w = c && p.varAt(c, s.name, now.e), end = this.stops[this.stops.length - 1];
+    if (!w || w.i > 0 || !end || !end.made) return;
+    const put = o => { for (const q of this.stops) q.made = false; this.stops.push({ kind: 'setting', made: true, ...o }); };
+    const later = p.varAt(c, s.name, 1e15), y = later && later.event > now.e ? p.calls[p.callAt(later.event)] : null;
+    if (y && y.at < now.e && y.id !== now.call && y.woke && y.by >= 0) { const up = y.via >= 0 ? this.s.get(this.t.a[y.via]) : null; put({ why: `here ${y.fn === 'lambda' ? 'a function' : y.fn + '()'} starts, but nobody waits for it. ${s.name} gets its value later`, step: y.by, file: up ? this.s.pathOf(up) : p.steps[y.by].file, line: up ? up.line : p.steps[y.by].line }); return; }
+    for (const name of c.vars.keys()) if (name.startsWith(s.name + ' (line ')) { const v = p.varAt(c, name, now.e); if (v && v.i > 0) { const line = +/\d+/.exec(name.slice(s.name.length))[0]; put({ why: `this line makes a second ${s.name}. The first one never changes`, step: p.steps.findIndex(q => q.line === line && q.file === c.file), file: c.file, line }); return; } }
+  }
+  /** switch without break: the program went on into the next case */
+  fell() {
+    const { p, t } = this;
+    for (const stop of this.stops) {
+      if (!stop.made || !stop.site) continue;
+      for (let y = this.s.get(stop.site); this.lang.oddCheck && y && y.kind !== 'function'; y = this.s.get(y.up)) {      // if (door.locked = true)
+        const up = this.s.get(y.up), odd = y.kind === 'branch' && up && up.kind === 'if' ? this.lang.oddCheck(this.r, up.test) : null, at = odd ? p.lastAt(up.id, stop.event, stop.call, [OP.t]) : -1;
+        if (at < 0) continue;
+        for (const z of this.stops) z.made = false;
+        this.stops.push({ kind: 'setting', made: true, why: odd, step: p.stepOf[at], file: this.s.pathOf(up), line: up.line });
+        return true;
+      }
+      let q = this.s.get(stop.site);
+      while (q && !(q.kind === 'branch' && q.name === 'case') && q.kind !== 'function') q = this.s.get(q.up);
+      if (!q || q.kind !== 'branch') continue;
+      const e = p.lastAt(q.id, stop.event, stop.call, [OP.t]), begin = p.lastAt(q.up, stop.event, stop.call, [OP.s]);
+      if (e < 0) continue;
+      for (let i = e - 1; i > begin; i--) if (t.op[i] === OP.t && t.a[i] !== q.id && this.s.get(t.a[i]).up === q.up && p.callAt(i) === stop.call) {
+        const n = p.stepOf[e], from = n >= 0 ? p.steps[n] : null;
+        if (!from) return false;
+        for (const y of this.stops) y.made = false;
+        this.stops.push({ kind: 'setting', made: true, why: 'after this line there is no "break", so the program goes on into the next case', step: n, file: from.file, line: from.line });
+        return true;
+      }
+    }
+    return false;
+  }
+  /** return 'child': the word itself is right. A check decided that it was this one and not the other */
+  chosen() {
+    const { p, t } = this, last = this.stops[this.stops.length - 1], s = last && last.made && last.site ? this.s.get(last.site) : null, from = s && s.from ? this.s.get(s.from) : s;
+    if (!from || last.name === undefined) return;
+    if (from.kind === 'choice') {
+      const y = p.lastAt(from.test, last.event + 1, last.call, [OP.t]), q = y >= 0 ? this.s.get(from.parts[t.valueAt(y) === '1' ? 0 : 1]) : null;
+      if (q && q.kind === 'const') { last.made = false; this.useParts(from.test, { e: last.event, call: last.call }, false); if (!this.stops.some(z => z.made)) last.made = true; }
+      return;
+    }
+    if (from.kind !== 'const' || last.name !== 'return') return;
+    const line = this.s.statement(from.id), inside = [];
+    for (let q = line; q && q.kind !== 'function' && q.kind !== 'module'; q = this.s.get(q.up)) { const up = this.s.get(q.up); if (q.kind === 'branch' && up && up.kind === 'if') inside.push(up); }
+    // the check around it said yes. Or the last check before it said no, and its line would have given back something else
+    const fn = this.s.functionOf(line.id), others = this.s.list.filter(q => q && q.kind === 'if' && this.s.functionOf(q.id) === fn && !inside.includes(q)).map(q => ({ q, e: p.lastAt(q.id, last.event, last.call, [OP.t]) })).filter(z => z.e >= 0).sort((a, b) => b.e - a.e), check = inside.length ? { q: inside[0], e: p.lastAt(inside[0].id, last.event, last.call, [OP.t]) } : others[0];
+    if (!check || check.e < 0) return;
+    last.made = false;
+    this.stops.push({ kind: 'setting', made: true, why: `this check said ${t.valueAt(check.e) === '1' ? 'yes' : 'no'}, so it was ${this.d.text(last.val, last.event)}`, step: p.stepOf[check.e], file: this.s.pathOf(check.q), line: check.q.line });
+    for (const q of this.r.parts({ parts: [check.q.test], event: check.e, call: last.call })) this.further.push(...this.r.ofSite(q.site, q.event + 1, q.call));
+  }
+  /** let user = null; … user.name: another line gives it a value, but this line did not run before */
+  notYet(now) {
+    const { p } = this, last = this.stops[this.stops.length - 1], s = last && last.made && last.site ? this.s.get(last.site) : null;
+    if (!s || s.kind !== 'name' || !s.set || !/^[nU]$/.test(last.val || '') || !(s.empty || (s.from && this.s.get(s.from).kind === 'const'))) return;
+    const c = p.owner(p.calls[last.call], s), other = this.s.list.filter(q => q && q.kind === 'name' && q.set && q.name === s.name && q.id !== s.id && q.file === s.file && (q.scope === s.scope || q.scope === 'f') && !(q.from && this.s.get(q.from).kind === 'const' && /^[nU]$/.test(this.s.get(q.from).value)));
+    if (!c || !other.length || other.some(q => p.lastAt(q.id, now.e, -1, [OP.w]) >= 0)) return;
+    const q = other[0], f = this.s.functionOf(q.id), home = this.s.functionOf(f.up), plan = f.kind === 'function' && home && home.kind === 'function' ? p.calls.findLast(y => y.site === home.id && y.by >= 0 && y.at < now.e) : null;
+    last.made = false;
+    this.stops.push({ kind: 'setting', made: !plan, why: `${s.name} gets its value here, but this line did not run before`, step: -1, file: this.s.pathOf(q), line: q.line });
+    if (plan) { const up = plan.via >= 0 ? this.s.get(this.t.a[plan.via]) : null; this.stops.push({ kind: 'setting', made: true, why: `${plan.fn}() only makes a plan for later. The program does not wait for it`, step: plan.by, file: up ? this.s.pathOf(up) : p.steps[plan.by].file, line: up ? up.line : p.steps[plan.by].line }); }
   }
   printing(e, call) {                                          // the call of print() that this text comes from
     const { p, t } = this;
@@ -269,16 +363,35 @@ class Maker {
   piece(c, e, off, now) {
     const { p, t } = this, args = c.site.args.filter(a => a[0] === '' || a[0] === '*'), order = p.prints.filter(q => q > c.event && q <= e);
     let k = this.lang.pieceOf ? this.lang.pieceOf(order.length - 1, args.length) : 0, text = JSON.parse(t.valueAt(e));
+    const { squeeze } = this.lang;
+    if (squeeze) { off = squeeze(text.slice(0, off)).length; text = squeeze(text); }
     const star = args.findIndex(a => a[0] === '*');
     if (star >= 0 && k >= star) { const o = this.d.objectOf(this.raw(args[star][1], now) || 'u'); return o ? { site: args[star][1], text: '', off: 0, place: k - star } : null; }
     if (k >= args.length) k = args.length - 1;
-    let site = args[k] && args[k][1];
+    return this.deeper(this.lang.oneText ? c.site.id : args[k] && args[k][1], text, off, now, c.site);
+  }
+  deeper(site, text, off, now, all) {
     for (let deep = 0; site && deep < 6; deep++) {
-      const s = this.s.get(site);
-      if (s.kind !== 'text' && !(s.kind === 'math' && s.name === '+' && (this.raw(site, now) || '')[0] === 's') && !(s.kind === 'call' && /^(str|format|join|String|toString|valueOf|fixed|toFixed)$/.test(s.name)) && !(s.kind === 'math' && s.name === '%' && (this.raw(site, now) || '')[0] === 's')) break;
-      const parts = s.kind === 'call' ? [...(s.name === 'format' || s.name === 'str' || s.name === 'String' || s.name === 'valueOf' ? [] : [s.of]), ...s.args.map(a => a[1])] : s.name === '%' ? this.r.parts({ parts: [s.parts[1]], event: now.e, call: now.call }).map(q => q.site) : s.parts;
-      let from = 0, best = 0;                                  // the parts stand one after the other in the text
-      for (const q of parts || []) { const v = this.shown(q, now); if (v === null || v === '') continue; const i = text.indexOf(v, from); if (i < 0) { if (!best && this.s.get(q).kind !== 'const') best = q; continue; } if (i > off && best) break; best = q; if (i + v.length > off) { off = Math.max(0, off - i); text = v; break; } from = i + v.length; }
+      const s = this.s.get(site), whole = s === all, args = s.kind === 'call' ? s.args : [];       // console.log(a, b): one text for all parts
+      if (s.kind === 'call' && s.name === 'join' && !whole) {  // which thing of the list?
+        const list = [s.of, args[0] && args[0][1]].find(q => q && LISTS.has((this.d.objectOf(this.raw(q, now) || 'u') || {}).kind)), o = list && this.d.objectOf(this.raw(list, now));
+        let from = 0;
+        for (const f of o ? this.d.fields(o, now.e, 2000) : []) { const v = this.d.parse(this.p.raw(f.val)), w = this.lang.squeeze ? this.lang.squeeze(v.plain !== undefined ? v.plain : v.text) : v.plain !== undefined ? v.plain : v.text, i = text.indexOf(w, from); if (i < 0) break; if (i + w.length > off) return { site: list, text: w, off: Math.max(0, off - i), place: this.t.words[f.key] }; from = i + w.length; }
+      }
+      if (!whole && s.kind !== 'text' && !(s.kind === 'math' && s.name === '+' && (this.raw(site, now) || '')[0] === 's') && !(s.kind === 'call' && /^(str|format|join|String|toString|valueOf|fixed|toFixed)$/.test(s.name)) && !(s.kind === 'math' && s.name === '%' && (this.raw(site, now) || '')[0] === 's')) break;
+      const parts = whole ? args.map(a => a[1]) : s.kind === 'call' ? [...(s.name === 'format' || s.name === 'str' || s.name === 'String' || s.name === 'valueOf' ? [] : [s.of]), ...s.args.map(a => a[1])] : s.name === '%' ? this.r.parts({ parts: [s.parts[1]], event: now.e, call: now.call }).map(q => q.site) : s.parts;
+      let from = 0, best = 0, lost = 0;                        // the parts stand one after the other in the text. lost: a part that we cannot find there, for example an object
+      for (const q of parts || []) {
+        const v = this.shown(q, now);
+        if (v === null || v === '') continue;
+        const i = text.indexOf(v, from);
+        if (i < 0) { if (!lost && this.s.get(q).kind !== 'const') lost = q; continue; }
+        if (i > off) { if (lost || best) break; best = q; break; }
+        best = q; lost = 0;
+        if (i + v.length > off) { off = Math.max(0, off - i); text = v; break; }
+        from = i + v.length;
+      }
+      if (lost) { const y = this.d.objectOf(this.raw(lost, now) || 'u'); return y && this.lang.inText ? { site: lost, text: '', off: 0, note: this.lang.inText(this.text(lost), y) } : { site: lost, text, off }; }
       if (!best) break;
       site = best;
     }
@@ -288,7 +401,7 @@ class Maker {
   inList(x, site, text, off, now) {
     const { d, r } = this, all = this.lang.written ? this.lang.written(d, 'o' + x.id, now.e) : null, found = all && text ? all.leaves.find(q => q.to > off) || all.leaves[all.leaves.length - 1] : null, name = this.text(site);
     if (this.changedInLoop(x, now)) return true;
-    if (!found || (all.text !== text.trim() && !text.includes(all.text))) return false;
+    if (!found || !all.text || (all.text !== text.trim() && !text.includes(all.text))) return false;
     // the same list stands at two places: [[0] * 3] * 3
     for (let i = 0; i + 1 < found.path.length; i++) {
       const { object: o, key } = found.path[i], inner = d.objectOf(this.p.raw(this.p.fieldAt(o, key, now.e).val)), twin = d.fields(o, now.e, 200).find(f => f.key !== key && this.p.raw(f.val) === 'o' + inner.id);
@@ -296,8 +409,8 @@ class Maker {
     }
     const last = found.path[found.path.length - 1];
     this.card.bad.unshift({ name: short(name + found.path.map(q => r.nameOf(q.object, q.key)).join(''), 50), value: found.text });
-    const way = r.follow({ object: last.object.id, key: last.key, e: now.e });
-    if (!this.twoNames(x, name, way, now)) this.stops.push(...way);
+    const way = r.follow({ object: last.object.id, key: last.key, e: now.e }), leaf = d.parse(this.p.raw((this.p.fieldAt(last.object, last.key, now.e) || {}).val) || 'u');
+    if (!this.twoNames(x, name, way, now)) { this.stops.push(...way); if (leaf.plain !== undefined) this.goDeeper(this.lang.squeeze ? this.lang.squeeze(leaf.plain) : leaf.plain, Math.max(0, off - found.from - 1)); }
     return this.stops.length > 0;
   }
   // ordered = numbers; ordered.sort(): both names belong to the same list
@@ -317,8 +430,9 @@ class Maker {
     const box = p.objects.get(this.t.on[e]), f = box && p.fieldAt(box, this.t.key[e], e);
     if (!f || p.raw(f.val) !== 'o' + x.id || f.cause !== box.born) return false;
     const b = r.bornIn(box);
-    if (!b.site || b.site.kind !== 'call' || ![...p.objects.values()].some(q => q !== box && d.fields(q, b.event, 200).some(g => p.raw(g.val) === 'o' + x.id && g.event < box.born))) return false;
-    this.stops.push({ kind: 'setting', made: true, why: `${b.site.name}() made a new ${this.lang.boxName(box.kind)}, but what is inside was not copied: ${other} and ${name} are the same ${this.lang.boxName(x.kind)} since here`, step: p.stepOf[b.event], file: this.s.pathOf(b.site), line: b.site.line }, ...way.map(q => ({ ...q, made: false })));
+    const spread = b.site && b.site.kind === 'build' && (b.site.names || []).includes('...');
+    if (!b.site || !(b.site.kind === 'call' || spread) || ![...p.objects.values()].some(q => q !== box && d.fields(q, b.event, 200).some(g => p.raw(g.val) === 'o' + x.id && g.event < box.born))) return false;
+    this.stops.push({ kind: 'setting', made: true, why: `${spread ? 'this line' : b.site.name + '()'} made a new ${this.lang.boxName(box.kind)}, but what is inside was not copied: ${other} and ${name} are the same ${this.lang.boxName(x.kind)} since here`, step: p.stepOf[b.event], file: this.s.pathOf(b.site), line: b.site.line }, ...way.map(q => ({ ...q, made: false })));
     return true;
   }
   /** The wrong value only counts or was taken from a list, and then a check let it in: then the check is the interesting line */
@@ -346,7 +460,7 @@ class Maker {
         if (s.kind !== 'branch' || !up || seen.has(up.id + ':' + call)) continue;
         seen.add(up.id + ':' + call);
         const at = { file: this.s.pathOf(up), line: up.line }, loop = up.kind === 'if' ? null : p.loops.findLast(l => l.site === up.id && l.call === call && l.rounds[0] <= stop.step);
-        if (up.kind === 'if') { const t = p.lastAt(up.id, e, call, [OP.t]); if (t >= 0) out.push({ kind: 'decided', ...at, step: p.stepOf[t] }); } else if (loop) out.push({ kind: 'setting', why: `this loop ran ${loop.rounds.length} ${loop.rounds.length === 1 ? 'time' : 'times'}`, ...at, step: loop.rounds[0] });
+        if (up.kind === 'if') { const t = p.lastAt(up.id, e, call, [OP.t]); if (t >= 0) out.push({ kind: 'decided', ...at, step: p.stepOf[t] }); } else if (loop) out.push({ kind: 'setting', why: `this loop ran ${loop.late ? 'more than ' : ''}${loop.rounds.length} ${loop.rounds.length === 1 ? 'time' : 'times'}`, ...at, step: loop.rounds[0] });
       }
     }
     return out;
@@ -354,6 +468,13 @@ class Maker {
   /** for n in numbers: numbers.remove(n)   The loop then jumps over things */
   changedInLoop(x, now) {
     const { p, t } = this;
+    for (let i = 0; i < x.sizes.length; i += 3) {              // numbers.forEach(n => numbers.splice(…))
+      const e = x.sizes[i], why = x.sizes[i + 2], y = why >= 0 && why !== x.born && e < now.e ? p.calls[p.callAt(why)] : null, up = y && y.via >= 0 && !y.own_ ? this.s.get(t.a[y.via]) : null;
+      if (!up || !up.method || !/^(forEach|map|filter|reduce|some|every)$/.test(up.name) || this.r.valueOf(up.of, y.via, y.parent) !== 'o' + x.id) continue;
+      const q = this.s.get(t.a[why]);
+      this.stops.push({ kind: 'setting', made: true, why: `${this.text(up.of)} changes here, while ${up.name}() still goes through it. So it jumps over things`, step: p.stepOf[e], file: this.s.pathOf(q), line: q.line }, { kind: 'setting', made: false, why: `${up.name}() goes through the same list`, step: y.by, file: this.s.pathOf(up), line: up.line });
+      return true;
+    }
     for (const l of p.loops) {
       const s = this.s.get(l.site);
       if (s.kind !== 'for' || l.rounds.length < 1) continue;
@@ -369,7 +490,7 @@ class Maker {
     }
     return false;
   }
-  shown(site, now) { const raw = this.raw(site, now); if (raw === null) return null; const v = this.d.parse(raw); return v.plain !== undefined ? v.plain : v.kind === 'object' ? this.d.text(raw, now.e, '', 200) : v.text; }
+  shown(site, now) { const raw = this.raw(site, now); if (raw === null) return null; if (this.lang.squeeze) { const w = this.lang.written(this.d, raw, now.e); if (w) return w.text; } const v = this.d.parse(raw); return v.plain !== undefined ? v.plain : v.kind === 'object' ? this.d.text(raw, now.e, '', 200) : v.text; }
 
   // ---------------------------------------------------------------- the program did not end
 
@@ -378,6 +499,11 @@ class Maker {
     if (!quiet) { card.status = 'never_ends'; card.why = 'the program did not end'; }
     if (last < 0) return;
     card.stopped = this.spotOf(last);
+    if (!quiet && this.run.alive && p.open < 0) {              // no line of the program was running: something from outside keeps it alive
+      const by = [...new Set(this.run.alive.map(n => (/^Timeout|^Immediate/.test(n) ? 'a timer' : /Server/.test(n) ? 'a server that listens' : /Socket|TCP|HTTP|TLS/.test(n) ? 'an open connection' : /^FS/.test(n) ? 'a file that is watched' : /Process/.test(n) ? 'another program' : '')).filter(Boolean))];
+      card.status = 'still_waits'; card.why = `all lines are done, but the program does not end${by.length ? `: ${by.join(' and ')} keeps it alive` : ''}`;
+      return;
+    }
     const open = [];
     for (let c = p.steps[last].call; c >= 0; c = p.calls[c].parent) open.push(c);
     let best = null;
@@ -411,7 +537,7 @@ class Maker {
   }
   holds(l, last) { let c = this.p.steps[last].call, n = last; while (c !== l.call && c >= 0) { n = this.p.calls[c].by; c = this.p.calls[c].parent; } return n >= l.rounds[0]; }
   /** fact(n - 1) without an end: the line that calls, and how the arguments go on */
-  selfCalls(n) {
+  selfCalls(n) {                                               // the first call gave the first value: it can be the strange one
     const { p } = this, c = p.calls[p.steps[n].call], same = [];
     for (let x = c; x; x = p.calls[x.parent]) { if (!same.length || p.calls[same[0]].fn === x.fn) same.push(x.id); if (same.length > 40) break; }
     const seen = [];
@@ -419,6 +545,8 @@ class Maker {
     if (seen.length < 20 || new Set(seen).size > 6) return null;
     const x = p.calls[same[0]], from = p.calls[same.find(id => p.calls[id].parent >= 0)];
     for (const a of x.args.filter(q => q.name !== this.lang.self).slice(0, 2)) { const list = same.slice(0, 4).map(id => p.calls[id].args.find(q => q.name === a.name)).filter(Boolean).map(q => this.d.text(p.raw(q.val), q.event, a.name, 24)); this.card.bad.push({ name: a.name, value: list[0], note: list.length > 2 ? `before: ${list.slice(1).join(', ')}` : '' }); }
+    const start = p.calls[same.find(id => p.calls[id].parent < 0 || p.calls[p.calls[id].parent].fn !== x.fn)] || p.calls.find(q => q.fn === x.fn && q.parent >= 0 && p.calls[q.parent].fn !== x.fn);
+    for (const a of start ? start.args.filter(q => q.name !== this.lang.self) : []) this.further.push(...this.r.follow({ call: start.id, name: a.name, e: a.event }));
     return from.by >= 0 ? [{ kind: 'setting', why: `${x.fn}() calls itself here`, step: from.by, file: p.steps[from.by].file, line: from.via >= 0 ? this.s.get(this.t.a[from.via]).line : p.steps[from.by].line, made: true }] : null;
   }
 

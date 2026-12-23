@@ -1,0 +1,11 @@
+const m = new Map([[1, 'one'], ['1', 'text'], [{ k: 1 }, 'object'], [NaN, 'nan']]); m.set(1, 'uno').set('new', [1]).delete('1'); m.get('new').push(2);
+console.log(m, m.size, m.get(NaN), m.has('1'), [...m.keys()].length); m.forEach((v, k) => { if (typeof k === 'number') console.log(k, v); });
+const s = new Set('hello'); s.add('x').delete('h'); console.log(s, [...s].join(''), new Set([[1], [1]]).size);
+const w = new WeakMap(), key = {}; w.set(key, 1); console.log(w.get(key), w.has({}));
+const a = [5, 3, 9, 1]; a.sort((x, y) => x - y); a.reverse(); a.splice(1, 2, 'a', 'b', 'c'); a.unshift(0); a.length = 4; a[6] = 'far'; console.log(a, a.length, 5 in a);
+console.log(a.indexOf('b'), a.flatMap(x => [x, x]).length, [1, [2, [3]]].flat(Infinity), Array(3).fill(0), Array.from({ length: 3 }, (_, i) => i ** 2), [3, 1, 2].toString(), [, 1], [1, 2, 3].at(-1), [1, 2, 3, 4].findLast(x => x % 2));
+const buf = Buffer.from('hey'), t = new Uint8Array([1, 2, 300]), f = Float64Array.of(1.5, 2); t[0] = 9; console.log(buf, t, f, buf.toString('hex'), t.reduce((x, y) => x + y));
+const o = { b: 1, a: 2 }; Object.assign(o, { c: 3 }); delete o.b; Object.defineProperty(o, 'hid', { value: 1 }); console.log(o, o.hid, Object.entries(o), Object.freeze(o) === o, JSON.stringify({ o, d: new Date(0), u: undefined, n: [undefined, NaN] }));
+const big = Array.from({ length: 5000 }, (_, i) => i); big[4000] = -1; let sum = 0; for (const x of big) sum += x; console.log(sum, big.length); const table = {}; for (let i = 0; i < 1500; i++) table['k' + i] = i; table.k700 = 0; console.log(Object.values(table).reduce((x, y) => x + y));
+const nul = Object.create(null); nul.x = 1; console.log(nul); const proto = Object.create({ hi() { return 'hi ' + this.n; } }); proto.n = 1; console.log(proto.hi(), proto); const ring = { name: 'r' }; ring.me = ring; console.log(ring, structuredClone([1, { a: 1 }]));
+const words = 'the cat the dog'.split(' ').reduce((all, x) => ({ ...all, [x]: (all[x] || 0) + 1 }), {}); console.log(words, Object.fromEntries(Object.entries(words).filter(([, n]) => n > 1)));

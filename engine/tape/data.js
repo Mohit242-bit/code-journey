@@ -40,13 +40,14 @@ class Data {
     if (x.kind === 'error') { const m = this.fields(x, e, 1)[0], t = m ? this.parse(this.word(m.val)) : null; return `${x.type}(${t && t.plain ? quote(short(t.plain, 60)) : ''})`; }
     const own = !BOXED.has(x.kind), size = own ? 0 : this.size(x, e), [open, close] = own ? lang.object(x.type) : lang.brackets(x.kind, x.type);
     if (!own && !size) return lang.empty(x.kind, x.type);
+    if (own && deep > 0 && !x.order.length) return open + close;
     if (deep <= 0) return own ? `${open}…${close}` : `${open}${size === 1 ? '…' : `${size} things`}${close}`;
-    const list = this.fields(x, e, 12), out = [];
-    let long = open.length + close.length, left = own ? x.order.length > list.length : size > list.length;
+    const some = this.fields(x, e, 13), list = some.slice(0, 12), out = [];
+    let long = open.length + close.length, left = own ? some.length > 12 : size > list.length;
     for (const f of list) {
       const raw = this.word(f.val), name = own ? this.word(f.key) : x.kind === 'dict' ? this.word(f.key) : '', key = x.kind === 'dict' ? this.parse(name) : null;
-      const inner = this.value1(raw, e, own ? name : key ? key.plain || key.text : '', Math.max(12, most / 2), deep - 1);
-      const t = own ? lang.field(name, inner) : x.kind === 'dict' ? lang.entry(this.keyText(name, e), inner) : x.kind === 'set' ? this.keyText(this.word(f.key), e) : inner;
+      const inner = own && raw[0] === 'k' ? null : this.value1(raw, e, own ? name : key ? key.plain || key.text : '', Math.max(12, most / 2), deep - 1);
+      const t = inner === null ? `${name}()` : own ? lang.field(name, inner) : x.kind === 'dict' ? lang.entry(this.keyText(name, e), inner) : x.kind === 'set' ? this.keyText(this.word(f.key), e) : inner;
       if (out.length && long + t.length + 2 > most) { left = true; break; }
       out.push(t); long += t.length + 2;
     }
@@ -185,7 +186,8 @@ class Data {
       for (const f of this.fields(x, e, 40)) {
         const name = this.word(f.key), raw = this.word(f.val), o = this.objectOf(raw), at = { addr: placeOfField(x.id, f.key), size: 1, isNew: this.isNew(f.event, now) };
         if (o && o.kind === 'object') { t.links.push({ name, to: o.id, ...at }); queue.push({ object: o }); continue; }
-        if (raw === 'n' && twin.has(name)) { t.links.push({ name, to: 0, ...at }); continue; }
+        if (raw[0] === 'k') continue;
+        if ((raw === 'n' || raw === 'U') && twin.has(name)) { t.links.push({ name, to: 0, ...at }); continue; }
         if (o && BOXED.has(o.kind) && o.kind !== 'set') {      // a list of objects, for example the children of a tree
           const inner = this.fields(o, e, 24).filter(g => { const y = this.objectOf(this.word(g.val)); return y && y.kind === 'object'; });
           for (const g of inner) { t.links.push({ name: `${name}[${o.kind === 'dict' ? this.keyText(this.word(g.key), e) : this.word(g.key)}]`, to: this.objectOf(this.word(g.val)).id, addr: placeOfField(o.id, g.key), size: 1, isNew: this.isNew(g.event, now) }); queue.push({ object: this.objectOf(this.word(g.val)) }); }

@@ -1,0 +1,4 @@
+const fs = require('fs'), os = require('os'), path = require('path'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-js-')), f = path.join(dir, 'a.txt');
+fs.writeFileSync(f, 'one\ntwo\n'); fs.appendFileSync(f, 'three'); console.log(fs.readFileSync(f, 'utf8').split('\n'), fs.existsSync(f), fs.statSync(f).size);
+fs.readFile(f, 'utf8', (e, t) => { console.log(e, t.length); fs.promises.readFile(f + 'x').catch(x => console.log(x.code)).then(() => { fs.rmSync(dir, { recursive: true }); console.log(fs.existsSync(dir)); }); });
+const { Transform, pipeline, Readable } = require('stream'); pipeline(Readable.from(['a', 'b']), new Transform({ transform(c, _, done) { done(null, String(c).toUpperCase()); } }), async function* (s) { for await (const c of s) yield c + '.'; }, async s => { let t = ''; for await (const c of s) t += c; console.log(t); }, e => console.log('pipe', e));

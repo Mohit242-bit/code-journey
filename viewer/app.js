@@ -40,7 +40,7 @@
     S.file = f ? f.name : ''; S.opened = f ? [f.name] : []; S.files.set(S.file, { name: S.file, lines: info.text, counts: {}, look: lookOf(S.file), dark: comments(info.text, lookOf(S.file)) });
     drawTabs(); codeRows.set(info.text.length);
     if (info.card.stopped) codeRows.show(info.card.stopped.line - 1, true);
-    pathRows.set(0); $('rounds').replaceChildren(); $('say').textContent = info.language === 'python' ? 'The program was not started, because Python cannot read this file.' : 'The program was not started, because it could not be built.'; $('count').textContent = '';
+    pathRows.set(0); $('rounds').replaceChildren(); $('say').textContent = info.language ? `The program was not started, because ${{ python: 'Python', javascript: 'JavaScript', java: 'Java' }[info.language] || 'the computer'} cannot read this file.` : 'The program was not started, because it could not be built.'; $('count').textContent = '';
     $('data').replaceChildren(h('div', { class: 'frame' }, h('h3', {}, S.info.language ? 'What is wrong' : 'What the compiler says'), h('div', { class: 'printed' }, info.build || info.card.why || '')));
     $('output').replaceChildren();
   }
@@ -98,7 +98,7 @@
     if (note) note.forEach((t, k) => text.push(k ? ', ' : '', t.text, t.answer === undefined ? null : h('span', { class: t.answer ? 'yes' : 'no' }, `${t.text ? '  ' : ''}${t.answer ? 'yes' : 'no'}`)));
     const sign = is(c.stopped) && c.status !== 'ok' ? '✕ ' : is(c.born) ? '● ' : '';
     return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.look, f.dark.get(i))),
-      loop ? h('span', { class: 'pill' }, h('button', { 'aria-label': 'Round before', on: { click: e => { e.stopPropagation(); step(loop.back); } } }, '‹'), loop.done ? `${plural(loop.count, 'round')}, done` : `round ${number(loop.round + 1)}${loop.cut ? '' : ` of ${number(loop.count)}`}`, h('button', { 'aria-label': 'Next round', on: { click: e => { e.stopPropagation(); step(loop.next); } } }, '›')) : null,
+      loop ? h('span', { class: 'pill' }, h('button', { 'aria-label': 'Round before', on: { click: e => { e.stopPropagation(); step(loop.back); } } }, '‹'), loop.late ? (loop.done ? 'done' : 'a later round') : loop.done ? `${plural(loop.count, 'round')}, done` : `round ${number(loop.round + 1)}${loop.cut ? '' : ` of ${number(loop.count)}`}`, h('button', { 'aria-label': 'Next round', on: { click: e => { e.stopPropagation(); step(loop.next); } } }, '›')) : null,
       text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? 'it stopped here' : S.info.language ? 'here it cannot be read' : 'the compiler stops here') : 'look here first') : null);
   });
   const short = n => (n < 1000 ? n : n < 1e6 ? Math.floor(n / 100) / 10 + 'k' : Math.floor(n / 1e5) / 10 + 'M');

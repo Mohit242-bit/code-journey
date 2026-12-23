@@ -72,8 +72,8 @@ function drawRounds(box, t, round, act) {
   const after = rest > 0 ? h('tr', { class: 'end', on: { click: () => act.rounds(t.from + 40) } }, h('td', { colspan: t.columns.length + 1 }, `↓ ${number(rest)} more rounds`)) : t.ended ? h('tr', { class: round >= t.total ? 'end on' : 'end', on: { click: () => act.go(t.last) } }, h('td', { colspan: t.columns.length + 1 }, 'then the check is false, and the loop ends')) : null;
   const top = box.scrollTop, same = box.dataset.loop === `${t.id}:${t.from}`;
   box.dataset.loop = `${t.id}:${t.from}`;
-  box.replaceChildren(h('h2', {}, `Rounds of the loop in line ${t.line}`, h('small', { class: 'dim' }, plural(t.total, 'round'))), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'round'), t.columns.map(c => h('th', {}, cut(c, 34))))),
-    h('tbody', {}, before, t.rows.map((r, i) => h('tr', { class: r.k === round ? 'on' : '', on: { click: () => act.go(r.step) } }, h('td', { class: 'dim' }, r.k + 1), t.columns.map(c => cell(r.values[c], i ? t.rows[i - 1].values[c] : undefined, !i)))), after)));
+  box.replaceChildren(h('h2', {}, `Rounds of the loop in line ${t.line}`, h('small', { class: 'dim' }, t.late ? `the last ${number(t.total)}. It began before the part that was kept` : plural(t.total, 'round'))), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'round'), t.columns.map(c => h('th', {}, cut(c, 34))))),
+    h('tbody', {}, before, t.rows.map((r, i) => h('tr', { class: r.k === round ? 'on' : '', on: { click: () => act.go(r.step) } }, h('td', { class: 'dim' }, t.late ? '' : r.k + 1), t.columns.map(c => cell(r.values[c], i ? t.rows[i - 1].values[c] : undefined, !i)))), after)));
   if (same) box.scrollTop = top;
   const on = box.querySelector('.on');
   if (on && (on.offsetTop < box.scrollTop + 60 || on.offsetTop > box.scrollTop + box.clientHeight - 30)) box.scrollTop = on.offsetTop - box.clientHeight / 2;

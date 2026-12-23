@@ -16,8 +16,8 @@ function mostMemory() {
 }
 
 /** Is the process waiting for a key press? Linux tells us which system call it is in: "0 0x0" is read(standard input). */
-function waitsForInput(pid) {
-  try { return /^0 0x0 /.test(fs.readFileSync(`/proc/${pid}/syscall`, 'utf8')); } catch { return false; }
+function waitsForInput(pid, reads) {
+  try { const s = fs.readFileSync(`/proc/${pid}/syscall`, 'utf8'); return /^0 0x0 /.test(s) || (!!reads && /^(232|281|22) (0x\w+ ){3}0x(ffffffff){1,2}\b/.test(s) && fs.existsSync(reads)); } catch { return false; }       // Node.js sleeps without an end until something comes. It told us (run.reads) that it listens to the keyboard
 }
 
 /** In MB */
@@ -72,7 +72,7 @@ function run(o) {
     child.stderr.on('data', collect(err, true));
     if (child.stdin) { child.stdin.on('error', () => {}); if (o.stream) { o.stream.on('data', d => typed.push(d)); o.stream.pipe(child.stdin); } else if (o.input !== undefined) child.stdin.end(o.input); }
     const others = () => { for (const p of family(recording)) if (p !== child.pid) try { process.kill(p, 'SIGKILL'); } catch { /* it is gone */ } };
-    const stop = () => { stopping = true; child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
+    const stop = () => { stopping = true; if (o.watch) fs.writeFileSync(path.join(folder, 'stop'), ''); child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
 
     if (o.onStart) o.onStart(() => { if (!stopping) { byHand = true; if (asleep) waiting = true; else timedOut = true; stop(); } });
 
@@ -81,7 +81,7 @@ function run(o) {
     const clock = setInterval(() => {
       if (stopping) return;
       if (o.watch && usedMemory(child.pid) > most) { tooMuch = most; stop(); return; }
-      if (waitsForInput(child.pid)) { asleep += tick; if (!person && asleep >= 1000) { waiting = true; stop(); } return; }
+      if (waitsForInput(child.pid, o.watch && (person || o.input === undefined) ? path.join(folder, 'run.reads') : '')) { asleep += tick; if (!person && asleep >= 1000) { waiting = true; stop(); } return; }
       asleep = 0; busy += tick;
       if (Math.max(busy, person ? 0 : Date.now() - started) >= limit) { timedOut = true; stop(); }
     }, tick);

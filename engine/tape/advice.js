@@ -39,7 +39,43 @@ const PYTHON_SYNTAX = [
   [/invalid syntax|invalid/, 'Python does not understand this line. Look at the sign directly before this place, and at the end of the line before.'],
 ];
 
-const TABLES = { python: { MISTAKES: PYTHON, SYNTAX: PYTHON_SYNTAX } };
+// In JavaScript many different mistakes have the same name. So here the text of the message decides
+const JAVASCRIPT = [
+  ['TypeError', 'A text can look like a number, but it is still a text: "4" + 2 is "42". Functions for numbers do not work with it.', 'Where does the text come from? What a person types, and what stands in a file, is always a text. Number(text) makes a number.', /\.to(Fixed|Precision|Exponential) is not a function/],
+  ['Error', 'Node.js looks for this file from the folder of the file that asks for it, and it is not there.', 'Is the name spelled right (big and small letters too)? Does it need ../ to go one folder up? With import the end .js or .mjs must be written.', /^Cannot find module '[./]/],
+  ['Error', 'A package is code of other people. Node.js looks for it in the folder node_modules, and it is not there.', 'Is the name spelled right? Is it in package.json? Then "npm install" in the project folder brings it.', /^Cannot find (module|package) /],
+  ['SyntaxError', 'A file must say what it gives to others, and import can only take a name that is given.', 'Is the name spelled right? Is there "export" before it in the other file? A default export is taken without { }.', /does not provide an export|^Named export/],
+  ['TypeError', 'undefined means: "there is no value here". null means: "nothing, on purpose". Neither of them has anything inside, so you cannot take something out of it with a point.', 'Is the name after the point spelled right? Did a function forget its "return"? Is an "await" missing? If it may be empty: user?.name', /^Cannot read|^Cannot destructure/],
+  ['TypeError', 'undefined and null hold nothing, and you cannot put something into them.', 'The object must be made first: user.address = {}. Is the name before the point spelled right?', /^Cannot set prop/],
+  ['TypeError', 'Behind the name before the brackets there is no function. Maybe there is nothing at all.', 'Is the name spelled right (big and small letters)? Is it a field and not a function? Was it given away in the other file (module.exports, export)? map, filter and forEach belong to arrays only.', /is not a function/],
+  ['TypeError', 'A name that is made with const keeps its value for ever.', 'Must it change? Then make it with let.', /constant variable/],
+  ['TypeError', 'for … of and the three points ... go through arrays, texts, Maps and Sets. A normal object is not like this.', 'For an object: for (const [key, value] of Object.entries(it)). Is an "await" missing?', /not iterable|Spread syntax/],
+  ['TypeError', 'reduce() begins with the first thing in the array. In an empty array there is none.', 'Give it a first value: numbers.reduce((a, b) => a + b, 0).', /^Reduce of empty/],
+  ['TypeError', 'A class is a plan for objects. Only "new" makes one.', 'new Shop("Bio") and not Shop("Bio").', /without 'new'|is not a constructor/],
+  ['TypeError', 'JSON is only text, and it cannot say "the same object again".', 'Which field points back? Leave it out, or write down only its name or number.', /circular/],
+  ['TypeError', 'This kind of value cannot be used here.', 'What is really in it? console.log(typeof x, x) shows it.', /./],
+  ['ReferenceError', 'A name that is made with let, const or class can be used only after the line that makes it.', 'Move the line up, or call the function later.', /before initialization/],
+  ['ReferenceError', 'The class builds on another one. The other one must do its part first.', 'super(…) must be the first line in the constructor.', /super constructor/],
+  ['ReferenceError', 'JavaScript does not know this name at this place.', 'Is it spelled right? Names made with let and const are only known between the { } around them. Is a require or an import missing? A text needs quotes: "milk".', /./],
+  ['RangeError', 'Every call needs a piece of memory. A function that calls itself again and again uses it up.', 'A function that calls itself needs a check that ends it, and every call must come closer to that end.', /call stack/],
+  ['RangeError', 'The number is too small or too big for this.', 'Where does the number come from? Can it be negative?', /./],
+  ['SyntaxError', 'JSON is strict: names and texts stand in double quotes, there is no comma after the last thing, and an empty text is no JSON.', 'What exactly is in the text? Print it before you read it. Is it maybe undefined, or an object already?', /JSON/],
+];
+const JAVASCRIPT_SYNTAX = [
+  [/Unexpected end of input|missing \) after|Unexpected token '[)}\]]'|^Missing/, 'The brackets do not fit together. One is missing, or one is too much. Look also at the lines before.'],
+  [/Invalid or unexpected token/, 'A text begins with a quote, but its end is missing. Or there is a sign that JavaScript does not know, for example “ instead of ".'],
+  [/Unterminated/, 'Something begins here, but its end is missing.'],
+  [/has already been declared/, 'The same name is made two times with let or const. Take another name, or leave out the second let.'],
+  [/await is only valid/, 'await can only stand in a function with "async" before it.'],
+  [/import statement outside a module|Unexpected token 'export'/, 'There are two ways to load other files. For import and export the file must end with .mjs, or package.json needs: "type": "module".'],
+  [/does not provide an export/, 'The other file does not give this name away. Is it spelled right? Is "export" missing there? Without { } you get the "export default".'],
+  [/Illegal return/, 'return can only stand inside a function. Is there one } too much before?'],
+  [/Illegal (break|continue)/, 'break and continue can only stand inside a loop.'],
+  [/Invalid left-hand side/, 'On the left side of = there must be a name. Two values are compared with ===.'],
+  [/Unexpected|Invalid/, 'JavaScript does not understand this line. Look at the sign directly before this place, and at the end of the line before.'],
+];
+
+const TABLES = { python: { MISTAKES: PYTHON, SYNTAX: PYTHON_SYNTAX }, javascript: { MISTAKES: JAVASCRIPT, SYNTAX: JAVASCRIPT_SYNTAX, catches: 'Should this never happen? Then find out why it did. Can it happen? Then catch it: try { … } catch (error) { … }. After an "await" too.' } };
 
 function explain(card) {
   if (card.status === 'ok') return null;
@@ -47,7 +83,7 @@ function explain(card) {
   const t = TABLES[card.language] || {};
   if (card.status === 'build_failed') { const x = (t.SYNTAX || []).find(q => q[0].test(card.why)); return x ? { means: x[1], check: null } : null; }
   if (card.exception) {
-    const x = (t.MISTAKES || []).find(q => q[0] === card.exception);
+    const x = (t.MISTAKES || []).find(q => q[0] === card.exception && (!q[3] || q[3].test(card.message || '')));
     if (x) return { means: x[1], check: x[2] };
     return { means: 'An exception means: "I cannot go on here". The program leaves one function after the other until somebody catches it. Here nobody did, so it ended.', check: t.catches || 'Should this never happen? Then find out why it did. Can it happen? Then catch it: try: … except …:' };
   }

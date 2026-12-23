@@ -19,15 +19,16 @@ const plain = (cmd, args, cwd, env) => new Promise(ok => { const c = spawn(cmd, 
 
 /** Asks every question about (almost) every step. Returns what went wrong. */
 function askAll(view, most = 400) {
+  const strange = view.run.about.language === 'javascript' ? /\[object (?!Object\]|global)/ : /undefined|\[object/;       // in JavaScript undefined is a normal value
   const bad = [], info = view.ask('start'), n = info.steps, every = Math.max(1, Math.floor(n / most)), sentences = [];
-  const seen = v => { const t = JSON.stringify(v); if (/undefined|\[object|NaN(?!")|�/.test(t.replace(/"text":"(?:[^"\\]|\\.)*"/g, ''))) bad.push('strange text: ' + t.slice(0, 200)); return v; };
+  const seen = v => { const t = JSON.stringify(v); if (view.run.about.language !== 'javascript' && /undefined|\[object|NaN(?!")|�/.test(t.replace(/"text":"(?:[^"\\]|\\.)*"/g, ''))) bad.push('strange text: ' + t.slice(0, 200)); return v; };
   try {
     for (let i = 0; i < n; i += every) {
       const s = view.ask('step', { n: i });
       JSON.stringify(s);
       const say = s.say.map(p => (Array.isArray(p) ? p[1] : p)).join('');
       sentences.push(say);
-      if (!say.trim() || /undefined|\[object/.test(say)) bad.push(`step ${i}: "${say}"`);
+      if (!say.trim() || strange.test(say)) bad.push(`step ${i}: "${say}"`);
       if (i % (every * 7) === 0) for (const f of s.data.frames) for (const r of [...f.rows, ...f.arrays.flatMap(a => a.cells)].slice(0, 6)) { seen(view.ask('who', { addr: r.addr, size: 1, n: i })); view.ask('history', { addr: r.addr, size: 1, n: i }); }
     }
     for (let id = 0; id < Math.min(60, info.loops); id++) JSON.stringify(view.ask('rounds', { id }));

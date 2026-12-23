@@ -11,11 +11,12 @@ function stop(s, value) {
     case 'default': return `${what}${is} is the normal value of this parameter`;
     case 'new': return 'a new object is made here';
     case 'returned': return `${what}${is} was given back by ${s.fn}()`;
-    case 'nothing': return `${s.fn}() ends without "return", so it gives back None`;
-    case 'library_gave': return s.name && s.name !== 'return' ? `${what} became ${v} here, from ${s.lib}()` : `${v} was given back by ${s.lib}() here`;
+    case 'nothing': return `${s.fn}() ends without "return", so it gives back ${value}`;
+    case 'library_gave': return s.name && s.name !== 'return' ? `${what} became ${v} here, from ${s.lib}${s.field ? '' : '()'}` : `${s.field ? `${v} is the ${s.lib} here` : `${v} was given back by ${s.lib}() here`}`;
     case 'turned': return s.name && s.name !== 'return' ? `${what}${is} was made by ${s.lib}() here` : `${v} was made by ${s.lib}() here`;
     case 'library_called': return `${what}${is} was given by ${s.lib ? s.lib + '()' : 'a library'}`;
     case 'taken': return `${what}${is} was taken from ${s.from.length < 40 ? s.from : 'the list'} here`;
+    case 'missing': return s.why;
     case 'late': return `this function looks at ${s.name} when it is called. The loop is over by then, so ${s.name} is always ${v}`;
     case 'counts': return `${what}${is}: the loop counts here`;
     case 'put': return `${what}${is} was put in here`;

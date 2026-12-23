@@ -7,19 +7,19 @@
 //     a k object key value   object.key or object[key] was read
 //     w k value   a name got a value                 W k object     object.key = … was done here. The changes come next
 //     c k own object   a function will be called (own: 1 if it is a function of the project)
-//     t k 0|1     is it true?                        e call k outer / l call ok   a function starts / is over
+//     t k 0|1     is it true?                        e call k outer mark / l call ok   a function starts / is over
 //     p i value   the argument number i              q k value      return
 //     y k value / r call   a function falls asleep (yield) / goes on
 //     n object kind type / o object key value / d object key / z object length    a new thing, and changes of its content
 //     U           somebody changed the next thing, and we did not see who
 //     x number type text file line more   an exception appears       h k number   it is caught here       X number   nobody caught it
-//     Y number   it ended a thread
+//     Y number   it ended a thread                   C mark   a round of a loop. Functions that are made in it see the variables of this round
 //     P text / E text   printed, printed as an error      T n   thread n goes on      . code / !   the end / stopped by us      R   a long run: this part begins here
-//   A value: i5  f2.5  n (None)  T  F  s"text"  S(length) "beginning of a long text"  o7 (object 7)  m2 (own module)  k"function f"  r"other text"  b"bytes"  u (nothing any more)
+//   A value: i5  f2.5  n (None, null)  U (undefined)  T  F  s"text"  S(length) "beginning of a long text"  o7 (object 7)  m2 (own module)  k"function f"  r"other text"  b"bytes"  u (nothing any more)
 const fs = require('fs');
 const path = require('path');
 
-const OPS = 'svawWctelpqyrnodzxhXPETfFR.!NUY', OP = Object.fromEntries([...OPS].map((c, i) => [c, i]));
+const OPS = 'svawWctelpqyrnodzxhXPETfFR.!NUYC', OP = Object.fromEntries([...OPS].map((c, i) => [c, i]));
 const STATEMENTS = new Set(['line', 'if', 'while', 'for', 'try', 'except', 'match', 'branch', 'function', 'class', 'module', 'import']);
 
 class Sites {

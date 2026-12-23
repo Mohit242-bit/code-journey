@@ -1,0 +1,10 @@
+const p = new Proxy({ a: 1 }, { get: (t, k) => (k in t ? t[k] : `no ${String(k)}`), set(t, k, v) { t[k] = v * 2; return true; }, has: () => true }); p.b = 5; console.log(p.a, p.b, p.zzz, 'q' in p);
+const tag = (parts, ...values) => parts.raw.map((x, i) => x + (values[i] ?? '')).join('|'); console.log(tag`a${1}b\n${2}c`, String.raw`\d${3}`);
+const sym = Symbol('mine'), o = { [sym]: 1, [Symbol.toPrimitive]: h => (h === 'number' ? 42 : 'prim'), get now() { return this[sym]++; } }; console.log(+o, `${o}`, o.now, o.now, o[sym], sym.toString(), sym.description);
+console.log(Reflect.ownKeys(o).length, Function.prototype.call.call(function () { return this.x; }, { x: 5 }), (function () { return this.x; }).bind({ x: 6 })(), Math.max.apply(null, [1, 2]));
+const f = new Function('a', 'b', 'return a + b'); console.log(f(1, 2), eval('1 + 1'), (0, eval)('typeof module')); var x9 = 9; console.log(eval('x9 + 1'));
+let calls = 0; const lazy = { get v() { calls++; Object.defineProperty(this, 'v', { value: 'done' }); return 'first'; } }; console.log(lazy.v, lazy.v, calls);
+console.log(new Intl.NumberFormat('en').format(1234567.891), 'ä'.localeCompare('z', 'de'), [...'a😀b'].length, '😀'.length, 'abc'.replace(/b/, m => m.toUpperCase()), 'x-y-z'.split('-', 2), 'a1b22'.match(/\d+/g), [...'k1v2'.matchAll(/([a-z])(\d)/g)].map(([, k, v]) => k + v), 'Abc'.padEnd(5, '.') + '|');
+const { groups: { year } } = /(?<year>\d{4})/.exec('in 2024'); console.log(year); const date = new Date(Date.UTC(2024, 1, 29)); date.setUTCFullYear(2025); console.log(date.toISOString(), date > new Date(0));
+Array.prototype.last = function () { return this[this.length - 1]; }; console.log([1, 2].last()); delete Array.prototype.last; Number.prototype.twice = function () { return this * 2; }; console.log((4).twice()); 
+const EventEmitter = require('events'); class Bus extends EventEmitter {} const bus = new Bus(); bus.on('hi', function (n) { console.log('hi', n, this === bus); }); bus.once('hi', () => console.log('once')); console.log(bus.emit('hi', 1), bus.emit('hi', 2), bus.emit('no'));

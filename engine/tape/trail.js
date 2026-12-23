@@ -3,10 +3,13 @@
 // Every step back uses what the diary says. If the diary does not say it, the trail ends, and we say so.
 const { OP, STATEMENTS } = require('./read');
 const { placeFrom, LISTS } = require('./data');
+const { nameOf } = require('./play');
 
-const PUTS = new Set(['append', 'appendleft', 'add', 'insert', 'put', 'put_nowait', 'heappush', 'setdefault', 'push', 'unshift', 'set', 'offer', 'addFirst', 'addLast', 'offerFirst', 'offerLast', 'putIfAbsent', 'extend', 'update', 'replace', 'setattr']);
+const PUTS = new Set(['append', 'appendleft', 'add', 'insert', 'put', 'put_nowait', 'heappush', 'setdefault', 'push', 'unshift', 'set', 'offer', 'addFirst', 'addLast', 'offerFirst', 'offerLast', 'putIfAbsent', 'extend', 'update', 'replace', 'setattr', 'splice', 'fill', 'assign']);
 // These only give their input in another form. If the result is wrong, the input was wrong: we go on to the input
-const TURNS = /^(int|float|str|list|tuple|dict|set|sorted|reversed|split|rsplit|splitlines|partition|rpartition|strip|lstrip|rstrip|lower|upper|title|capitalize|casefold|encode|decode|copy|deepcopy|loads|strptime|fromisoformat|Decimal|Fraction|Number|parseInt|parseFloat|String|trim|toLowerCase|toUpperCase|slice|parse|toString|valueOf|intValue|doubleValue|toList|round)$/;
+const TURNS = /^(int|float|str|list|tuple|dict|set|sorted|reversed|split|rsplit|splitlines|partition|rpartition|strip|lstrip|rstrip|lower|upper|title|capitalize|casefold|encode|decode|copy|deepcopy|loads|strptime|fromisoformat|Decimal|Fraction|Number|parseInt|parseFloat|String|trim|toLowerCase|toUpperCase|slice|parse|toString|valueOf|intValue|doubleValue|toList|round|floor|ceil|trunc|abs|toFixed|toPrecision|padStart|padEnd|trimStart|trimEnd|from|entries|values|keys|concat|flat|toSorted|toReversed|structuredClone|stringify|toISOString|toJSON|toLocaleString|toLocaleDateString|toDateString)$/;
+const BY_VALUE = /^(loads|parse|stringify|deepcopy|strptime|fromisoformat|valueOf|parseInt|parseFloat|from|entries|values|keys|round|floor|ceil|trunc|abs|copy)$/;      // JSON.parse(text), Math.round(x): the input is between the brackets
+const CALLS_BACK = /^(map|forEach|filter|find|findIndex|findLast|findLastIndex|some|every|flatMap|from)$/;
 const MOST = 60;
 
 class Trail {
@@ -27,6 +30,8 @@ class Trail {
       if (seen.has(id)) break;
       seen.add(id);
       now = now.object !== undefined ? this.field(now, out) : this.variable(now, out);
+      const [a, b] = out.slice(-2);
+      if (b && a.again && b.again && a.site === b.site) out.splice(-2, 1);       // the same line in every round of a loop: only the first round is interesting
     }
     return out;
   }
@@ -40,18 +45,20 @@ class Trail {
     if (!w) return null;
     const op = t.op[w.event], raw = p.raw(w.val);
     if (op === OP.p) return this.argument(c, name, w, out);
+    const date = w.site === -1 && raw[0] === 'r' ? this.changedDate(w.event, raw) : null;
+    if (date) { this.add(out, { ...date, val: raw, made: true }); return null; }
     if (w.site === -1) { this.add(out, { kind: 'unseen', event: w.event, name, val: raw, made: true, lost: true }); return null; }
     if (op === OP.N) { this.add(out, { kind: 'long_ago', event: w.event, name, val: raw, made: true, step: -1, line: c.line, file: c.file }); return null; }
     const s = this.s.get(w.site);
     if (!s) return null;
     if (s.module !== undefined) {                              // from shop import price
-      const m = this.moduleOf(s.module), x = m && p.calls[m.call];
+      const m = this.moduleOf(s.module, s), x = m && p.calls[m.call];
       this.add(out, { kind: 'made', event: w.event, call, site: s.id, name, val: raw, made: !x });
-      return x && x.vars.has(s.what) ? { call: x.id, name: s.what, e: w.event } : null;
+      return x && x.vars.has(s.what) && p.raw((p.varAt(x, s.what, w.event) || { val: -1 }).val) === raw ? { call: x.id, name: s.what, e: w.event } : null;
     }
     return this.assigned(s, w.event, call, name, raw, out);
   }
-  moduleOf(name) { for (const [f, id] of this.p.modules) { const x = this.s.files[f]; if (x && x.path.replace(/(\/__init__)?\.py$/, '').endsWith('/' + name.replace(/^\.+/, '').replace(/\./g, '/'))) return { call: id }; } return null; }
+  moduleOf(name, s) { const { lang } = this.d; for (const [f, id] of this.p.modules) { const x = this.s.files[f]; if (x && lang.isModule ? lang.isModule(x.path, name, this.s.pathOf(s)) : x && x.path.replace(/(\/__init__)?\.py$/, '').endsWith('/' + name.replace(/^\.+/, '').replace(/\./g, '/'))) return { call: id }; } return null; }
 
   // name = …, a.b = …, a[i] = …, for name in …
   assigned(s, event, call, name, raw, out) {
@@ -59,6 +66,7 @@ class Trail {
     if (s.each) return this.fromLoop(s, event, call, name, raw, out);
     const stop = this.add(out, { kind: 'copied', event, call, site: s.id, name, val: raw });
     if (s.nth !== undefined) return this.nth(s.from, s.nth, event, call, raw, stop);
+    if (s.path) return this.path(this.valueOf(s.from, event, call), s.path, event, raw, stop) || (stop.kind = 'made', stop.made = true, stop.parts = [s.from], null);
     return this.source(s.from, event, call, out, stop);
   }
   // a, b = something: take part number n of it
@@ -68,31 +76,71 @@ class Trail {
     stop.kind = 'made'; stop.made = true; stop.parts = [from]; this.nameLibrary(stop, from, event, call);
     return null;
   }
+  // const { a: { b } } = something: go to something.a.b
+  path(whole, path, event, raw, stop) {
+    let x = whole && this.d.objectOf(whole), f = null;
+    for (const [i, name] of path.entries()) {
+      f = x && name !== null ? this.d.field(x, String(name), event) : null;
+      if (!f || i === path.length - 1) break;
+      x = this.d.objectOf(this.p.raw(f.val));
+    }
+    if (f && this.p.raw(f.val) === raw) { if (stop) stop.made = false; return { object: x.id, key: f.key, e: event }; }
+    if (stop && x && !f) { stop.normal = String(path[path.length - 1]); }
+    return null;
+  }
   nameLibrary(stop, from, event, call) { const s = this.s.get(from); if (s.kind === 'call') { stop.kind = 'library_gave'; stop.lib = s.name; stop.parts = s.args.map(a => a[1]); } void event; void call; }
 
   // The function got it as an argument: where was it called?
   argument(c, name, w, out) {
-    const { p, t } = this, raw = p.raw(w.val), site = this.s.get(c.site), params = site.params || [], up = c.via >= 0 ? this.s.get(t.a[c.via]) : null, k = params.findIndex(x => x.replace(/^\*+/, '') === name);
+    const { p, t } = this, raw = p.raw(w.val), site = this.s.get(c.site), params = site.params || [], up = c.via >= 0 ? this.s.get(t.a[c.via]) : null, k = params.findIndex(x => nameOf(x) === name);
     const stop = this.add(out, { kind: 'given', event: w.event, call: c.parent, site: up ? up.id : 0, fn: c.fn, name, val: raw, step: c.by, file: c.by >= 0 ? p.steps[c.by].file : c.file, line: up ? up.line : c.by >= 0 ? p.steps[c.by].line : c.line });
+    if (up && !c.own_ && up.args) { const next = this.calledBack(c, up, site, k, raw, out, stop); if (next !== undefined) return next; }
     if (!up || !c.own_) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(a => a[1])].filter(Boolean); return null; }
     const from = this.argumentOf(c, up, params, k);
-    if (from === 'self') { if (!up.method || /(^|\.)__init__$/.test(c.fn)) { stop.kind = 'new'; stop.made = true; return null; } return this.source(this.s.get(up.of).id, c.at, c.parent, out, {}); }
+    if (from === 'default' && raw === 'U' && !(site.normal && site.normal[k])) { stop.kind = 'missing'; stop.why = `${c.fn}() is called without ${name} here, so ${name} is undefined`; stop.made = true; return null; }       // JavaScript does not mind
+    if (from === 'self') { if (!up.method || this.d.lang.maker.test(c.fn)) { stop.kind = 'new'; stop.made = true; return null; } return this.source(this.s.get(up.of).id, c.at, c.parent, out, {}); }
     if (from === 'default') { stop.kind = 'default'; stop.made = true; stop.file = c.file; stop.line = c.line; return null; }
     if (!from) { stop.made = true; return null; }
+    if (site.ways && site.ways[k]) return this.path(this.valueOf(from, c.at, c.parent), site.ways[k], w.event, raw, null) || (stop.made = true, stop.parts = [from], null);
     return this.source(from, c.at, c.parent, out, stop, true);
   }
   /** Which argument of the call fills parameter number k? The number of its place, 'self', 'default', or 0 if we do not know. */
   argumentOf(c, up, params, k) {
-    const name = params[k], site = this.s.get(c.site), bound = !!site.class_ && !/^(cls)$/.test(params[0]) ? this.isBound(c, up, params) : params[0] === 'cls';
-    if (k < 0 || name[0] === '*') return 0;
+    const name = params[k], site = this.s.get(c.site), bound = params[0] === 'this' ? true : !!site.class_ && this.d.lang.self !== 'this' && !/^(cls)$/.test(params[0]) ? this.isBound(c, up, params) : params[0] === 'cls';
+    if (k < 0 || /^(\*|\.\.\.)/.test(name)) return 0;
     if (bound && k === 0) return 'self';
     const word = up.args.find(a => a[0] === name);
     if (word) return word[1];
-    const plain = up.args.filter(a => a[0] === '' || a[0] === '*'), i = k - (bound ? 1 : 0), star = plain.findIndex(a => a[0] === '*');
+    const plain = up.args.filter(a => a[0] === '' || a[0] === '*'), i = site.places ? site.places[k] : k - (bound ? 1 : 0), star = plain.findIndex(a => a[0] === '*');
     if (star >= 0 && star <= i) return 0;
     if (i < plain.length) return plain[i][1];
     return up.args.some(a => a[0] === '**' || a[0] === '*') ? 0 : 'default';
   }
+  /** A library function called ours: list.map(f), list.reduce(f, 0), f.call(obj, x). Where does the argument come from? undefined: we do not know */
+  calledBack(c, up, site, k, raw, out, stop) {
+    const { p, d } = this, e = c.at, call = c.parent, bound = (site.params || [])[0] === 'this' ? 1 : 0, i = site.places ? site.places[k] : k - bound, way = site.ways && site.ways[k];
+    const go = (o, key) => { const f = o && d.field(o, String(key), e); if (!f) return undefined; if (way) return this.path(p.raw(f.val), way, e, raw, null) || undefined; return p.raw(f.val) === raw ? { object: o.id, key: f.key, e } : undefined; };
+    if (up.name === 'call' && up.method) { const a = up.args[bound ? k : k + 1]; if (a && a[0] === '') { stop.fn = c.fn; return this.source(a[1], e, call, out, stop, true); } return undefined; }
+    if (i < 0 || !up.args.length) return undefined;
+    const from = up.name === 'from' ? up.args[0][1] : up.method ? up.of : 0, list = from ? d.objectOf(this.valueOf(from, e, call) || 'u') : null, round = (p.vias.get(c.via) || []).indexOf(c.id);
+    if (!list) return undefined;
+    stop.kind = 'taken'; stop.from = this.s.text(this.s.get(from));
+    if (CALLS_BACK.test(up.name)) {
+      if (list.kind === 'dict') return go(list, this.t.words[(d.fields(list, e, round + 1)[round] || {}).key]);
+      if (i === 0) return go(list, /Last/.test(up.name) ? d.size(list, e) - 1 - round : round) || this.sameIn(list, e, raw, way);
+      if (i === 1) { stop.kind = 'counts'; stop.made = true; return null; }
+    }
+    if (/^reduce(Right)?$/.test(up.name)) {
+      const start = up.args[1], before = round > 0 ? p.calls[p.vias.get(c.via)[round - 1]] : null;
+      if (i === 0 && before) { stop.kind = 'copied'; return this.returned(before, out, stop); }
+      if (i === 0 && start) return this.source(start[1], e, call, out, stop, true);
+      if (i < 2) { const at = i === 0 ? 0 : start ? round : round + 1; return go(list, /Right/.test(up.name) ? d.size(list, e) - 1 - at : at); }
+    }
+    if (/^(sort|toSorted)$/.test(up.name)) return this.sameIn(list, e, raw, way);
+    stop.kind = 'library_called'; stop.lib = up.name;
+    return undefined;
+  }
+  sameIn(list, e, raw, way) { if (way) return undefined; const all = this.d.fields(list, e, 2000).filter(f => this.p.raw(f.val) === raw); return all.length === 1 ? { object: list.id, key: all[0].key, e } : undefined; }
   isBound(c, up, params) { const given = up.args.filter(a => a[0] === '').length; return !(up.method && given === params.length && /^[A-Z]/.test(this.s.text(this.s.get(up.of)))); }      // Shop.add(shop, 3) is not bound, shop.add(3) is
 
   // ---------------------------------------------------------------- a field of an object, a place in a list, a key of a dictionary
@@ -122,6 +170,8 @@ class Trail {
     }
     // Was the value somewhere else in the same list before? Then it was only moved.
     const before = LISTS.has(x.kind) ? this.d.fields(x, w.cause, 2000).filter(f => p.raw(f.val) === raw) : [];
+    const odd = before.length && this.d.lang.moved ? this.d.lang.moved(this, s, x, w) : null;
+    if (odd) { stop.kind = 'setting'; stop.why = odd; stop.made = true; return null; }
     if (before.length === 1) { stop.kind = 'moved'; return { object: x.id, key: before[0].key, e: w.cause }; }
     stop.made = true; stop.parts = s.args.map(a => a[1]);
     return null;
@@ -134,13 +184,19 @@ class Trail {
     const call = b.call, k = this.t.words[key];
     if (s.kind === 'build') {
       let from = 0;
-      if (s.keys) { s.keys.forEach((q, i) => { if (q && this.valueOf(q, b.event, call) === k) from = s.parts[i]; }); } else if (s.name !== 'set' && !s.parts.includes(0)) from = s.parts[+k];
+      if (s.names) { const f = this.partOfObject(s, k, b, call, raw); if (f && f.object) { this.add(out, { ...base, kind: 'copied', call, site: s.id, event: b.event }); return f; } from = f; } else if (s.spread) { const f = this.partOfList(s, +k, b, call, raw); if (f && f.object) { this.add(out, { ...base, kind: 'copied', call, site: s.id, event: b.event }); return f; } from = f; } else if (s.keys) { s.keys.forEach((q, i) => { if (q && this.valueOf(q, b.event, call) === k) from = s.parts[i]; }); } else if (s.name !== 'set' && !s.parts.includes(0)) from = s.parts[+k];
       if (from && soft) return this.source(from, b.event, call, out, out[out.length - 1] || {});
       const stop = this.add(out, { ...base, kind: 'copied', call, site: from || s.id, event: b.event, made: !from });       // the line of this one thing, if the list has many lines
       if (from) return this.source(from, b.event, call, out, stop, true);
       stop.kind = 'made'; return null;
     }
     if (s.kind === 'call') {
+      const mine = LISTS.has(x.kind) && /^(map|from)$/.test(s.name) ? this.p.vias.get(p.lastAt(s.id, b.event, call, [OP.c])) : null, one = mine && this.d.size(x, b.event) === mine.length ? p.calls[mine[+k]] : null;
+      const odd = this.d.lang.born ? this.d.lang.born(this, s, k) : null;
+      if (odd) { this.add(out, { ...base, name: '', kind: 'setting', why: odd, made: true, call, site: s.id, event: b.event }); return null; }
+      const lib = LISTS.has(x.kind) && s.name === 'map' && s.method && !mine && s.args[0] ? this.d.objectOf(this.valueOf(s.of, b.event, call) || 'u') : null, f0 = lib && this.d.field(lib, k, b.event);      // words.map(Number)
+      if (f0 && this.d.size(lib, b.event) === this.d.size(x, b.event)) { this.add(out, { ...base, name: '', kind: 'turned', lib: this.s.text(this.s.get(s.args[0][1])).slice(0, 30), call, site: s.id, event: b.event }); return { object: lib.id, key: f0.key, e: b.event }; }
+      if (one && one.back && p.raw(one.back.val) === raw) return this.returned(one, out, this.add(out, { ...base, name: '', kind: 'copied', call, site: s.id, event: b.event }));
       const order = x.kind === 'object' ? x.order.indexOf(key) : -1, named = s.args.find(a => a[0] === k), a = named ? named[1] : order >= 0 && s.args[order] && s.args[order][0] === '' ? s.args[order][1] : 0;
       const stop = this.add(out, { ...base, name: '', kind: 'library_gave', lib: s.name, call, site: s.id, event: b.event, made: true, parts: s.args.map(q => q[1]) });
       if (a && this.valueOf(a, b.event, call) === raw) { stop.kind = 'given'; stop.fn = s.name; stop.made = false; return this.source(a, b.event, call, out, stop, true); }
@@ -152,6 +208,28 @@ class Trail {
     if (from) return this.source(from.site, from.event + 1, call, out, this.add(out, { ...base, kind: 'copied', call, site: s.id, event: b.event }));
     this.add(out, { ...base, kind: 'made', call, site: s.id, event: b.event, made: true, parts: s.kind === 'comp' ? s.lists.map(l => l[0]) : s.parts ? s.parts.filter(Boolean) : undefined });
     return null;
+  }
+  // { a: 1, b, ...other }: which part gave the field k? The last one wins
+  partOfObject(s, k, b, call, raw) {
+    for (let i = s.names.length - 1; i >= 0; i--) {
+      const name = s.names[i], part = s.parts[i];
+      if (name === '...') { const o = this.d.objectOf(this.valueOf(part, b.event, call) || 'u'), f = o && this.d.field(o, k, b.event); if (f && this.p.raw(f.val) === raw) return { object: o.id, key: f.key, e: b.event }; continue; }
+      if (name === k || (name === null && s.keys[i] && this.d.keyText(this.valueOf(s.keys[i], b.event, call) || 'u', b.event).replace(/^"|"$/g, '') === k)) return part;
+    }
+    return 0;
+  }
+  // [a, ...list, b]
+  partOfList(s, k, b, call, raw) {
+    let at = 0, n = 0;
+    for (const part of s.parts) {
+      if (part) { if (at === k) return part; at++; continue; }
+      const o = this.d.objectOf(this.valueOf(s.spread[n++], b.event, call) || 'u');
+      if (!o || !LISTS.has(o.kind)) return 0;
+      const size = this.d.size(o, b.event), f = k < at + size ? this.d.field(o, String(k - at), b.event) : null;
+      if (f) return this.p.raw(f.val) === raw ? { object: o.id, key: f.key, e: b.event } : 0;
+      at += size;
+    }
+    return 0;
   }
   // [f(x) for x in list]: thing number k was calculated in round number k
   partOfComp(x, k, raw, b, s) {
@@ -169,7 +247,7 @@ class Trail {
   // text.split(","), int(text): where does the text come from?
   turned(s, stop, out) {
     if (!TURNS.test(s.name)) return null;
-    const input = s.method && !/^(loads|parse|deepcopy|strptime|fromisoformat|valueOf|parseInt)$/.test(s.name) ? s.of : s.args[0] && s.args[0][1], q = input && this.s.get(input), length = out.length;
+    const input = s.method && !(BY_VALUE.test(s.name) && s.args.length) ? s.of : s.args[0] && s.args[0][1], q = input && this.s.get(input), length = out.length;
     if (!q || q.kind === 'const') return null;
     const kind = stop.kind, next = this.source(input, stop.event + 1, stop.call, out, { kind: 'copied' }, true);
     if (next || out.length > length) { stop.kind = 'turned'; stop.made = false; return next; }
@@ -179,7 +257,8 @@ class Trail {
   /** Which place in the source text made this object? */
   bornIn(x) {
     if (x.from) return x.from;
-    const { p, t } = this, raw = 'o' + x.id, step = p.stepOf[x.born], call = p.callAt(x.born);
+    const { p, t } = this, raw = 'o' + x.id, step = p.stepOf[x.born], call = p.callAt(x.born), maker = p.calls[call];
+    if (maker && maker.via >= 0 && this.d.lang.maker.test(maker.fn) && maker.args[0] && p.raw(maker.args[0].val) === raw && maker.args[0].event < x.born + 400) return x.from = { site: this.s.get(t.a[maker.via]), event: maker.via, call: maker.parent, own: true };
     // name, *rest = line.split(): rest is made by Python itself, and the first thing that we see is the name that gets it
     for (let e = x.born; e < p.n && e < x.born + 200 && p.stepOf[e] <= step; e++) if (t.op[e] === OP.v && p.raw(t.val[e]) === raw) break; else if (t.op[e] === OP.w && p.raw(t.val[e]) === raw) return x.from = { site: null, put: this.s.get(t.a[e]), event: e, call, own: false };
     for (let e = x.born; e < p.n && e < x.born + 4000 && p.stepOf[e] <= step + 1; e++) if ((t.op[e] === OP.v || t.op[e] === OP.q || t.op[e] === OP.a) && p.raw(t.val[e]) === raw) { const s = this.s.get(t.a[e]); return x.from = { site: s && (s.kind === 'build' || s.kind === 'call' || s.kind === 'comp' || s.kind === 'math' || s.kind === 'item') ? s : null, event: e, call, own: !!s && s.kind === 'build' }; }
@@ -198,7 +277,12 @@ class Trail {
       const y = this.d.objectOf(p.raw(f.val)), g = y && this.d.field(y, String(n < 0 ? this.d.size(y, event) + n : n), event);
       return g && p.raw(g.val) === raw ? { object: y.id, key: g.key, e: event } : null;
     };
-    if (list && round !== undefined) { const x = inside(list, round, s.nth); if (x) return x; }
+    if (list && round !== undefined) {
+      const x = inside(list, round, s.nth), f = !x && s.path && LISTS.has(list.kind) ? this.d.field(list, String(round), event) : null, way = f && this.path(p.raw(f.val), s.path, event, raw, null);
+      if (x || way) return x || way;
+      const g = list.kind === 'dict' && s.nth === 1 ? this.d.fields(list, event, round + 1)[round] : null;       // for (const [key, value] of map)
+      if (g && p.raw(g.val) === raw) return { object: list.id, key: g.key, e: event };
+    }
     const it = this.s.get(s.from);
     if (it.kind === 'call' && round !== undefined) {
       const arg = i => { const a = it.args[i]; return a ? this.d.objectOf(this.valueOf(a[1], event, call) || 'u') : null; };
@@ -206,8 +290,8 @@ class Trail {
       if (it.name === 'enumerate') { if (s.nth === 0) { stop.kind = 'counts'; stop.made = true; return null; } const x = s.nth === 1 && inside(arg(0), round); if (x) return x; }
       if (it.name === 'zip') { const x = inside(arg(s.nth), round); if (x) return x; }
       if (it.name === 'reversed') { const o = arg(0), x = o && inside(o, this.d.size(o, event) - 1 - round, s.nth); if (x) return x; }
-      if (it.name === 'items' || it.name === 'values') {
-        const o = this.d.objectOf(this.valueOf(it.of, event, call) || 'u'), f = o && o.kind === 'dict' ? this.d.fields(o, event, round + 1)[round] : null;
+      if (it.name === 'items' || it.name === 'values' || it.name === 'entries') {
+        const o = this.d.objectOf(this.valueOf(it.method && !it.args.length ? it.of : it.args[0] ? it.args[0][1] : 0, event, call) || 'u'), f = o && !LISTS.has(o.kind) ? this.d.fields(o, event, round + 1)[round] : null;
         if (f && (it.name === 'values' || s.nth === 1) && p.raw(f.val) === raw) return { object: o.id, key: f.key, e: event };
       }
       const g = this.yielded(event, call);
@@ -233,6 +317,19 @@ class Trail {
     if (next || out.length > length) stop.made = false;
     return next;
   }
+  changedDate(at, raw) {
+    const { p, t } = this;
+    for (let e = at - 1; e >= 0 && e > at - 200000; e--) if (t.op[e] === OP.c) { const s = this.s.get(t.a[e]); if (s.method && /^set[A-Z]/.test(s.name) && t.valueAt(e)[0] === 'r' && t.valueAt(e) !== raw) return { why: `${s.name}() changes the date itself here, and not a copy of it`, event: e, call: p.callAt(e), site: s.id, step: p.stepOf[e], file: this.s.pathOf(s), line: s.line, name: '' }; }
+    return null;
+  }
+  /** The loop that gives this variable a new value in every round: for x in …, for (var i = 0; i < 3; i++) */
+  counter(w, c) {
+    const { p } = this, s = this.s.get(w.site);
+    if (s.each) return p.loops.findLast(l => l.call === c.id && l.rounds[0] <= p.stepOf[w.event]);
+    let q = s;
+    while (q && q.kind !== 'branch' && !STATEMENTS.has(q.kind)) q = this.s.get(q.up);
+    return q && q.kind === 'while' && q.name === 'for' ? p.loops.findLast(l => l.call === c.id && l.site === q.id) : null;
+  }
   yielded(event, call) { const { p, t } = this; for (let e = event - 1; e > event - 60 && e >= 0; e--) if (t.op[e] === OP.y) { const c = p.callAt(e), s = this.s.get(t.a[e]); return p.calls[c].from === call || c !== call ? { call: c, event: e, site: (s.parts || [])[0], at: s.id } : null; } else if (t.op[e] === OP.f || t.op[e] === OP.s) { if (p.callAt(e) === call) return null; } return null; }
 
   // ---------------------------------------------------------------- an expression
@@ -250,11 +347,16 @@ class Trail {
       case 'const': if (passed) { stop.made = true; stop.itself = true; return null; } return made('made', { itself: true });
       case 'name': {
         if (at < 0) return null;
-        const c = p.owner(p.calls[call], s), w = c && p.varAt(c, s.name, at);
+        const c = p.owner(p.calls[call], s), last = c ? p.until(p.calls[call], s, at) : at, w = c && p.varAt(c, s.name, last);
+        if (w && raw[0] === 'r' && p.raw(w.val)[0] === 'r' && p.raw(w.val) !== raw) {      // a date: day.setDate(5) changes the date itself, and all names for it see that
+          const by = this.changedDate(at, raw);
+          if (by) { made('setting', {}); const mine = passed ? out.pop() : stop; Object.assign(mine, { ...by, made: true }); if (passed) out.push(mine); return null; }
+        }
+        if (s.loop && w && p.raw(w.val) !== raw) return made('made', { parts: [] });
         if (s.scope === 'c') return this.ofComp(s, at, call, raw, out, stop) || (out.length && out[out.length - 1].made ? null : made(passed ? 'inside_list' : 'made', { parts: [] }));
-        const loop = s.scope === 'f' && w && w.site > 0 && this.s.get(w.site).each ? p.loops.findLast(l => l.call === c.id && l.rounds[0] <= p.stepOf[w.event]) : null;
-        if (loop && loop.last >= 0 && loop.rounds.length > 1 && p.stepOf[at] > loop.last && this.s.inside(p.calls[call].site, loop.site)) { this.add(out, { kind: 'late', event: at, call, site, name: s.name, val: raw, made: true }); return null; }
-        return w ? { call: c.id, name: s.name, e: at } : null;
+        const loop = s.scope === 'f' && w && w.site > 0 ? this.counter(w, c) : null;
+        if (loop && loop.last >= 0 && loop.rounds.length > 1 && !s.loop && p.stepOf[at] > loop.last && this.s.inside(p.calls[call].site, loop.site)) { this.add(out, { kind: 'late', event: at, call, site, name: s.name, val: raw, made: true }); return null; }
+        return w ? { call: c.id, name: s.name, e: last } : null;
       }
       case 'attr': case 'item': {
         if (at < 0) return null;
@@ -263,32 +365,86 @@ class Trail {
         if (x && x.kind !== 'other' && p.fieldAt(x, t.key[at], at) && p.raw(p.fieldAt(x, t.key[at], at).val) === raw) return { object: o, key: t.key[at], e: at };
         const k = x && s.kind === 'attr' ? this.shared(x, t.key[at], at) : null;
         if (k) return k;
+        if (raw === 'U' && this.d.lang.missing) return this.missing(s, at, call, out, stop, passed);
+        if (s.kind === 'attr' && /^(length|size)$/.test(s.name)) return made('library_gave', { lib: s.name, field: true, parts: [s.of] });
         return made('made', { parts: [s.of, s.key].filter(Boolean) });
       }
       case 'and': case 'or': { for (let i = s.parts.length - 1; i >= 0; i--) { const q = this.s.get(s.parts[i]), when = q.kind === 'const' ? -1 : p.lastAt(q.id, at, call, [OP.v, OP.a]); if ((q.kind === 'const' && q.value === raw) || (when >= 0 && p.raw(t.val[when]) === raw && p.stepOf[when] >= p.stepOf[at] - 50)) return this.source(q.id, at, call, out, stop, passed); } return made('made', { parts: s.parts }); }
       case 'choice': { const y = p.lastAt(s.test, at + 1, call, [OP.t]); return this.source(s.parts[y >= 0 && t.valueAt(y) === '1' ? 0 : 1], at < 0 ? e : at + 1, call, out, stop, passed); }
       case 'walrus': return this.source(s.parts[0], e, call, out, stop, passed);
       case 'call': {
-        const c = p.lastAt(site, e, call, [OP.c]), id = c >= 0 ? p.vias.get(c) : undefined, own = c >= 0 && t.keyAt(c) === '1', y = id === undefined ? null : p.calls[id];
-        if (own && y && /(^|\.)__init__$/.test(y.fn)) return made('made', { parts: s.args.map(a => a[1]), object: true });
+        const later = raw && this.d.objectOf(raw);
+        if (later && later.type === 'Promise') return made('setting', { why: `${s.name}() gives only a promise here. The value comes later, and only "await" or .then() gets it` });
+        const c = p.lastAt(site, e, call, [OP.c]), ids = c >= 0 ? p.vias.get(c) : undefined, id = ids && ids[0], own = c >= 0 && t.keyAt(c) === '1', y = id === undefined ? null : p.calls[id];
+        if (own && y && this.d.lang.maker.test(y.fn)) return made('made', { parts: s.args.map(a => a[1]), object: true });
         if (own && y && !y.yields) return this.returned(y, out, stop);
         if (own) return made('made', { parts: s.args.map(a => a[1]) });
         // max(a), min(a), d.get(k), a.pop(): the same thing was in the list before
+        if (ids && /^reduce(Right)?$/.test(s.name)) return this.returned(p.calls[ids[ids.length - 1]], out, stop);
         const o = this.d.objectOf((s.method ? this.valueOf(s.of, e, call) : s.args[0] && this.valueOf(s.args[0][1], e, call)) || 'u');
-        if (o && at >= 0 && /^(max|min|get|pop|popleft|heappop|next|choice|peek|shift|getOrDefault|remove|poll)$/.test(s.name)) { const f = this.d.fields(o, c, 2000).filter(q => p.raw(q.val) === raw); if (f.length === 1) { stop.kind = stop.kind === 'copied' ? 'chosen' : stop.kind; stop.lib = s.name; return { object: o.id, key: f[0].key, e: c }; } }
+        if (o && at >= 0 && /^(max|min|get|pop|popleft|heappop|next|choice|peek|shift|getOrDefault|remove|poll|find|findLast|at)$/.test(s.name)) { const f = this.d.fields(o, c, 2000).filter(q => p.raw(q.val) === raw); if (f.length === 1) { stop.kind = stop.kind === 'copied' ? 'chosen' : stop.kind; stop.lib = s.name; return { object: o.id, key: f[0].key, e: c }; } }
+        const no = c >= 0 && ((raw === 'U' && /^find(Last)?$/.test(s.name)) || (/^(filter|indexOf|findIndex)$/.test(s.name) && raw === 'i-1')) ? this.noMatch(s, c) : c >= 0 && this.d.lang.gave ? this.d.lang.gave(this, s, raw, c, call) : null;
+        if (no) {
+          const length = passed ? out.length + 1 : out.length;
+          made('setting', { why: no.why, name: '' });
+          const mine = passed ? out[out.length - 1] : stop, next = no.site ? this.source(no.site, no.event, no.call, out, {}, true) : null;
+          if (next || out.length > length) mine.made = false;
+          return next;
+        }
         made('library_gave', { lib: s.name, parts: [...(s.method ? [s.of] : []), ...s.args.map(a => a[1])] });
         const mine = passed ? out[out.length - 1] : stop;
         return mine && mine.lib === s.name ? this.turned(s, { ...mine, event: at >= 0 ? at : e, set kind(v) { mine.kind = v; }, get kind() { return mine.kind; }, set made(v) { mine.made = v; } }, out) : null;
       }
-      case 'await': { const h = at >= 0 ? this.hidden(at, call) : -1; if (h >= 0) return this.returned(p.calls[h], out, stop); return this.source(s.parts[0], e, call, out, stop, passed); }
-      default: return made('made', { parts: (s.parts || (s.lists ? s.lists.map(l => l[0]) : [])).filter(Boolean) });
+      case 'await': { const h = at >= 0 ? this.hidden(at, call) : -1; if (h >= 0) return this.returned(p.calls[h], out, stop); const y = this.promised(s.parts[0], e, call); if (y) return this.returned(y, out, stop); const q = this.s.get(s.parts[0]), from = q && this.d.objectOf(this.valueOf(q.id, e, call) || 'u'); if (from && from.type === 'Promise') return made('library_gave', { lib: q.kind === 'call' ? q.name : this.s.text(q), parts: q.kind === 'call' ? [...(q.method ? [q.of] : []), ...q.args.map(a => a[1])] : [] }); return this.source(s.parts[0], e, call, out, stop, passed); }
+      default: {
+        made('made', { parts: (s.parts || (s.lists ? s.lists.map(l => l[0]) : [])).filter(Boolean) });
+        const blame = at >= 0 && this.d.lang.blame ? this.d.lang.blame(this, s, raw, at, call) : 0, mine = passed ? out[out.length - 1] : stop, length = out.length;
+        if (!blame) return null;
+        mine.made = false; mine.again = true;
+        const next = this.source(blame, at, call, out, {}, true);
+        if (!next && out.length === length) mine.made = true;
+        return next;
+      }
     }
+  }
+  /** users.find(u => u.id === id) found nothing: which value did not fit? { why, site, event, call } */
+  noMatch(s, c) {
+    const { p, d } = this, name = `${s.name}()`, all = (p.vias.get(c) || []).map(id => p.calls[id]).filter(y => y.back && y.back.site);
+    if (!all.length) return { why: `${name} had nothing to look at: ${this.s.text(this.s.get(s.method ? s.of : s.args[0][1]))} is empty` };
+    const test = this.s.get(all[0].back.site), text = this.s.text(test), number = v => d.parse(v);
+    if (test.kind === 'compare' && /^===?$/.test(test.name)) {
+      for (const y of all) {
+        const v = test.parts.map(k => this.valueOf(k, y.back.event, y.id));
+        if (!v[0] || !v[1]) continue;
+        const t = v.findIndex(q => q[0] === 's'), n = v.findIndex(q => /^[if]/.test(q));
+        if (t >= 0 && n >= 0 && number(v[t]).plain.trim() === number(v[n]).text && test.name === '===') return { why: `${name} found nothing: ${number(v[0]).text} === ${number(v[1]).text} is never true, one is a number and the other one is a text`, site: this.s.get(test.parts[t]).kind === 'const' ? 0 : test.parts[t], event: y.back.event, call: y.id };
+      }
+    }
+    const params = this.s.get(all[0].site).params || [], y = all[0], fixed = this.parts({ parts: [test.id], event: y.back.event, call: y.id }).find(q => !params.map(nameOf).includes(q.text.split(/[.[]/)[0]));       // the value that is the same in every round
+    return { why: `${name} found nothing: ${text.length < 60 ? text : 'the check'} was never true`, ...(fixed ? { site: fixed.site, event: y.back.event, call: y.id } : {}) };
+  }
+  /** user.adress, and there is no such thing. In JavaScript this is no mistake: it gives undefined */
+  missing(s, at, call, out, stop, passed) {
+    const mine = passed ? this.add(out, { event: at, call, site: s.id, name: '' }) : stop;
+    stop.made = false; mine.made = true;
+    const more = this.d.lang.missing(this, mine, s, at, call);
+    if (more) mine.made = false;
+    if (more && more.stop) { this.add(out, more.stop); return null; }
+    if (!more) return null;
+    const length = out.length, next = this.source(more.site, more.event, more.call, out, {}, true);
+    if (!next && out.length === length) mine.made = true;
+    return next;
+  }
+  /** await load(3): the call of ours that made this promise */
+  promised(site, e, call) {
+    const o = this.d.objectOf(this.valueOf(site, e, call) || 'u'), b = o && o.type === 'Promise' ? this.bornIn(o) : null, c = b && b.site && b.site.kind === 'call' ? this.p.lastAt(b.site.id, b.event, b.call, [OP.c]) : -1, y = c >= 0 && this.t.keyAt(c) === '1' ? this.p.calls[(this.p.vias.get(c) || [])[0]] : null;
+    return y && y.back ? y : null;
   }
   shared(x, key, e) { for (const k of this.p.objects.values()) if (k.kind === 'class' && k.type === x.type && this.p.fieldAt(k, key, e)) return { object: k.id, key, e }; return null; }      // Shop.count, read as self.count
   hidden(at, call) { const { t, p } = this; let e = at - 1; while (e >= 0 && (t.op[e] === OP.n || t.op[e] === OP.o || t.op[e] === OP.z || t.op[e] === OP.d || t.op[e] === OP.U)) e--; if (e < 0 || t.op[e] !== OP.l) return -1; const id = p.byRec.get(t.a[e]), c = p.calls[id]; return c && c.parent === call && c.ok ? id : -1; }
   returned(c, out, stop) {
     if (stop.kind === 'copied' || stop.kind === 'given' || stop.kind === 'put') { if (stop.kind === 'copied') { stop.kind = 'returned'; stop.fn = c.fn; } }
-    if (!c.back || !c.back.site) { const s = this.add(out, { kind: 'nothing', event: c.end >= 0 ? c.end : c.at, call: c.id, name: '', fn: c.fn, val: 'n', made: true, parts: this.checksOfReturns(c), step: c.last, file: c.file, line: c.last >= 0 ? this.p.steps[c.last].line : c.line }); void s; return null; }
+    if (!c.back || !c.back.site) { const s = this.add(out, { kind: 'nothing', event: c.end >= 0 ? c.end : c.at, call: c.id, name: '', fn: c.fn, val: this.d.lang.nothing === 'undefined' ? 'U' : 'n', made: true, parts: this.checksOfReturns(c), step: c.last, file: c.file, line: c.last >= 0 ? this.p.steps[c.last].line : c.line }); void s; return null; }
     const mine = this.add(out, { kind: 'copied', event: c.back.event, call: c.id, site: c.back.site, name: 'return', val: this.p.raw(c.back.val) });
     return this.source(c.back.site, c.back.event, c.id, out, mine);
   }

@@ -1,12 +1,12 @@
 'use strict';
 // The words of Python: how values are written, and what its error messages mean.
+const { AN, count, nearKey: near, twinLine, noKey } = require('./helpers');
 const quote = t => `"${t}"`;
 
 const NAMES = { list: 'list', tuple: 'tuple', dict: 'dictionary', set: 'set', deque: 'deque' };
-const AN = t => (/^[aeiou]/i.test(t) ? 'an ' : 'a ') + t;
 
 const python = {
-  id: 'python', title: () => '', name: 'Python', none: 'None', yes: 'True', no: 'False', self: 'self',
+  id: 'python', title: () => '', name: 'Python', none: 'None', nothing: 'None', yes: 'True', no: 'False', self: 'self', maker: /(^|\.)__init__$/,
   float: t => t,
   brackets: (kind, type) => (kind === 'tuple' ? (type === 'tuple' ? ['(', ')'] : [type + '(', ')']) : kind === 'dict' ? (type === 'dict' ? ['{', '}'] : [type + '({', '})']) : kind === 'set' ? (type === 'set' ? ['{', '}'] : [type + '({', '})']) : kind === 'deque' ? ['deque([', '])'] : type === 'list' ? ['[', ']'] : [type + '([', '])']),
   empty: (kind, type) => (kind === 'tuple' ? '()' : kind === 'dict' ? (type === 'dict' ? '{}' : `${type}({})`) : kind === 'set' ? `${type}()` : kind === 'deque' ? 'deque([])' : type === 'list' ? '[]' : `${type}([])`),
@@ -20,7 +20,7 @@ const python = {
 };
 python.title = type => type;
 
-module.exports = { python, quote, AN };
+module.exports = { python };
 
 // ---------------------------------------------------------------- what an exception means
 
@@ -33,7 +33,7 @@ python.exits = x => x.type === 'SystemExit';
 python.failure = (m, now) => {
   const { card } = m, { x, site: s } = now, raw = k => (k ? m.raw(k, now) : null), kind = r => python.kindOf(r, m.d.objectOf(r)), name = k => m.text(k), say = t => { card.why = t; };
   const none = (k, what) => {
-    say(`${name(k)} is None, ${what}`); m.show(k, now); m.follow(k, now);
+    say(`${name(k)} is None, ${what}`); m.show(k, now); m.follow(k, now); m.notYet(now);
     const first = m.stops[0], from = first && first.site && m.s.get(first.site).from, own = from && m.text(from).startsWith(name(k) + '.');       // node = node.next in a loop: the list came to its end
     if (own) m.loopCheck(now, [k], `this loop goes on, but ${name(k)} is None now`);
     noKey(m);
@@ -140,36 +140,6 @@ function forgotten(m, x, o, what) {
   m.stops.push({ kind: 'setting', made: true, why: `this __init__ never calls ${base.name}()`, step: call ? call.first : -1, file: m.s.pathOf(mine), line: mine.line }, { kind: 'setting', made: false, why: `.${what} would get its value here, but this line did not run`, step: -1, file: m.s.pathOf(sets), line: sets.line });
   return true;
 }
-// settings.get("height") gives None, because there is no such key
-function noKey(m) {
-  const last = m.stops[m.stops.length - 1], at0 = last && last.kind === 'library_gave' && last.lib === 'get' && last.site ? m.s.get(last.site) : null, s = at0 && at0.kind !== 'call' && at0.from ? m.s.get(at0.from) : at0;
-  if (!s || !s.method || !s.args.length) return;
-  const at = { e: last.event, call: last.call }, o = m.d.objectOf(m.raw(s.of, at) || 'u'), key = m.raw(s.args[0][1], at);
-  if (!o || o.kind !== 'dict' || !key || (m.t.known.has(key) && m.p.fieldAt(o, m.t.known.get(key), last.event))) return;
-  const twin = near(m, o, key, last.event);
-  Object.assign(last, { kind: 'setting', why: `${m.text(s.of)} has no key ${m.d.keyText(key, last.event)}${twin ? twin.text : ''}, so get() gives None` });
-  if (twin) twinLine(m, o, twin, last.event);
-}
-function twinLine(m, o, twin, e) { const q = m.r.follow({ object: o.id, key: twin.key, e })[0]; if (q) m.stops.push({ ...q, kind: 'setting', made: false, why: `the similar key ${m.d.keyText(m.t.words[twin.key], e)} is put in here` }); }
-
-// Is there a key that looks almost the same?  "Tom" and "tom", 1 and "1"
-function near(m, o, key, e) {
-  if (!key || o.kind !== 'dict') return null;
-  const v = m.d.parse(key), low = t => String(t).trim().toLowerCase();
-  for (const f of m.d.fields(o, e, 500)) {
-    const k = m.d.parse(m.t.words[f.key]);
-    if (v.plain !== undefined && k.plain !== undefined && k.plain !== v.plain && (low(k.plain) === low(v.plain) || close(low(k.plain), low(v.plain)))) return { key: f.key, text: `, but there is ${k.text}` };
-    if (v.plain !== undefined && k.plain === undefined && k.text === v.plain.trim()) return { key: f.key, text: `. It has the number ${k.text}, but the key here is the text ${v.text}` };
-    if (v.plain === undefined && k.plain !== undefined && k.plain.trim() === v.text) return { key: f.key, text: `. It has the text ${k.text}, but the key here is the number ${v.text}` };
-  }
-  return null;
-}
-function close(a, b) {                                         // at most one letter is different, too much, or missing
-  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 3) return false;
-  let i = 0, j = 0; while (a[i] !== undefined && a[i] === b[i]) i++; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
-  return Math.max(a.length, b.length) - i - j <= 1 || (a.length === b.length && a.length - i - j === 2 && a[i] === b[i + 1] && a[i + 1] === b[i]);
-}
-
 function typeError(m, now, { raw, kind, name, say, none, nones }) {
   const { x, site: s } = now, t = x.text;
   let g;
@@ -222,7 +192,6 @@ function typeError(m, now, { raw, kind, name, say, none, nones }) {
   say(t);
   if (s) { const list = m.r.parts({ parts: [...(s.args || []).map(a => a[1]), ...(s.parts || []), s.of, s.key, s.value].filter(Boolean), event: now.e, call: now.call }), bad = list.find(q => q.val === 'n') || list[0]; for (const q of list.slice(0, 3)) m.show(q.site, now); if (bad) m.follow(bad.site, now); }
 }
-const count = (n, w) => `${n} ${w}${Number(n) === 1 ? '' : 's'}`;
 
 // ---------------------------------------------------------------- how print() writes a list
 

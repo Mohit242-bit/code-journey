@@ -36,7 +36,28 @@ const LANGUAGES = {
     start(project, folder, args) { return { program: project.tool.program, args: [path.join(RECORDER, 'python/record.py'), folder, project.root, ...project.target, ...args] }; },
     normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
   },
+  javascript: {
+    id: 'javascript', name: 'JavaScript', files: /\.[cm]?js$/, starters: /^node(js)?$/,
+    get words() { return require('./javascript').javascript; },
+    signs: ['package.json', '.git'],
+    /** The Node.js of the terminal comes first. VS Code does not always know it, so we also look where nvm puts it */
+    find() {
+      const nvm = path.join(process.env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions/node'), others = exists(nvm) ? fs.readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(v => path.join(nvm, v, 'bin/node')) : [];
+      const own = [process.env.CJ_NODE, onPath('node'), onPath('nodejs'), !process.versions.electron && process.execPath, ...others].filter(p => p && exists(p));
+      for (const p of own) { const v = versionOf(p, /^v(\d+\.\d+\.\d+)/m); if (v && Number(v.split('.')[0]) >= 18) return { program: p, version: v }; }
+      return null;
+    },
+    tiny: ['try.js', 'let total = 0;\nfor (const i of [1, 2, 3]) {\n  total += i;\n}\nconsole.log(total);\n'],
+    missing: 'I need Node.js 18 or newer, and I did not find it. You get it from nodejs.org',
+    start(project, folder, args) { return { program: project.tool.program, args: ['--expose-internals', '--no-memory-reducer', ...bigStack(), path.join(RECORDER, 'javascript/record.js'), folder, project.root, ...project.target, ...args] }; },
+    normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
+  },
 };
+
+/** A recorded call needs more room than a normal one. So functions that call themselves often get more, if the computer gives it to us */
+function bigStack() {
+  try { const m = /^Max stack size\s+(\S+)/m.exec(fs.readFileSync('/proc/self/limits', 'utf8')); return m && (m[1] === 'unlimited' || Number(m[1]) >= 8 << 20) ? ['--stack-size=3900'] : []; } catch { return []; }
+}
 
 /** Which language is this? By the ending of the file: "main.py" -> Python. "-m shop" is a module of Python */
 const languageOf = targets => (targets[0] === '-m' ? LANGUAGES.python : Object.values(LANGUAGES).find(l => targets.some(t => l.files.test(t))) || null);

@@ -11,21 +11,21 @@ const { detect } = require('../engine/build');
 const { followTape } = require('../engine/tape/session');
 const { inParallel } = require('./bugs');
 
-const SETS = { py1: /\.py$/, py2: /\.py$/, js1: /\.js$/, java1: /\.java$/ };
+const SETS = { py1: /\.py$/, py2: /\.py$/, js1: /\.js$/, js2: /\.js$/, java1: /\.java$/ };
 const word = (line, name) => { const m = new RegExp(name + ' ("(?:[^"\\\\]|\\\\.)*"|\\S+)').exec(line); return m ? (m[1][0] === '"' ? JSON.parse(m[1]) : m[1]) : undefined; };
 
 async function one(file, work) {
-  const name = path.basename(file).replace(/\.\w+$/, ''), folder = path.join(work, name), text = fs.readFileSync(file, 'utf8'), lines = text.split('\n'), right = lines.findIndex(l => /(#|\/\/) CAUSE/.test(l)) + 1;
+  const name = path.basename(file).replace(/\.\w+$/, ''), folder = path.join(work, name), text = fs.readFileSync(file, 'utf8'), lines = text.split('\n'), marks = lines.flatMap((l, i) => (/(#|\/\/) CAUSE/.test(l) ? [i + 1] : []));       // two marks: something is missing between these two lines
   fs.mkdirSync(folder, { recursive: true });
   try {
     const copy = path.join(folder, path.basename(file));       // the engine never sees the mark
-    fs.writeFileSync(copy, text.replace(/ *(#|\/\/) CAUSE/, ''));
+    fs.writeFileSync(copy, text.replace(/ *(#|\/\/) CAUSE/g, ''));
     const project = detect([copy], folder), about = { args: [], cwd: folder, root: folder };
     fs.mkdirSync(path.join(folder, 'run'));
     const r = await followTape({ input: (word(lines[0], 'IN') || '') + '\n', expected: word(lines[0], 'OUT'), seconds: 4, events: 400000 }, project, about, path.join(folder, 'run')), card = r.card;
-    const all = [...card.chain.map(c => c.line), card.stopped && card.stopped.line], born = card.born && card.born.line;
-    return { name, right, born, result: born === right ? 'first' : all.includes(right) ? 'on card' : card.more.some(x => x.line === right) ? 'further' : 'missed', card };
-  } catch (e) { return { name, right, born: 0, result: 'FAILED', card: { status: e.stack.split('\n').slice(0, 4).join(' '), chain: [], more: [] } }; }
+    const all = [...card.chain.map(c => c.line), card.stopped && card.stopped.line], born = card.born && card.born.line, right = marks.includes(born) ? born : marks[0];
+    return { name, right, born, result: born === right ? 'first' : marks.some(l => all.includes(l)) ? 'on card' : card.more.some(x => marks.includes(x.line)) ? 'further' : 'missed', card };
+  } catch (e) { return { name, right: marks[0], born: 0, result: 'FAILED', card: { status: e.stack.split('\n').slice(0, 4).join(' '), chain: [], more: [] } }; }
 }
 
 async function score({ sets = Object.keys(SETS), only = [], jobs = Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2) } = {}) {

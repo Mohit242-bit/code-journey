@@ -70,7 +70,7 @@ class TapeView {
     }
     return out;
   }
-  loops(n) { const { story } = this; return story.loopsAt(n).slice(0, 6).map(l => { const k = story.roundOf(l, n), count = l.rounds.length; return { id: l.id, line: l.line, file: this.short(l.file), round: k, count, done: k >= count, back: l.rounds[Math.max(0, k - 1)], next: l.rounds[Math.min(count - 1, k + 1)], cut: false }; }); }
+  loops(n) { const { story } = this; return story.loopsAt(n).slice(0, 6).map(l => { const k = story.roundOf(l, n), count = l.rounds.length; return { late: l.late, id: l.id, line: l.line, file: this.short(l.file), round: k, count, done: k >= count, back: l.rounds[Math.max(0, k - 1)], next: l.rounds[Math.min(count - 1, k + 1)], cut: false }; }); }
   way(id) { const out = []; for (let c = id; c >= 0; c = this.p.calls[c].parent) out.push(c); out.reverse(); return out.length > 70 ? [...out.slice(0, 8), null, ...out.slice(-50)] : out; }
   printed(n) {
     const { p } = this, end = p.endOf(n), list = p.prints;
@@ -92,7 +92,7 @@ class TapeView {
     const { p, story, card } = this, open = new Set();
     if (card.status !== 'ok' && card.stopped && card.stopped.step >= 0) for (let c = p.steps[card.stopped.step].call; c >= 0; c = p.calls[c].parent) open.add(c);
     return ids.slice(0, 300).map(Number).filter(id => p.calls[id]).map(id => {
-      const c = p.calls[id], v = c.module || c.yields ? null : story.resultOf(c), none = v && c.back && p.raw(c.back.val) === 'n';
+      const c = p.calls[id], v = c.module || c.yields ? null : story.resultOf(c), none = v && c.back && /^[nU]$/.test(p.raw(c.back.val));
       return { id, fn: c.fn, args: c.module ? '' : short(story.argsOf(c).map(a => a.text).join(', '), 80), back: v && !none ? short(v.text, 60) : '', kids: p.kidsOf[id].length, step: c.first >= 0 ? c.first : Math.max(0, c.by), stop: open.has(id), born: this.born >= 0 && p.steps[this.born].call === id };
     });
   }
@@ -132,7 +132,7 @@ class TapeView {
       for (const [name, x] of things) { const e = k + 1 < total ? p.steps[l.rounds[k + 1]].event - 1 : p.endOf(story.endOfLoop(l)); values[name] = BOXED.has(x.object.kind) || x.object.kind === 'object' ? d.object(x.object, e, 50) : 'changed'; see(name); }
       rows.push({ k, step: begin, values });
     }
-    return { id, line: l.line, file: this.short(l.file), total, from, columns: order.slice(0, 12), rows, ended: l.ended, last: l.last >= 0 ? l.last : l.rounds[total - 1] };
+    return { id, late: l.late, line: l.line, file: this.short(l.file), total, from, columns: order.slice(0, 12), rows, ended: l.ended, last: l.last >= 0 ? l.last : l.rounds[total - 1] };
   }
 
   // ---------------------------------------------------------------- who set this value, and all its values

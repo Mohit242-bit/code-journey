@@ -34,6 +34,7 @@ async function followTape(o, project, about, folder) {
   }, 1000);
   const result = await run({ ...common, program: how.program, args: how.args, folder, seconds, terminal: o.terminal, stream: o.stream, events: o.events || 2400000, first: o.first, watch: true, memory: o.memory, onOutput: o.onOutput, onStart: o.onStart });
   clearTimeout(slow);
+  try { result.alive = JSON.parse(fs.readFileSync(path.join(folder, 'run.alive'), 'utf8')); } catch { /* it was not stopped, or it could not say it */ }
   about.seconds = result.seconds; about.first = !!o.first;
   if (result.input !== undefined) fs.writeFileSync(path.join(folder, 'input.txt'), result.input, { mode: 0o600 });
   fs.writeFileSync(path.join(folder, 'out.txt'), result.stdout, { mode: 0o600 });
