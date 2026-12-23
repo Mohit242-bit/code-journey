@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Journey</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body data-tab="data">
+<header>
+  <b class="logo"><i></i><i></i><i></i>Code Journey</b>
+  <button id="run" class="runname" aria-haspopup="true" title="Show another saved run"></button>
+  <span id="info" class="dim wide"></span>
+  <span class="grow"></span>
+  <button id="search" class="searchbox" title="Search a function, a value or a text"><span>Search</span><kbd>/</kbd></button>
+  <button id="help" class="ghost" aria-label="Help" title="Keys and signs">?</button>
+  <button id="theme" class="ghost" aria-label="Light or dark"></button>
+</header>
+<div id="card" class="card"></div>
+<main id="main">
+  <section class="path"><h2>Path <small class="dim">every call</small></h2><div id="path" class="rows" tabindex="0" aria-label="All function calls"></div></section>
+  <div class="split" data-split="left" role="separator" aria-orientation="vertical" aria-label="Width of the path"></div>
+  <section class="codebox"><div class="tabs" id="tabs"></div><div id="code" class="rows code" tabindex="0" aria-label="Source code"></div><div id="rounds" class="rounds"></div></section>
+  <div class="split" data-split="right" role="separator" aria-orientation="vertical" aria-label="Width of the data"></div>
+  <section class="databox"><h2 class="switch"><button data-tab="data">Data</button><button data-tab="path" class="narrow">Path</button><button data-tab="output">Output</button></h2><div id="data" class="scroll"></div><div id="output" class="scroll"></div><div id="path2" class="rows"></div></section>
+</main>
+<footer>
+  <div class="say"><p id="say" aria-live="polite"></p><small id="count" class="mono dim"></small></div>
+  <div class="bar">
+    <button id="back" title="One step back (←)">‹ Step</button><button id="play" class="play" title="Play (Space)">Play</button><button id="next" title="One step on (→)">Step ›</button>
+    <button id="over" class="wide" title="One step on, without the inside of called functions (Shift →)">Skip call ›</button>
+    <select id="speed" aria-label="Speed"><option value="1100">Slow</option><option value="550" selected>Normal</option><option value="180">Fast</option></select>
+    <div class="time"><canvas id="time"></canvas><input id="range" type="range" min="0" value="0" aria-label="Move through the run"><output id="tip"></output></div>
+    <button id="error" class="toerror">✕ Go to the error</button>
+  </div>
+</footer>
+<div id="pop" class="pop" role="dialog" hidden></div>
+<div id="veil" class="veil" hidden></div>
+<script src="dom.js"></script>
+<script src="draw.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

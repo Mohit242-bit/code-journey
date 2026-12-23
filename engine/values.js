@@ -1,10 +1,28 @@
 'use strict';
 // Shows the value of one event with the type that it has in the source: -3, 'a', 2.5, NULL
-const { isChar, isFloat, isSigned } = require('./dwarf');
+const { isChar, isFloat, isSigned, typeOf, members } = require('./dwarf');
+const { isSecret } = require('./secrets');
 
 function typeAt(j, i) {
   const call = j.calls[j.callOf[i]], code = j.rec.codes[j.rec.where[i]] - j.rec.base - 1;
   return call && call.die ? j.typeOfName(call, j.nameOf(i), code) : null;
+}
+// x.flag, where flag is only some bits wide: the program reads and writes all the bits around it too.
+// Gives { type, value }, null if it is no bit field, or { value: null } if we cannot tell which bits it is.
+function bitField(j, i) {
+  const m = /^(.*?)\s*(?:->|\.)\s*(\w+)$/.exec(j.nameOf(i)), call = j.calls[j.callOf[i]];
+  if (!m || !call || !call.die) return null;
+  let box = j.typeOfName(call, m[1], j.rec.codes[j.rec.where[i]] - j.rec.base - 1);
+  if (box && box.tag === 'pointer') box = typeOf(box);
+  const all = box ? members(box) : [], at = all.findIndex(x => x.name === m[2]);
+  if (at < 0 || !all[at].bitSize) return null;
+  let first = at, last = at;
+  while (first > 0 && all[first - 1].bitSize) first--;
+  while (last + 1 < all.length && all[last + 1].bitSize) last++;
+  const begin = all[first].bitOffset || 0, bit = (all[at].bitOffset || 0) - begin, wide = (all[last].bitOffset || 0) + all[last].bitSize - begin, type = typeOf(all[at]);
+  if (wide > 8 * Math.min(8, j.rec.size[i])) return { type, value: null };
+  const v = j.rec.big(i) >> BigInt(bit) & (1n << BigInt(all[at].bitSize)) - 1n;
+  return { type, value: String(isSigned(type) ? BigInt.asIntN(all[at].bitSize, v) : v) };
 }
 function plain(bytes, type) {                                  // bytes of a simple value -> number or text
   const size = bytes.length;
@@ -22,6 +40,9 @@ const round = x => Number.isFinite(x) ? Number(x.toPrecision(7)) : String(x);
 
 function show(j, i) {
   const r = j.rec, b = Buffer.alloc(8), size = Math.min(8, r.size[i]), type = typeAt(j, i);
+  const bits = bitField(j, i);
+  if (bits) return bits.value === null ? 'a part of ' + size + ' bytes' : bits.value;
+  if (isChar(type) && isSecret(j.nameOf(i), '')) return 'hidden';
   b.writeUInt32LE(r.lo[i], 0); b.writeUInt32LE(r.hi[i], 4);
   const fits = type && (type.tag === 'pointer' ? size === 8 : type.size === size), v = plain(b.subarray(0, size), fits ? type : null);
   if (v && typeof v === 'object') return 'pointer' in v ? (v.pointer ? pointer(j, v.pointer) : 'NULL') : v.name || v.text;
@@ -33,4 +54,4 @@ function pointer(j, p) {
   return v ? `→ ${v.name}` : b && b.freed >= 0 ? '→ memory that was given back' : '→ 0x' + p.toString(16);
 }
 
-module.exports = { show, plain, typeAt };
+module.exports = { show, plain, typeAt, bitField };

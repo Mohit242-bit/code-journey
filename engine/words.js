@@ -29,6 +29,7 @@ const SIGNALS = { 4: 'an instruction that is not allowed', 6: 'abort()', 7: 'a b
 
 // One sentence part for a stop: "p became NULL here"
 function stop(s, name, value) {
+  if (name === 'return' && (s.kind === 'made' || s.kind === 'copied')) return value === undefined ? 'given back here' : `${value} is given back here`;
   const what = name || 'the value', is = value === undefined ? '' : ` = ${value}`;
   switch (s.kind) {
     case 'given': return `given to ${s.fn}() as an argument`;

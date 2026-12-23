@@ -13,6 +13,7 @@ const { quickLook } = require('./recording');
 const { secondCheck } = require('./second-check');
 const source = require('./source');
 const words = require('./words');
+const { useNames } = require('./secrets');
 
 const KEEP_RUNS = 10;
 
@@ -43,6 +44,7 @@ async function follow(o) {
   } catch (e) {
     if (second) await second;
     if (!(e instanceof BuildError) || !e.card) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
+    fs.writeFileSync(path.join(folder, 'build.txt'), e.output || '', { mode: 0o600 });
     save(folder, about, e.card);
     return { card: e.card, folder, project, about, output: e.output, journey: null };
   }
@@ -66,7 +68,7 @@ async function follow(o) {
   fs.writeFileSync(path.join(folder, 'err.txt'), result.stderr, { mode: 0o600 });
 
   state('read');
-  source.forget();
+  source.forget(); useNames(settings.hide);
   const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) });
   let card = makeCard(journey, { ...result, expected: o.expected });
 
@@ -174,7 +176,9 @@ function openRun(folder) {
   source.remember(sources);                                    // show the code as it was in this run, even if it was changed later
   const recording = path.join(folder, 'run.rec');
   const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { own: ownFiles(about.root, about) });
-  return { about, card, sources, journey, folder, stdout: fs.existsSync(path.join(folder, 'out.txt')) ? fs.readFileSync(path.join(folder, 'out.txt'), 'utf8') : '' };
+  useNames(about.hide);
+  const text = n => (fs.existsSync(path.join(folder, n)) ? fs.readFileSync(path.join(folder, n), 'utf8') : '');
+  return { about, card, sources, journey, folder, stderr: text('err.txt'), build: text('build.txt'), stdout: text('out.txt') };
 }
 
 module.exports = { follow, savedRuns, openRun, ownFiles, pattern };

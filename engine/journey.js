@@ -88,7 +88,7 @@ class Journey {
       if (k === ENTER) {
         const up = stack[stack.length - 1], call = {
           id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
-          at: i, end: -1, frame: r.number(i), depth: stack.length, site: this.steps.length - 1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
+          at: i, end: -1, frame: r.number(i), depth: stack.length, by: up ? up.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
         };
         this.calls.push(call); stack.push(call); this.callOf[i] = call.id;
         this.apply(state, i);
@@ -96,10 +96,10 @@ class Journey {
       }
       // the end of a call is missing after longjmp or exit
       if (stack.length > 1 && place.die && k !== ALLOC && k !== PRINT && k !== FREE && stack[stack.length - 1].die !== place.die && stack.some(c => c.die === place.die)) {
-        while (stack[stack.length - 1].die !== place.die) stack.pop().end = i;
+        while (stack[stack.length - 1].die !== place.die) { const gone = stack.pop(); gone.end = i; gone.left = true; }        // left: it never came to its own end
       }
       if (!stack.length && place.own && (k === LOAD || k === STORE || k === BLOCK)) {        // the beginning of the run is overwritten: we start in the middle of a function
-        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, depth: 0, site: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
+        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, depth: 0, by: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
         this.calls.push(call); stack.push(call);
       }
       const call = stack[stack.length - 1];
@@ -132,7 +132,7 @@ class Journey {
       if (q >= 0) { again = call.seen[q]; call.seen.length = q + 1; } else call.seen.push({ where: w, step: -1, loop: null });
     }
     const now = this.steps[call.step], last = again && (again.loop ? again.loop.rounds[again.loop.rounds.length - 1] : again.step);
-    const quiet = now && !again && (!place.line || (k === BLOCK && /^\s*}[\s;]*$/.test(source.line(file, line))));                 // the compiler did something at a lonely "}": nothing to see for people
+    const quiet = now && !again && (!place.line || (k !== PRINT && k !== COPY && /^\s*}[\s;]*$/.test(source.line(file, line))));      // the compiler did something at a lonely "}": nothing to see for people
     const joined = again && now && now.line === line && now.file === file && last !== call.step;                                // "i++" and the check "i < n" of a loop are one step
     if (quiet || joined) { /* belongs to the step that we are in */ } else if (!now || now.line !== line || now.file !== file || again || (call.back >= 0 && (k === STORE || k === PRINT || k === COPY))) {
       call.step = this.steps.length;
@@ -254,9 +254,11 @@ class Journey {
     return this.ownNames.has(name);
   }
 
-  // The memory right after step n. We start from the nearest saved copy and go on from there.
-  memoryAfter(n) {
-    const end = this.endOf(n), at = this.cursor;
+  memoryAfter(n) { return this.memoryAt(this.endOf(n)); }
+  // The memory right after this event. We start from the nearest saved copy and go on from there.
+  // Careful: the next question changes the same memory. So use the answer first, or ask in the order of time.
+  memoryAt(end) {
+    const at = this.cursor;
     let from = this.saved[0];
     for (const s of this.saved) if (s.event <= end + 1) from = s;
     if (!(at && at.event <= end + 1 && at.event >= from.event)) this.cursor = { event: from.event, memory: from.memory.copy(), from: from.from, loose: from.loose.slice() };

@@ -4,20 +4,29 @@
 const { variables, typeOf, sizeOf, nameOf, lengths, members, isChar } = require('./dwarf');
 const { plain } = require('./values');
 const { isSecret } = require('./secrets');
-const source = require('./source');
+const { functionRange } = require('./syntax');
 
 const BOXES = 20, THINGS = 40;
 
 class Picture {
-  /** @param {import('./journey').Journey} j  @param {number} n  step */
-  constructor(j, n) {
-    this.j = j; this.n = n; this.memory = j.memoryAfter(n);
-    this.end = j.endOf(n);
+  /** @param {import('./journey').Journey} j  @param {number} n  step  @param {boolean} [before]  true: the memory just before this step */
+  constructor(j, n, before = false) {
+    this.j = j; this.n = n;
+    this.end = before ? j.steps[n].event - 1 : j.endOf(n);
+    this.memory = j.memoryAt(this.end);
     this.changed = [];
-    for (const e of j.eventsOf(n)) if (e <= this.end || j.stepOf[e] === n) if (j.rec.kind[e] === 2 || j.rec.kind[e] === 9) this.changed.push([j.rec.addr[e], j.rec.length(e)]);
+    if (!before) for (const e of j.eventsOf(n)) if (j.rec.kind[e] === 2 || j.rec.kind[e] === 9) this.changed.push([j.rec.addr[e], j.rec.length(e)]);
     this.open = [];                                            // the calls that are open now, the newest first
     for (let c = j.steps[n].call; c >= 0; c = j.calls[c].parent) this.open.push(j.calls[c]);
     this.stack = this.open.slice().reverse();
+  }
+  /** The memory at one event, seen from this call. For the values in the list of calls. */
+  static atEvent(j, event, call) {
+    const p = Object.create(Picture.prototype);
+    p.j = j; p.n = -1; p.end = event; p.memory = j.memoryAt(event); p.changed = []; p.open = [];
+    for (let c = call; c >= 0 && p.open.length < 200; c = j.calls[c].parent) p.open.push(j.calls[c]);
+    p.stack = p.open.slice().reverse();
+    return p;
   }
   isNew(addr, size) { return this.changed.some(([a, n]) => a < addr + size && addr < a + n); }
 
@@ -30,6 +39,7 @@ class Picture {
     if (type.tag === 'array') return this.list(addr, type, name, depth);
     if (type.tag === 'struct' || type.tag === 'union' || type.tag === 'class') return this.struct(addr, type, name, depth);
     if (m.notSet(addr, size)) return { text: 'not set yet', kind: 'unset' };
+    if (isChar(type) && isSecret(name, '')) return { text: '• (hidden)', kind: 'plain' };
     const b = m.read(addr, size);
     if (!b) return { text: '?', kind: 'unknown' };
     const v = plain(b, type);
@@ -150,7 +160,7 @@ class Picture {
     return { frames, waiting: Math.max(0, this.open.filter(c => c.own).length - 3), things: this.things(roots) };
   }
   frame(fn, vars, waiting, roots) {
-    const rows = [], arrays = [], main = this.open[0], ints = this.ints();
+    const rows = [], arrays = [], ints = this.ints();
     for (const v of vars) {
       const t = v.type;
       if (fn === 'main' && /^arg[cv]$/.test(v.name) && !this.isNew(v.addr, v.size)) continue;
@@ -168,7 +178,6 @@ class Picture {
       if (t.tag === 'struct') for (const f of this.fields(v.addr, t)) if (f.kind === 'pointer' && f.type && f.type.tag === 'pointer' && f.to && typeOf(f.type) && typeOf(f.type).tag === 'struct') roots.push({ addr: f.to, type: typeOf(f.type), tag: `${v.name}.${f.name}`, now: !waiting });
       rows.push({ name: v.name, text: x.text, kind: x.kind, addr: v.addr, size: v.size, isNew: this.isNew(v.addr, v.size), type: nameOf(t) });
     }
-    void main;
     return { fn, waiting: waiting > 0, rows, arrays };
   }
   // A pointer to many things of the same kind: how many are there?
@@ -233,15 +242,11 @@ class Picture {
 
 const quote = (t, open) => `"${t.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r')}"${open ? '…' : ''}`;
 
-// The source text of a function, from its first line to the "}" at the beginning of a line
+// The text of a function, without comments
 function functionText(call) {
-  if (!call || !call.file) return '';
-  if (call.die && call.die.text !== undefined) return call.die.text;
-  const all = source.lines(call.file), out = [];
-  for (let i = call.line - 1; i >= 0 && i < Math.min(all.length, call.line + 600); i++) { out.push(all[i]); if (/^}/.test(all[i])) break; }
-  const text = out.join('\n');
-  if (call.die) call.die.text = text;
-  return text;
+  if (!call || !call.file || !call.die) return '';
+  if (call.die.text === undefined) call.die.text = functionRange(call.file, call.line).text;
+  return call.die.text;
 }
 // "i", "j + 1", "n - 1 - i" -> a number, or null
 function calculate(text, ints) {

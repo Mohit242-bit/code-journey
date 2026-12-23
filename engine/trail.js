@@ -17,7 +17,7 @@ class Trail {
 
   callsOpenAt(i) {
     const out = [];
-    for (let c = this.j.callOf[i]; c >= 0; c = this.j.calls[c].parent) out.unshift(this.j.calls[c]);
+    for (let c = this.j.callOf[Math.min(i, this.r.n - 1)]; c >= 0; c = this.j.calls[c].parent) out.unshift(this.j.calls[c]);
     return out;
   }
 
