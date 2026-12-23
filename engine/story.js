@@ -107,7 +107,7 @@ class Story {
     let n = call.last, m = null;
     for (let q = 0; q < 3 && n >= 0 && !m; q++) { m = /\breturn\b\s*(.*?)\s*;/.exec(this.text(n)); if (!m) n = this.prev[n]; }
     if (m) {
-      const events = j.eventsOf(n), expr = m[1].replace(/^\((.*)\)$/, '$1').trim(), kept = events.filter(e => r.kind[e] === STORE && /^(return)?$/.test(j.nameOf(e))).pop();
+      const events = j.eventsOf(n).filter(e => e < call.end), expr = m[1].replace(/^\((.*)\)$/, '$1').trim(), kept = events.filter(e => r.kind[e] === STORE && j.places[r.where[e]].col && /^return\b/.test(source.line(j.places[r.where[e]].file, j.places[r.where[e]].line).slice(j.places[r.where[e]].col - 1))).pop();
       if (kept !== undefined) { const x = this.value(kept, picture, type, ''); if (x) return x; }
       if (/^(-?\d+|'.'|[A-Z][A-Z0-9_]*|"[^"]*"|true|false)$/.test(expr)) return { text: expr, kind: expr === 'NULL' ? 'null' : 'plain' };
       if (NAME.test(expr)) { const e = events.filter(x => r.kind[x] === LOAD && j.nameOf(x).replace(/\s/g, '') === expr.replace(/\s/g, '')).pop(); if (e !== undefined && Math.min(8, r.size[e]) === sizeOf(type)) { const x = this.value(e, picture, type, expr); if (x) return x; } }

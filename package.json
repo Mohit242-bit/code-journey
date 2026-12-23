@@ -1,17 +1,87 @@
 {
   "name": "code-journey",
+  "displayName": "Code Journey",
   "version": "0.1.0",
   "private": true,
   "description": "See how your C program runs, and where a bad value came from. No AI, nothing leaves your computer.",
+  "publisher": "code-journey",
   "license": "MIT",
+  "keywords": ["c", "debug", "visualizer", "crash", "learn"],
+  "categories": ["Debuggers", "Visualization", "Education"],
   "bin": { "cj": "cli/cj.js" },
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=18", "vscode": "^1.106.0" },
   "os": ["linux"],
-  "files": ["cli", "engine", "recorder", "viewer"],
+  "files": ["cli", "engine", "recorder", "viewer", "extension"],
+  "main": "extension/extension.js",
   "scripts": {
     "test": "node --test tests/unit && node tests/odd.js && node tests/bugs.js",
     "unit": "node --test tests/unit",
     "bugs": "node tests/bugs.js --all",
-    "odd": "node tests/odd.js"
+    "odd": "node tests/odd.js",
+    "window": "node tests/window/run.js",
+    "pack": "node extension/pack.js"
+  },
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Code Journey builds and starts the programs of this folder." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "codeJourney.run", "title": "Run with Journey", "category": "Code Journey", "icon": "$(git-commit)" },
+      { "command": "codeJourney.runWith", "title": "Run with Journey: choose the program and its words…", "category": "Code Journey" },
+      { "command": "codeJourney.next", "title": "Step on", "category": "Code Journey", "icon": "$(chevron-right)", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.back", "title": "Step back", "category": "Code Journey", "icon": "$(chevron-left)", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.nextRound", "title": "Next loop round", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.backRound", "title": "Loop round before", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.toError", "title": "Go to the error", "category": "Code Journey", "icon": "$(error)", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.toStart", "title": "Go to the place where the bad value began", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.who", "title": "Who set this value?", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.find", "title": "Search in this run", "category": "Code Journey", "icon": "$(search)", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.browser", "title": "Show in the browser", "category": "Code Journey", "icon": "$(link-external)" },
+      { "command": "codeJourney.close", "title": "Close the journey", "category": "Code Journey", "icon": "$(close)", "enablement": "codeJourney.open" }
+    ],
+    "viewsContainers": {
+      "activitybar": [{ "id": "codeJourney", "title": "Code Journey", "icon": "extension/icon.svg" }],
+      "panel": [{ "id": "codeJourneyStory", "title": "Journey", "icon": "extension/icon.svg" }],
+      "secondarySidebar": [{ "id": "codeJourneyData", "title": "Journey", "icon": "extension/icon.svg" }]
+    },
+    "views": {
+      "codeJourney": [
+        { "id": "codeJourney.path", "name": "Path" },
+        { "id": "codeJourney.runs", "name": "Saved runs" }
+      ],
+      "codeJourneyStory": [{ "id": "codeJourney.story", "name": "Journey", "type": "webview" }],
+      "codeJourneyData": [{ "id": "codeJourney.data", "name": "Journey", "type": "webview" }]
+    },
+    "viewsWelcome": [
+      { "view": "codeJourney.path", "contents": "See every step of your C program, and where a bad value came from.\n[Run with Journey](command:codeJourney.run)\n[Choose the program and its words…](command:codeJourney.runWith)\nNothing leaves your computer." }
+    ],
+    "menus": {
+      "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId == c", "group": "navigation@9" }],
+      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId == c", "group": "navigation@9" }],
+      "view/title": [
+        { "command": "codeJourney.back", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@1" },
+        { "command": "codeJourney.next", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@2" },
+        { "command": "codeJourney.toError", "when": "view == codeJourney.path && codeJourney.failed", "group": "navigation@3" },
+        { "command": "codeJourney.find", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@4" },
+        { "command": "codeJourney.browser", "when": "view == codeJourney.path && codeJourney.open", "group": "a@1" },
+        { "command": "codeJourney.close", "when": "view == codeJourney.path && codeJourney.open", "group": "a@2" }
+      ]
+    },
+    "keybindings": [
+      { "command": "codeJourney.next", "key": "alt+shift+right", "when": "codeJourney.open" },
+      { "command": "codeJourney.back", "key": "alt+shift+left", "when": "codeJourney.open" },
+      { "command": "codeJourney.nextRound", "key": "alt+shift+pagedown", "when": "codeJourney.open" },
+      { "command": "codeJourney.backRound", "key": "alt+shift+pageup", "when": "codeJourney.open" }
+    ],
+    "configuration": {
+      "title": "Code Journey",
+      "properties": {
+        "codeJourney.clang": { "type": "string", "default": "", "scope": "machine", "description": "Which clang to use (version 14 or newer). Empty: search for it." },
+        "codeJourney.seconds": { "type": "number", "default": 10, "minimum": 1, "description": "Stop the program after this many seconds." },
+        "codeJourney.notes": { "type": "boolean", "default": true, "description": "Show the values at the end of the lines." }
+      }
+    }
   }
 }

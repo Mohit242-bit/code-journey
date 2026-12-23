@@ -27,6 +27,7 @@ const KEEP_RUNS = 10;
  * @param {number} [o.seconds]
  * @param {boolean} [o.deep]       true: always do the second check. false: never
  * @param {(commands: string[], file: string) => Promise<boolean>} [o.allow]   asked before commands from a journey.json run for the first time
+ * @param {(stop: () => void) => void} [o.onStart]   gives you a function that stops the program
  * @param {(what: string) => void} [o.onState]  @param {(text: string) => void} [o.onBuild]  @param {(text: string, isError: boolean) => void} [o.onOutput]
  */
 async function follow(o) {
@@ -59,7 +60,7 @@ async function follow(o) {
     if (o.deep === false || o.terminal || o.stream || quickLook(path.join(folder, 'run.rec')).touched) return;
     normal = build(project, { checks: 'none' }).then(p => run({ ...options, input: o.input === undefined ? '' : o.input, program: p, folder: path.join(folder, 'plain'), seconds: options.seconds - 1.5 })).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
   }, 1000);
-  const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput });
+  const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput, onStart: o.onStart });
   clearTimeout(slow);
   if (!result.recording) throw new BuildError('The program ran, but it made no recording. Was it built with cj-cc?');
   about.seconds = result.seconds; about.first = !!o.first;

@@ -31,6 +31,7 @@ function drawArray(a, act) {
 function drawThings(list, act, wide) {
   const by = new Map(list.map(t => [t.id, t])), into = new Set(), place = new Map(), extra = [];
   for (const t of list) for (const l of t.links) if (l.shown && l.to !== t.id) into.add(l.to);
+  const twoWays = list.some(t => t.links.some(l => l.to !== t.id && by.get(l.to) && by.get(l.to).links.some(k => k.to === t.id)));       // next and prev: a list, not a tree
   const starts = [...list.filter(t => !into.has(t.id)), ...list.filter(t => t.tags.length), ...list], W = 92, H = 74, main = [];
   let column = 0, deep = 0;
   const put = first => {                                       // children first, then the parent above the middle of them
@@ -39,7 +40,7 @@ function drawThings(list, act, wide) {
     while (stack.length) {
       const f = stack[stack.length - 1], links = f.t.links, l = links[f.i++];
       if (l) {
-        const t = by.get(l.to), pair = links.length === 2;
+        const t = by.get(l.to), pair = links.length === 2 && !twoWays;
         if (t && !place.has(t.id)) { place.set(t.id, { x: 0, y: f.y + 1 }); main.push([f.t.id, t.id, l]); deep = Math.max(deep, f.y + 1); stack.push({ t, y: f.y + 1, i: 0, xs: [], up: f }); } else {
           if (t) extra.push([f.t.id, t.id, l]);
           if (pair && links.some(k => k !== l && k.shown && !(place.has(k.to) && f.i > 1 && !f.xs.length)) && !t) { f.xs.push(column + 0.5); column += 0.55; }        // an empty side of a tree keeps its room
@@ -55,7 +56,7 @@ function drawThings(list, act, wide) {
     column += 0.3;
   };
   for (const t of starts) if (!place.has(t.id)) put(t);
-  const total = Math.max(column - 0.3, 1) * W, scale = Math.max(0.62, Math.min(1, wide / total)), left = Math.max(0, (wide / scale - total) / 2), high = (deep + 1) * H - 14, X = id => left + place.get(id).x * W, Y = id => place.get(id).y * H + 10;
+  const total = Math.max(column - 0.3, 1) * W + (extra.length ? 40 : 0), scale = Math.max(0.62, Math.min(1, wide / total)), left = Math.max(0, (wide / scale - total) / 2), high = (deep + 1) * H - 14, X = id => left + place.get(id).x * W, Y = id => place.get(id).y * H + 10;
   const line = ([a, b, l], back) => { const x1 = X(a), y1 = Y(a) + 44, x2 = X(b), y2 = Y(b) - 3; return h('path', { class: `${back ? 'back' : ''}${l.isNew ? ' new' : ''}`, 'marker-end': 'url(#tip-of-arrow)', d: a === b ? `M${x1 + 26} ${Y(a) + 14} c34 -26 34 34 2 20` : back ? `M${x1 + 30} ${Y(a) + 24} C${x1 + 74} ${Y(a) + 24} ${x2 + 74} ${Y(b) + 16} ${x2 + 34} ${Y(b) + 16}` : `M${x1} ${y1} C${x1} ${y1 + 13} ${x2} ${y2 - 13} ${x2} ${y2}` }); };
   return h('div', { class: 'pic', style: { height: high * scale + 12 + 'px' } }, h('div', { style: { transform: `scale(${scale})`, width: Math.max(total, wide / scale) + 'px', height: high + 'px' } },
     h('svg', {}, h('defs', {}, h('marker', { id: 'tip-of-arrow', viewBox: '0 0 8 8', refX: '6', refY: '4', markerWidth: '7', markerHeight: '7', orient: 'auto' }, h('path', { d: 'M0 0 8 4 0 8z' }))), main.map(m => line(m)), extra.map(m => line(m, true))),

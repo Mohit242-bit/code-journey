@@ -1,0 +1,359 @@
+'use strict';
+// VS Code: the code stays in the normal editor. We only add marks to it, a tree with all calls,
+// the data on the right side, and the sentence with the time line at the bottom.
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { Worker } = require('worker_threads');
+
+const VIEWER = path.join(__dirname, '../viewer');
+
+// ---------------------------------------------------------------- the worker thread
+
+class Engine {
+  constructor(on) { this.on = on; this.open = new Map(); this.last = 0; }
+  start() {
+    if (this.worker) return;
+    const clang = vscode.workspace.getConfiguration('codeJourney').get('clang');
+    this.worker = new Worker(path.join(__dirname, 'worker.js'), { env: { ...process.env, ...(clang ? { CJ_CLANG: clang } : {}) }, resourceLimits: { maxOldGenerationSizeMb: 4096 } });
+    this.worker.on('message', async m => {
+      if (m.reply) return this.worker.postMessage({ reply: m.reply, answer: await this.on.allow(m.allow) });
+      if (!m.id) return this.on.news(m);
+      const w = this.open.get(m.id);
+      this.open.delete(m.id);
+      if (m.error) w.no(Object.assign(new Error(m.error), { details: m.details })); else w.ok(m.answer);
+    });
+    const broken = e => { for (const w of this.open.values()) w.no(e); this.open.clear(); this.worker = null; };
+    this.worker.on('error', broken); this.worker.on('exit', () => broken(new Error('The worker stopped.')));
+  }
+  ask(what, data = {}) { this.start(); return new Promise((ok, no) => { const id = ++this.last; this.open.set(id, { ok, no }); this.worker.postMessage({ ...data, what, id }); }); }
+  dispose() { if (this.worker) this.worker.terminate(); }
+}
+
+// ---------------------------------------------------------------- the two web views
+
+class Part {
+  constructor(name, journey) { this.name = name; this.journey = journey; this.view = null; }
+  resolveWebviewView(view) {
+    this.view = view;
+    const w = view.webview, nonce = crypto.randomBytes(16).toString('base64url'), link = f => w.asWebviewUri(vscode.Uri.file(path.join(VIEWER, f))).toString();
+    w.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(VIEWER)] };
+    w.html = fs.readFileSync(path.join(VIEWER, 'index.html'), 'utf8')
+      .replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${w.cspSource}; script-src 'nonce-${nonce}'">`)
+      .replace('<html lang="en">', '<html lang="en" class="vscode">').replace('<body data-tab="data">', `<body data-tab="data" data-part="${this.name}">`)
+      .replace(/<link rel="icon"[^>]*>/, '').replace('href="style.css"', `href="${link('style.css')}"`).replace(/<script src="([\w.]+)">/g, (_, f) => `<script nonce="${nonce}" src="${link(f)}">`);
+    w.onDidReceiveMessage(m => this.hear(m));
+    view.onDidDispose(() => { this.view = null; });
+  }
+  async hear(m) {
+    const { journey } = this;
+    if (m.ready) { if (journey.now) this.send({ open: journey.now.run, at: journey.n }); return; }
+    if (m.moved) return journey.moved(m.moved, this);
+    if (!m.id) return;
+    try { this.send({ id: m.id, answer: m.question === 'runs' ? [] : await journey.ask(m.question, m.with, m.run) }); } catch (e) { this.send({ id: m.id, error: e.message }); }
+  }
+  send(m) { if (this.view) this.view.webview.postMessage(m); }
+}
+
+// ---------------------------------------------------------------- the tree with all calls
+
+class Path {
+  constructor(journey) { this.journey = journey; this.changed = new vscode.EventEmitter(); this.onDidChangeTreeData = this.changed.event; this.reset(); }
+  reset() { this.calls = new Map(); this.groups = new Map(); this.changed.fire(undefined); }
+  async getChildren(node) {
+    const { journey } = this;
+    if (!journey.now) return [];
+    if (node && node.group) return this.make(node.ids.slice(0, 2000), node, node.fn);
+    const out = [];
+    for (const g of await journey.ask('kids', { id: node ? node.id : -1 })) {
+      if (g.count <= 3) { out.push(...await this.make(g.ids, node, g.fn)); continue; }
+      const key = `${node ? node.id : -1}:${g.fn}`;
+      if (!this.groups.has(key)) this.groups.set(key, { group: true, key, fn: g.fn, ids: g.ids, count: g.count, parent: node });
+      out.push(this.groups.get(key));
+    }
+    return out;
+  }
+  async make(ids, parent) {
+    const need = ids.filter(id => !this.calls.has(id));
+    for (let i = 0; i < need.length; i += 300) for (const l of await this.journey.ask('labels', { ids: need.slice(i, i + 300) })) this.calls.set(l.id, { ...l, parent });
+    return ids.map(id => this.calls.get(id)).filter(Boolean);
+  }
+  getParent(node) { return node.parent; }
+  getTreeItem(x) {
+    if (x.group) { const t = new vscode.TreeItem(x.fn, vscode.TreeItemCollapsibleState.Collapsed); t.id = 'g' + x.key; t.description = `${x.count} times`; return t; }
+    const t = new vscode.TreeItem(x.fn, x.kids ? (x.parent ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
+    t.id = `${this.journey.now.run}:${x.id}`;
+    t.description = `${x.fn === 'main' ? '' : `(${x.args})`}${x.back ? ` → ${x.back}` : ''}`;
+    t.tooltip = `${x.fn}(${x.args})${x.back ? ` gave back ${x.back}` : ''}`;
+    if (x.stop) t.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('errorForeground')); else if (x.born) t.iconPath = new vscode.ThemeIcon('circle-filled', new vscode.ThemeColor('editorWarning.foreground'));
+    t.command = { command: 'codeJourney.go', title: 'Go there', arguments: [x.step] };
+    return t;
+  }
+  // The node of a call: open the way from main() down to it.
+  async find(way) {
+    let node;
+    for (const id of way) {
+      if (id === null) return null;
+      const kids = await this.getChildren(node);
+      let next = kids.find(k => k.id === id);
+      if (!next) { const g = kids.find(k => k.group && k.ids.includes(id)); if (!g) return null; next = (await this.getChildren(g)).find(k => k.id === id); if (!next) return null; }
+      node = next;
+    }
+    return node;
+  }
+}
+
+class Runs {
+  constructor(journey) { this.journey = journey; this.changed = new vscode.EventEmitter(); this.onDidChangeTreeData = this.changed.event; }
+  async getChildren(node) {
+    const { journey } = this, root = journey.now ? journey.now.root : journey.lastRoot;
+    if (node || !root) return [];
+    return (await journey.engine.ask('ask', { root, question: 'runs' }).catch(() => [])).map(r => ({ ...r, root }));
+  }
+  getTreeItem(r) {
+    const t = new vscode.TreeItem([r.name, ...r.args].join(' '));
+    t.description = r.status === 'ok' ? 'no error' : r.why; t.tooltip = new Date(r.date).toLocaleString();
+    t.iconPath = new vscode.ThemeIcon(r.status === 'ok' ? 'pass' : 'error');
+    t.command = { command: 'codeJourney.openRun', title: 'Open', arguments: [r.root, r.id] };
+    return t;
+  }
+}
+
+// ---------------------------------------------------------------- the journey itself
+
+class Journey {
+  constructor(context) {
+    this.context = context; this.now = null; this.n = 0; this.step = null; this.lastRoot = null; this.changedFiles = new Set();
+    this.log = vscode.window.createOutputChannel('Code Journey');
+    this.engine = new Engine({ allow: c => this.allow(c), news: m => this.news(m) });
+    this.parts = [new Part('data', this), new Part('story', this)];
+    this.path = new Path(this); this.runs = new Runs(this);
+    this.tree = vscode.window.createTreeView('codeJourney.path', { treeDataProvider: this.path, showCollapseAll: true });
+    this.status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50); this.status.command = 'codeJourney.find';
+    const colour = (c, extra) => vscode.window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: new vscode.ThemeColor(c), ...extra }), lane = vscode.OverviewRulerLane;
+    this.marks = {
+      now: colour('editor.stackFrameHighlightBackground'),
+      stop: colour('inputValidation.errorBackground', { overviewRulerColor: new vscode.ThemeColor('editorError.foreground'), overviewRulerLane: lane.Full }),
+      born: colour('inputValidation.warningBackground', { overviewRulerColor: new vscode.ThemeColor('editorWarning.foreground'), overviewRulerLane: lane.Full }),
+      note: vscode.window.createTextEditorDecorationType({ after: { margin: '0 0 0 2.5em' } }),
+    };
+    this.lenses = new vscode.EventEmitter(); this.onDidChangeCodeLenses = this.lenses.event;
+    context.subscriptions.push(this.engine, this.log, this.tree, this.status, ...Object.values(this.marks));
+  }
+  ask(question, what, run) { if (!this.now) return Promise.reject(new Error('no run is open')); return this.engine.ask('ask', { root: this.now.root, run: run || this.now.run, question, with: what }); }
+
+  // ---------------------------------------------------------------- running
+
+  async allow(commands) { return (await vscode.window.showWarningMessage('journey.json wants to run these commands. Allow them for this project?', { modal: true, detail: commands.join('\n') }, 'Allow')) === 'Allow'; }
+  news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] }); }
+
+  /** What to run: the last command of this folder, or the C file in the editor. */
+  async run(uri) {
+    const editor = vscode.window.activeTextEditor, doc = uri instanceof vscode.Uri ? await vscode.workspace.openTextDocument(uri) : editor && editor.document, folder = this.folderOf(doc), last = this.context.workspaceState.get('last');
+    if (last && last.cwd === folder && (!doc || !/\bmain\s*\(/.test(doc.getText()) || last.file === doc.uri.fsPath || !last.file)) return this.start(last);
+    if (doc && doc.languageId === 'c' && /\bmain\s*\(/.test(doc.getText())) {
+      const dir = path.dirname(doc.uri.fsPath), managed = ['Makefile', 'makefile', 'GNUmakefile', 'CMakeLists.txt', 'journey.json'].some(f => fs.existsSync(path.join(dir, f)) || fs.existsSync(path.join(folder, f)));
+      if (!managed) return this.start({ line: path.relative(folder, doc.uri.fsPath), cwd: folder, file: doc.uri.fsPath });
+    }
+    return this.runWith();
+  }
+  folderOf(doc) { const f = doc && vscode.workspace.getWorkspaceFolder(doc.uri); return f ? f.uri.fsPath : vscode.workspace.workspaceFolders ? vscode.workspace.workspaceFolders[0].uri.fsPath : doc ? path.dirname(doc.uri.fsPath) : process.cwd(); }
+  async runWith() {
+    const editor = vscode.window.activeTextEditor, cwd = this.folderOf(editor && editor.document), last = this.context.workspaceState.get('last');
+    const line = await vscode.window.showInputBox({ title: 'Run with Journey', prompt: 'What do you type in the terminal to start it?', placeHolder: './bill butter      or      bill.c butter', value: last ? last.line : editor && editor.document.languageId === 'c' ? path.relative(cwd, editor.document.uri.fsPath) : './', ignoreFocusOut: true });
+    if (line && line.trim()) return this.start({ line: line.trim(), cwd });
+  }
+  async start(what) {
+    if (this.running) { vscode.window.showInformationMessage('A program is still running.'); return; }
+    if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('Code Journey starts programs. So it only works in a folder that you trust.'); return; }
+    const [program, ...args] = splitWords(what.line);
+    await vscode.workspace.saveAll(false);
+    await this.context.workspaceState.update('last', what);
+    this.log.clear(); this.running = true;
+    try {
+      const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Journey: ${what.line}`, cancellable: true }, (progress, cancel) => {
+        this.progress = progress; cancel.onCancellationRequested(() => this.engine.ask('stop'));
+        return this.engine.ask('run', { targets: [program], args, cwd: what.cwd, input: what.input, seconds: vscode.workspace.getConfiguration('codeJourney').get('seconds') });
+      });
+      await this.open(r.root, r.run);
+      if (r.status === 'waits_for_input') this.askInput(what);
+    } catch (e) {
+      if (e.details) this.log.append('\n' + e.details);
+      if ((await vscode.window.showErrorMessage(`Code Journey: ${e.message}`, 'Show the output')) === 'Show the output') this.log.show();
+    } finally { this.running = false; this.progress = null; }
+  }
+  async askInput(what) {
+    if ((await vscode.window.showInformationMessage('The program waits for something that you type.', 'Type it now')) !== 'Type it now') return;
+    const text = await vscode.window.showInputBox({ title: 'Input for the program', prompt: 'Write \\n for a new line.', ignoreFocusOut: true });
+    if (text !== undefined) return this.start({ ...what, input: text.replace(/\\n/g, '\n') + '\n' });
+  }
+
+  // ---------------------------------------------------------------- opening a run
+
+  async open(root, run) {
+    this.now = { root, run }; this.lastRoot = root; this.changedFiles.clear();
+    const info = this.info = await this.ask('start');
+    const flag = (k, v) => vscode.commands.executeCommand('setContext', 'codeJourney.' + k, v);
+    await flag('open', info.steps > 0); await flag('failed', info.stop >= 0);
+    this.path.reset(); this.runs.changed.fire(undefined);
+    this.n = info.first; this.step = null;
+    this.parts.forEach(p => p.send({ open: run }));
+    await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});
+    await vscode.commands.executeCommand('codeJourney.story.focus').then(undefined, () => {});
+    if (info.steps) await this.go(info.first);
+    else if (info.card.stopped) { await this.show(info.card.stopped.file, info.card.stopped.line, false); this.paint(); }
+    this.status.text = info.steps ? '' : `$(error) ${info.card.why}`; this.status.show();
+    if (info.steps) this.drawStatus();
+  }
+  close() {
+    this.now = null; this.info = null; this.step = null; this.status.hide();
+    vscode.commands.executeCommand('setContext', 'codeJourney.open', false); vscode.commands.executeCommand('setContext', 'codeJourney.failed', false);
+    this.path.reset(); this.paint();
+  }
+
+  // ---------------------------------------------------------------- moving
+
+  async go(n) {
+    if (!this.info || !this.info.steps) return;
+    const step = await this.ask('step', { n: Math.max(0, Math.min(this.info.steps - 1, n)) });
+    this.parts.forEach(p => p.send({ go: step.n }));
+    await this.arrive(step);
+  }
+  // A web view moved: the other view, the editor and the tree follow.
+  moved(step, from) {
+    if (!this.info || (this.step && this.step.n === step.n)) return;
+    this.parts.forEach(p => { if (p !== from) p.send({ go: step.n }); });
+    return this.arrive(step);
+  }
+  async arrive(step) {
+    this.step = step; this.n = step.n;
+    this.drawStatus();
+    await this.show(step.file, step.line, true);
+    this.paint(); this.lenses.fire();
+    if (this.tree.visible) { const node = await this.path.find(step.way).catch(() => null); if (node && this.step === step) this.tree.reveal(node, { select: true, focus: false }).then(undefined, () => {}); }
+  }
+  drawStatus() { this.status.text = `$(git-commit) Journey: step ${this.n + 1} of ${this.info.steps}`; this.status.show(); }
+  full(name) { return path.isAbsolute(name) ? name : path.join(this.now.root, name); }
+  async show(name, line, quiet) {
+    const uri = vscode.Uri.file(this.full(name));
+    if (!fs.existsSync(uri.fsPath)) return;
+    const shown = vscode.window.visibleTextEditors.find(e => e.document.uri.fsPath === uri.fsPath), editor = await vscode.window.showTextDocument(uri, { viewColumn: shown ? shown.viewColumn : vscode.ViewColumn.Active, preserveFocus: quiet, preview: true });
+    const range = new vscode.Range(line - 1, 0, line - 1, 0);
+    editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    await this.compare(editor.document, name);
+  }
+  // Did somebody change the file after the run? Then our line numbers may be wrong, and we do not draw on it.
+  async compare(doc, name) {
+    if (this.changedFiles.has(name)) return;
+    const f = await this.ask('file', { name }).catch(() => null);
+    if (!f || f.lines.join('\n') === doc.getText().replace(/\r\n/g, '\n')) return;
+    this.changedFiles.add(name);
+    vscode.window.showInformationMessage(`${path.basename(name)} was changed after this run.`, 'Run again').then(x => { if (x) this.start(this.context.workspaceState.get('last')); });
+  }
+
+  // ---------------------------------------------------------------- marks in the editor
+
+  nameOf(doc) { return this.now && doc.uri.scheme === 'file' ? path.relative(this.now.root, doc.uri.fsPath) : null; }
+  paint() {
+    const { info, step } = this, notes = vscode.workspace.getConfiguration('codeJourney').get('notes');
+    for (const e of vscode.window.visibleTextEditors) {
+      const name = this.nameOf(e.document), at = { now: [], stop: [], born: [], note: [] }, c = info && info.card, same = p => p && (p.file === name || p.file === e.document.uri.fsPath);
+      const line = l => (l >= 1 && l <= e.document.lineCount ? e.document.lineAt(l - 1).range : null);
+      if (info && name && !this.changedFiles.has(name)) {
+        const failed = c.status !== 'ok', stop = failed && same(c.stopped) ? c.stopped.line : 0, born = failed && same(c.born) && !(stop && c.born.line === stop) ? c.born.line : 0, here = step && step.file === name;
+        if (here && step.line !== stop && step.line !== born) at.now.push(line(step.line));
+        if (stop) at.stop.push(line(stop));
+        if (born) at.born.push(line(born));
+        const texts = new Map();
+        if (here && notes) for (const [l, t] of Object.entries(step.notes)) texts.set(+l, { text: t.map(x => x.text + (x.answer === undefined ? '' : (x.text ? '  ' : '') + (x.answer ? 'yes' : 'no'))).join(', '), colour: +l === step.line ? 'editorInfo.foreground' : 'editorCodeLens.foreground' });
+        if (born) texts.set(born, { text: '● ' + (texts.has(born) ? texts.get(born).text : 'look here first'), colour: 'editorWarning.foreground' });
+        if (stop) texts.set(stop, { text: '✕ ' + c.why, colour: 'editorError.foreground' });
+        for (const [l, t] of texts) if (line(l)) at.note.push({ range: line(l), renderOptions: { after: { contentText: t.text, color: new vscode.ThemeColor(t.colour) } } });
+      }
+      for (const k of Object.keys(at)) e.setDecorations(this.marks[k], at[k].filter(Boolean));
+    }
+  }
+  provideCodeLenses(doc) {
+    const name = this.nameOf(doc), { step } = this, out = [];
+    if (!step || step.file !== name || this.changedFiles.has(name)) return out;
+    for (const l of step.loops) {
+      if (l.file !== name || l.line > doc.lineCount) continue;
+      const range = new vscode.Range(l.line - 1, 0, l.line - 1, 0), add = (title, n) => out.push(new vscode.CodeLens(range, { title, command: n === undefined ? '' : 'codeJourney.go', arguments: [n] }));
+      add('‹ Round before', l.back); add(l.done ? `${l.count} rounds, done` : `Round ${l.round + 1}${l.cut ? '' : ` of ${l.count}`}`); add('Next round ›', l.next);
+    }
+    return out;
+  }
+  async variable(doc, position) {                              // the variable under the mouse, if it belongs to the function that we look at
+    const { step } = this, name = this.nameOf(doc), word = doc.getWordRangeAtPosition(position, /[A-Za-z_]\w*/);
+    if (!step || !word || step.file !== name) return null;
+    if (!step.data) step.data = (await this.ask('step', { n: step.n })).data;
+    for (const f of step.data.frames) if (!f.waiting) { const v = f.rows.find(r => r.name === doc.getText(word)); if (v) return { v, word }; }
+    return null;
+  }
+  async provideHover(doc, position) {
+    const x = await this.variable(doc, position);
+    if (!x) return null;
+    const m = new vscode.MarkdownString();
+    m.appendCodeblock(`${x.v.name}${x.v.kind === 'pointer' ? ' ' : ' = '}${x.v.text}`, 'c');         // a code block: texts of the program can never become links
+    m.appendMarkdown(`[Who set this?](command:codeJourney.who?${encodeURIComponent(JSON.stringify([{ name: x.v.name, addr: x.v.addr, size: x.v.size }]))})  at step ${this.n + 1}`);
+    m.isTrusted = { enabledCommands: ['codeJourney.who'] };
+    return new vscode.Hover(m, x.word);
+  }
+
+  // ---------------------------------------------------------------- questions
+
+  async who(v) {
+    if (!v || !v.addr) { const e = vscode.window.activeTextEditor, x = e && await this.variable(e.document, e.selection.active); if (!x) { vscode.window.showInformationMessage('Put the cursor on a variable of the function that is open now.'); return; } v = x.v; }
+    const w = await this.ask('who', { addr: v.addr, size: v.size, n: this.n }), item = (s, icon) => ({ label: `$(${icon}) ${s.text}`, description: `${s.file}:${s.line}`, detail: s.why, step: s.step });
+    const items = [...w.stops.map(s => item(s, s.made ? 'circle-filled' : 'arrow-up')), ...(w.parts.length ? [{ label: 'It was made from', kind: vscode.QuickPickItemKind.Separator }, ...w.parts.map(s => item(s, 'arrow-up'))] : [])];
+    if (!items.length) { vscode.window.showInformationMessage(w.never ? `Nobody set ${v.name} yet.` : 'I lost the trail here. I do not know who set this.'); return; }
+    const x = await vscode.window.showQuickPick(items, { title: `Who set ${v.name}?`, matchOnDetail: true });
+    if (x && x.step >= 0) await this.go(x.step);
+  }
+  async find() {
+    const q = vscode.window.createQuickPick();
+    let last = '';
+    q.placeholder = 'A function, a value like 42, or some text'; q.matchOnDescription = q.matchOnDetail = true;
+    q.onDidChangeValue(async text => {
+      last = text; q.busy = true;
+      const groups = text.trim() ? await this.ask('find', { text }).catch(() => []) : [];
+      if (text !== last) return;
+      q.items = groups.flatMap(g => [{ label: g.title, kind: vscode.QuickPickItemKind.Separator }, ...g.items.map(x => ({ label: x.text, description: `${x.place}  ${x.note}`, alwaysShow: true, step: x.step }))]); q.busy = false;
+    });
+    q.onDidAccept(() => { const x = q.selectedItems[0]; q.hide(); if (x && x.step >= 0) this.go(x.step); });
+    q.onDidHide(() => q.dispose()); q.show();
+  }
+  async browser() {
+    const root = this.now ? this.now.root : this.lastRoot;
+    if (!root) { vscode.window.showInformationMessage('There is no run yet. First: Run with Journey.'); return; }
+    await vscode.env.openExternal(vscode.Uri.parse(await this.engine.ask('page', { root })));
+  }
+  round(d) { const l = this.step && this.step.loops[0]; if (l) return this.go(d > 0 ? l.next : l.back); }
+}
+
+// "./bill 'white bread' 2" -> ["./bill", "white bread", "2"]
+function splitWords(line) {
+  const out = [];
+  let now = null, quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) { if (c === quote) quote = ''; else if (c === '\\' && quote === '"' && /["\\]/.test(line[i + 1] || '')) now += line[++i]; else now += c; } else if (c === '"' || c === "'") { quote = c; now = now || ''; } else if (c === '\\' && i + 1 < line.length) now = (now || '') + line[++i]; else if (/\s/.test(c)) { if (now !== null) out.push(now); now = null; } else now = (now || '') + c;
+  }
+  if (now !== null) out.push(now);
+  return out;
+}
+
+function activate(context) {
+  const j = new Journey(context), c = { language: 'c', scheme: 'file' }, on = (name, f) => context.subscriptions.push(vscode.commands.registerCommand('codeJourney.' + name, (...a) => Promise.resolve(f(...a)).catch(e => { vscode.window.showErrorMessage(`Code Journey: ${e.message}`); })));
+  on('run', uri => j.run(uri)); on('runWith', () => j.runWith()); on('openRun', (root, run) => j.open(root, run)); on('close', () => j.close());
+  on('go', n => j.go(n)); on('next', () => j.go(j.n + 1)); on('back', () => j.go(j.n - 1)); on('nextRound', () => j.round(1)); on('backRound', () => j.round(-1));
+  on('toError', () => j.info && j.info.stop >= 0 && j.go(j.info.stop)); on('toStart', () => j.info && j.info.born >= 0 && j.go(j.info.born));
+  on('who', v => j.who(v)); on('find', () => j.find()); on('browser', () => j.browser());
+  context.subscriptions.push(
+    ...j.parts.map(p => vscode.window.registerWebviewViewProvider('codeJourney.' + p.name, p, { webviewOptions: { retainContextWhenHidden: true } })),
+    vscode.window.registerTreeDataProvider('codeJourney.runs', j.runs), vscode.languages.registerCodeLensProvider(c, j), vscode.languages.registerHoverProvider(c, j),
+    vscode.window.onDidChangeVisibleTextEditors(() => j.paint()), vscode.workspace.onDidChangeTextDocument(e => { const n = j.nameOf(e.document); if (j.info && n && e.contentChanges.length && !j.changedFiles.has(n) && j.info.files.some(f => f.name === n)) { j.changedFiles.add(n); j.paint(); j.lenses.fire(); } }));
+  return { journey: j, splitWords };                           // for our own tests
+}
+module.exports = { activate, deactivate() {}, splitWords };

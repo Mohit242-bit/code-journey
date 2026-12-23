@@ -2,7 +2,7 @@
 // The screen: remembers where we are in the run, asks the engine, and lets draw.js draw.
 (() => {
   // How to ask: the browser page asks our small server, VS Code asks the extension.
-  const code = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null, waiting = new Map();
+  const code = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null, part = document.body.dataset.part || '', waiting = new Map();
   let asked = 0;
   const send = message => (code ? new Promise((ok, no) => { const id = ++asked; waiting.set(id, { ok, no }); code.postMessage({ ...message, id }); }) : fetch('ask', { method: 'POST', body: JSON.stringify(message) }).then(a => a.json().then(x => { if (!a.ok) throw new Error(x.error); return x; })));
   const ask = (question, what) => send({ question, run: S.run, with: what }).then(x => { $('gone') && $('gone').remove(); return x; }, e => { if (e instanceof TypeError) lost(); throw e; });
@@ -13,7 +13,7 @@
 
   // ---------------------------------------------------------------- opening a run
 
-  async function openRun(id) {
+  async function openRun(id, first = -1) {
     stop(); close();
     Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null });
     const info = S.info = await ask('start');
@@ -28,7 +28,7 @@
     $('range').max = info.steps - 1;
     $('error').hidden = info.stop < 0;
     const start = /^#(\d+)$/.exec(location.hash);
-    await go(start ? Math.min(info.steps - 1, start[1] - 1) : info.first);
+    await go(first >= 0 ? first : start ? Math.min(info.steps - 1, start[1] - 1) : info.first);
     drawTime(true);
   }
   // The build failed, or there is no recording: show the file and the message.
@@ -63,13 +63,14 @@
     drawSentence($('say'), x.say);
     $('count').textContent = `${number(x.n + 1)} / ${number(S.info.steps)}`;
     $('range').value = x.n; $('back').disabled = x.n === 0; $('next').disabled = x.n === S.info.steps - 1;
-    history.replaceState(null, '', '#' + (x.n + 1));
+    if (code) code.postMessage({ moved: { n: x.n, file: x.file, line: x.line, notes: x.notes, loops: x.loops, call: x.call, way: x.way } }); else history.replaceState(null, '', '#' + (x.n + 1));
+    if (part === 'data') { drawData($('data'), x.data, act); drawWatch(); return drawOutput(); }              // in VS Code every view only draws its own part
+    if (part === 'story') { drawTime(); return drawLoop(); }
     if (!S.files.has(S.file)) await loadFile(S.file);
     drawTabs(); codeRows.set(S.files.get(S.file).lines.length);
     if (S.file === x.file) codeRows.show(x.line - 1);
     drawData($('data'), x.data, act); drawWatch(); drawOutput(); drawTime(); drawLoop();
     await drawPath();
-    if (code) code.postMessage({ moved: { n: x.n, file: x.file, line: x.line, notes: x.notes, loops: x.loops, call: x.call } });
   }
   async function loadFile(name) { const f = await ask('file', { name }); f.dark = comments(f.lines); S.files.set(name, f); }
   async function openFile(name, line) { if (!S.files.has(name)) await loadFile(name); S.file = name; drawTabs(); codeRows.set(S.files.get(name).lines.length); codeRows.show((line || S.now.line) - 1, true); }
@@ -110,7 +111,7 @@
   const pathRow = i => {
     const r = S.rows[i];
     if (!r) return null;
-    const style = { '--d': Math.min(r.depth, 14) };
+    const style = { '--d': r.depth <= 6 ? r.depth : 6 + Math.min(3, (r.depth - 6) / 20) };
     if (r.gap) return h('div', { class: 'r gap', style }, '… many calls inside each other …');
     if (r.group) return h('button', { class: 'r', style, on: { click: () => { if (S.groups.has(r.group)) S.groups.delete(r.group); else S.groups.add(r.group); drawPath(true); } } }, h('span', { class: 'tw' }, S.groups.has(r.group) ? '▾' : '▸'), h('span', { class: 'fn' }, r.fn), h('span', { class: 'n' }, `${number(r.count)} times`));
     const l = S.labels.get(r.id), on = S.now && r.id === S.now.call, kind = `r${on ? ' on' : ''}${l && l.stop ? ' err' : l && l.born ? ' src' : ''}`;
@@ -296,9 +297,14 @@
   let sized = 0;
   new ResizeObserver(() => { clearTimeout(sized); sized = setTimeout(() => { codeRows.paint(); pathRows.paint(); pathRows2.paint(); if (S.now) { drawData($('data'), S.now.data, act); drawWatch(); drawTime(); } }, 60); }).observe(document.body);
 
-  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.open) openRun(m.open); else if (m.go !== undefined) step(m.go); });
+  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.open) openRun(m.open, m.at); else if (m.go !== undefined && m.go !== S.n) step(m.go); });
   for (const side of ['left', 'right']) { const x = store.get(side); if (x) document.documentElement.style.setProperty('--' + side, x + 'px'); }
-  theme(store.get('theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')); tab('data');
+  if (code) {                                                  // VS Code tells us its colours with a class on the page
+    const follow = () => theme(/vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark');
+    new MutationObserver(follow).observe(document.body, { attributes: true, attributeFilter: ['class'] }); follow(); code.postMessage({ ready: true });
+    if (!S.info) $('say').textContent = 'Run a program with Journey to see its steps here.';
+  } else theme(store.get('theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+  tab('data');
   if (!code) ask('runs').then(list => (list.length ? openRun(list[0].id) : $('say').append('There is no saved run here. First: cj run ./program')), () => {});
   window.journey = { go: step, open: openRun, state: S };
 })();

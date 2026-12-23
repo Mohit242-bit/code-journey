@@ -29,6 +29,12 @@ test('calls say what goes in and what comes out', async () => {
   assert.equal(l.args, '21'); assert.equal(l.back, '42');
 });
 
+test('results of functions that stand on one line are right, or not told', async () => {
+  const v = await look('static int twice(int x) { return x * 2; }\nstatic int same(int x) { return x; }\nstatic int two(int x) { if (x) return 7; return 8; }\nstatic int add(int a, int b) { return a + b; }\nint main(void) {\n  int a = twice(21), b = same(5), c = two(1), d = two(0);\n  if (add(a, b) != 47) return 1;\n  return c + d - 15;\n}\n');
+  const back = Object.fromEntries(v.labels({ ids: v.j.calls.map(c => c.id) }).map(l => [`${l.fn}(${l.args})`, l.back]));
+  assert.deepEqual(back, { 'main()': back['main()'], 'twice(21)': '42', 'same(5)': '5', 'two(1)': '7', 'two(0)': '8', 'add(42, 5)': '' });
+});
+
 test('a line that only calls a function with fixed values has its own step', async () => {
   const v = await look('static int n;\nstatic void add(int x) { n += x; }\nint main(void) {\n  add(1);\n  add(2);\n  add(3);\n  return n - 6;\n}\n');
   for (const line of [4, 5, 6]) assert.equal(v.j.steps.filter(s => s.line === line).length, 1, `line ${line}`);
