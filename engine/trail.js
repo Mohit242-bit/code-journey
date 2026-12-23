@@ -52,7 +52,7 @@ class Trail {
     if (depth > 40) return [];
     const { j, r } = this, w = j.lastWrite(a, before), block = j.blockAt(a, before);
     if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true }];
-    const v = j.variableAt(a, this.callsOpenAt(before));
+    const v = j.variableAt(a, [...j.openElsewhere(before), ...this.callsOpenAt(before)]);
     if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, place: { file: v.call.file, line: this.declared(v) } }];
     if (v && v.call && !v.call.cut && w < v.call.at && this.isParameter(v)) {                                               // a big struct that was given by value
       const p = j.byValue(v.call.at).find(x => a >= x.to && a < x.to + x.size), site = j.siteOf(v.call);

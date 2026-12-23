@@ -68,7 +68,19 @@ class Journey {
   nameOf(i) {                                                  // the name in the source at event i
     const p = this.places[this.rec.where[i]];
     if (p.name === null) p.name = p.own ? source.nameAt(p.file, p.line, p.col) : '';
+    if (!p.exact && p.own && this.rec.kind[i] === LOAD && this.callOf[i] >= 0) { p.exact = true; p.name = this.exactName(i, p); }
     return p.name;
+  }
+  // To read p->list[i], the program reads p, then p->list, then the element. All three stand at almost the same place in the text. Types and addresses tell which one it is.
+  exactName(i, p) {
+    const r = this.rec, call = this.calls[this.callOf[i]], code = r.codes[r.where[i]] - r.base - 1, size = r.size[i], { member, names } = source.namesAt(p.file, p.line, p.col);
+    if (names.length < 2 || !call.die) return p.name;
+    const fits = name => { const t = this.typeOfName(call, name, code); return !!t && !/^(array|struct|union)$/.test(t.tag) && sizeOf(t) === size; };
+    if (member) return fits(names[0]) ? names[0] : p.name;
+    const v = variables(call.die).filter(x => x.name === names[0] && code >= x.low && code <= x.high).pop(), g = v ? null : this.globalAt(r.addr[i]);
+    const itself = v ? v.local && call.frame + v.die.frame === r.addr[i] : !!g && g.name === names[0] && g.addr === r.addr[i];
+    if (itself && fits(names[0])) return names[0];
+    return names.filter(n => n.endsWith(']') && fits(n)).pop() || p.name;
   }
 
   // ---------------------------------------------------------------- the one pass
@@ -171,6 +183,20 @@ class Journey {
       if (!again.loop) { again.loop = { id: this.loops.length, call: call.id, file, line, rounds: [again.step] }; this.loops.push(again.loop); }
       again.loop.rounds.push(call.step);
     }
+  }
+
+  // The calls of the OTHER threads that are open at event e. A pointer often points into the thread that started this one.
+  openElsewhere(e, mine = this.rec.thread[Math.min(e, this.rec.n - 1)]) {
+    const out = [];
+    if (this.stacks.filter(Boolean).length < 2) return out;
+    if (!this.byThread) { this.byThread = []; for (const c of this.calls) (this.byThread[c.thread] = this.byThread[c.thread] || []).push(c); }
+    this.byThread.forEach((list, t) => {
+      if (t === mine) return;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].at < e) lo = m + 1; else hi = m; }
+      for (let c = list[lo - 1], k = 0; c && k < 200; c = this.calls[c.parent], k++) if (c.end < 0 || c.end > e) out.unshift(c);
+    });
+    return out;
   }
 
   // The next event of the same thread. We look only a little ahead.

@@ -18,14 +18,14 @@ class Picture {
     if (!before) for (const e of j.eventsOf(n)) if (j.rec.kind[e] === 2 || j.rec.kind[e] === 9) this.changed.push([j.rec.addr[e], j.rec.length(e)]);
     this.open = [];                                            // the calls that are open now, the newest first
     for (let c = j.steps[n].call; c >= 0; c = j.calls[c].parent) this.open.push(j.calls[c]);
-    this.stack = this.open.slice().reverse();
+    this.stack = [...j.openElsewhere(this.end, this.open[0].thread), ...this.open.slice().reverse()];
   }
   /** The memory at one event, seen from this call. For the values in the list of calls. */
   static atEvent(j, event, call) {
     const p = Object.create(Picture.prototype);
     p.j = j; p.n = -1; p.end = event; p.memory = j.memoryAt(event); p.changed = []; p.open = [];
     for (let c = call; c >= 0 && p.open.length < 200; c = j.calls[c].parent) p.open.push(j.calls[c]);
-    p.stack = p.open.slice().reverse();
+    p.stack = [...j.openElsewhere(event), ...p.open.slice().reverse()];
     return p;
   }
   isNew(addr, size) { return this.changed.some(([a, n]) => a < addr + size && addr < a + n); }

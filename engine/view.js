@@ -66,8 +66,9 @@ class View {
     n = this.step_(n);
     const { j, story } = this, s = j.steps[n], old = new Map(), writes = story.writes(n), before = new Picture(j, n, true);
     for (const w of writes) { const t = j.rec.kind[w.event] === STORE ? story.typeAt(w.event) : null; if (t && sizeOf(t) <= 8) old.set(w.addr, before.value(w.addr, t, w.name)); }
-    const picture = new Picture(j, n), say = story.tell(n, old, picture), data = picture.make();
-    return { n, call: s.call, fn: j.calls[s.call].fn, file: this.short(s.file), line: s.line, say, data, notes: this.notes(n, picture), loops: this.loops(n), way: this.way(s.call), over: this.over(n, 1), overBack: this.over(n, -1), printed: this.printed(n), stop: !!this.card.stopped && this.card.stopped.step === n };
+    const picture = new Picture(j, n), say = story.tell(n, old, picture), data = picture.make(), t = j.rec.thread[s.event];
+    if (j.stacks.filter(Boolean).length > 1) say.unshift(t ? `Thread ${t + 1}: ` : 'Main thread: ');
+    return { n, thread: t, call: s.call, fn: j.calls[s.call].fn, file: this.short(s.file), line: s.line, say, data, notes: this.notes(n, picture), loops: this.loops(n), way: this.way(s.call), over: this.over(n, 1), overBack: this.over(n, -1), printed: this.printed(n), stop: !!this.card.stopped && this.card.stopped.step === n };
   }
 
   // The notes beside the lines: only this call, and only the current round of every loop.

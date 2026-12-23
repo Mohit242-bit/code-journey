@@ -44,6 +44,16 @@ function nameAt(file, n, col) {
   return end ? end[1].trim() : '';
 }
 
+// All names that begin or go on at this column, the short ones first. For "p->list[i]" at p: p, p->list, p->list[i]. member: the column is at "list".
+function namesAt(file, n, col) {
+  const t = line(file, n), rest = t.slice(col - 1), m = AT_START.exec(rest);
+  if (!m) return { member: false, names: [] };
+  const before = BEFORE_MEMBER.exec(t.slice(0, col - 1)), names = [];
+  let now = before ? before[0] : '';
+  for (const part of m[0].match(/^\w+|\s*(?:->|\.)\s*\w+|\[[^[\]]*\]/g)) names.push(now += part);
+  return { member: !!before, names };
+}
+
 // Splits "a, f(b, c), d" at the commas outside brackets. Stops at the bracket that closes the call.
 function args(text) {
   const out = [];
@@ -83,4 +93,4 @@ function rightSide(file, n, col) {
 }
 const indent = t => t.length - t.trimStart().length;
 
-module.exports = { lines, line, column, has, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };
+module.exports = { lines, line, column, has, forget, remember, nameAt, namesAt, args, callAt, filledArgument, rightSide, indent, PATH };

@@ -52,7 +52,8 @@ function addQuietLines(r, elf, dwarf, wanted) {
     if (!numbers.has(code)) { numbers.set(code, r.codes.length); r.codes.push(code); }
     before.push(i); where.push(numbers.get(code));
   };
-  const goTo = (frame, spot, i) => { const l = linesOf(spot.k); for (let g = frame.g + 1; g < spot.g; g++) say(i, l[g]); frame.g = spot.g; };
+  // too: the event itself makes no step (the end of a function), so its own line must be told as well: "return 2;"
+  const goTo = (frame, spot, i, too = 0) => { const l = linesOf(spot.k); for (let g = frame.g + 1; g < spot.g + too; g++) say(i, l[g]); frame.g = spot.g; };
 
   for (let i = 0; i < r.n; i++) {
     const kind = r.kind[i], t = r.thread[i], stack = stacks[t] || (stacks[t] = []);
@@ -72,7 +73,7 @@ function addQuietLines(r, elf, dwarf, wanted) {
       if (stack.some(x => x.f === spot.f)) { while (stack[stack.length - 1].f !== spot.f) stack.pop(); frame = stack[stack.length - 1]; } else stack.push(frame = { k: -1, g: 0, f: spot.f });
       broken = true;
     }
-    if (frame.k === spot.k) { if (kind === BLOCK) frame.g = spot.g; else if (spot.g > frame.g) goTo(frame, spot, i); else frame.g = spot.g; } else {
+    if (frame.k === spot.k) { if (kind === BLOCK) frame.g = spot.g; else if (spot.g > frame.g) goTo(frame, spot, i, kind === LEAVE ? 1 : 0); else frame.g = spot.g; } else {
       if (kind === BLOCK && !broken && frame.k >= 0) { const l = linesOf(frame.k); for (let g = frame.g + 1; g < l.length; g++) say(i, l[g]); }      // the block before is finished
       frame.k = spot.k; frame.g = spot.g;
     }

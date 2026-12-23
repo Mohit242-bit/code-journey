@@ -63,7 +63,7 @@ class Story {
     }
     const open = [];
     for (let c = j.callOf[e], q = 0; c >= 0 && q < 200; c = j.calls[c].parent, q++) open.unshift(j.calls[c]);
-    const v = j.variableAt(p, open);
+    const v = j.variableAt(p, [...j.openElsewhere(e), ...open]);
     if (v && v.type && v.type.tag === 'array' && p !== v.addr) return { text: `→ ${v.name}[${Math.floor((p - v.addr) / sizeOf(typeOf(v.type)))}]`, kind: 'pointer' };
     if (v) return { text: `→ ${v.name}`, kind: 'pointer' };
     if (to && to.tag === 'function_type') { const g = j.dwarf.place(f + 1); if (g.fn) return { text: `→ ${g.fn}()`, kind: 'pointer' }; }
@@ -279,7 +279,7 @@ class Story {
     if (/^continue\s*;/.test(text)) { say('It goes on with the next round.'); return out; }
     const reads = this.reads(n, picture);
     if (out.length && card.stopped && card.stopped.step === n && card.status !== 'ok') return out;                 // the failure says it already
-    say('This line runs: ', code(short(text, 90)), '.', ...(reads.length ? [' Here ', ...list(reads.map(x => code(x))), '.'] : []));
+    say('This line runs: ', code(short(text.replace(/;$/, ''), 90)), '.', ...(reads.length ? [' Here ', ...list(reads.map(x => code(x))), '.'] : []));
     return out;
   }
   startsOnly(n) { const { j } = this; for (const e of j.eventsOf(n)) if (j.places[j.rec.where[e]].line && j.rec.kind[e] !== BLOCK) return false; return true; }
