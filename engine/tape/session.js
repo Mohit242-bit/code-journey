@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { run } = require('../run');
+const { ownFolder, BuildError } = require('../build');
 const { useNames } = require('../secrets');
 const { explain } = require('./advice');
 const { Play } = require('./play');
@@ -21,7 +22,12 @@ function cardOf(play, result) { const d = new Data(play, play.lang); return new 
 async function followTape(o, project, about, folder) {
   const lang = LANGUAGES[project.language], state = o.onState || (() => {}), args = about.args, settings = project.settings || {};
   about.language = lang.id;
-  if (lang.prepare) { state('build'); const bad = await lang.prepare(project, folder, o); if (bad) return { card: finish(bad), journey: null, output: bad.output }; }
+  if (lang.prepare) {                                          // a language that has to be compiled first
+    state('build');
+    const bad = await lang.prepare(project, ownFolder(project.root));
+    if (bad && bad.noMain) throw new BuildError(bad.noMain);
+    if (bad) return { card: finish(syntaxCard(bad.file, bad.line, lang.words.syntax(bad.message, bad.code, bad.text), bad.text)), journey: null, output: bad.output, result: { stdout: '', stderr: bad.output, code: 1, signal: 0, left: [] } };
+  }
   state('run');
   const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: how.env };
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
@@ -32,8 +38,9 @@ async function followTape(o, project, about, folder) {
     const plain = lang.normal(project, args, folder);
     normal = run({ ...common, env: { ...plain.env }, input: o.input === undefined ? '' : o.input, program: plain.program, args: plain.args, folder: path.join(folder, 'plain'), seconds: seconds - 1.5 }).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
   }, 1000);
-  const result = await run({ ...common, program: how.program, args: how.args, folder, seconds, terminal: o.terminal, stream: o.stream, events: o.events || 2400000, first: o.first, watch: true, memory: o.memory, onOutput: o.onOutput, onStart: o.onStart });
+  const result = await run({ ...common, program: how.program, args: how.args, folder, seconds, terminal: o.terminal, stream: o.stream, events: o.events || 2400000, first: o.first, watch: true, gentle: how.gentle, memory: o.memory, onOutput: o.onOutput, onStart: o.onStart });
   clearTimeout(slow);
+  try { result.locks = JSON.parse(fs.readFileSync(path.join(folder, 'run.locks'), 'utf8')); } catch { /* no threads that block each other */ }
   try { result.alive = JSON.parse(fs.readFileSync(path.join(folder, 'run.alive'), 'utf8')); } catch { /* it was not stopped, or it could not say it */ }
   about.seconds = result.seconds; about.first = !!o.first;
   if (result.input !== undefined) fs.writeFileSync(path.join(folder, 'input.txt'), result.input, { mode: 0o600 });

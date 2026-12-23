@@ -27,7 +27,11 @@ function nearKey(m, o, key, e) {
   }
   return null;
 }
-function twinLine(m, o, twin, e) { const q = m.r.follow({ object: o.id, key: twin.key, e })[0]; if (q) m.stops.push({ ...q, kind: 'setting', made: false, why: `the similar key ${m.d.keyText(m.t.words[twin.key], e)} is put in here` }); }
+function twinLine(m, o, twin, e) {
+  const q = m.r.follow({ object: o.id, key: twin.key, e })[0], by = q && q.site ? m.s.get(q.site) : null, from = !by ? 0 : by.kind === 'call' && by.args[0] ? by.args[0][1] : by.kind === 'item' ? by.key : 0;
+  if (from && m.s.get(from).kind !== 'const') m.further.unshift(...m.r.ofSite(from, m.p.fieldAt(o, twin.key, e).event + 1, q.call));       // where does the similar key come from?
+  if (q) m.stops.push({ ...q, kind: 'setting', made: false, why: `the similar key ${m.d.keyText(m.t.words[twin.key], e)} is put in here` });
+}
 
 /** settings.get("height") gives None (undefined, null), because there is no such key */
 function noKey(m) {

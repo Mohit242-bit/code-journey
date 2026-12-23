@@ -1,6 +1,7 @@
 'use strict';
 // Makes the card: what happened, where, which value was bad, and the way of this value back to the line where it began.
 // This file knows the diary, but no language. What an error message means is in python.js, javascript.js, java.js.
+const { often, swallowed } = require('./often');
 const { OP, STATEMENTS } = require('./read');
 const { short, LISTS, quote } = require('./data');
 const { PUTS } = require('./trail');
@@ -59,7 +60,7 @@ class Maker {
     }
     return step.site;
   }
-  kids(s) { return (s.kids || []).filter(k => !STATEMENTS.has(this.s.get(k).kind) || this.s.get(k).kind === 'function'); }
+  kids(s) { return (s.kids || []).filter(k => { const q = this.s.get(k); return !q.silent && (!STATEMENTS.has(q.kind) || q.kind === 'function'); }); }       // silent: nobody notes it, like the "this" that Java adds by itself
   into(k) {                                                    // the first part of this expression that is calculated
     if (!k) return 0;
     const s = this.s.get(k);
@@ -190,10 +191,17 @@ class Maker {
       put({ ...at, why: `${name || 'it'} was made empty here` });
       return;
     }
+    if (s.kind === 'call' && this.lang.emptyStream) { const n = this.stops.length; put({ ...at, why: `${name || 'it'} is empty, because nothing came out of this`, made: false }); if (this.lang.emptyStream(this, s.id, b.event, b.call)) return; this.stops.length = n; }
     if (s.kind === 'call' && s.name === 'filter') {
       const no = this.r.noMatch(s, p.lastAt(s.id, b.event, b.call, [OP.c]));
       put({ ...at, why: no.why.replace('found nothing', 'gave back nothing') });
       if (no.site) this.moreParts([no.site], { event: no.event, call: no.call });
+      return;
+    }
+    if (s.kind === 'build' && s.sizes) {                       // new int[n], and n is 0
+      const k = s.sizes[0], n = this.s.get(k);
+      put({ ...at, why: `${name || 'it'} is made here with the size 0`, made: n.kind === 'const' });
+      if (n.kind !== 'const') this.follow(k, { e: b.event, call: b.call });
       return;
     }
     if (s.kind === 'build') {
@@ -265,6 +273,8 @@ class Maker {
     const s = this.s.get(site), x = this.d.objectOf(this.raw(site, now) || 'u');
     if (found.place !== undefined) { const f = x && this.d.field(x, String(found.place), now.e); if (x && this.changedInLoop(x, now)) return; if (f) { this.show(site, now); this.stops.push(...this.r.follow({ object: x.id, key: f.key, e: now.e })); this.goDeeper(found.text, found.off); this.letIn(); } return; }
     this.show(site, now);
+    const bare = x && this.lang.noText ? this.lang.noText(this, x, this.text(site), JSON.parse(t.valueAt(e)), now) : null;
+    if (bare) { this.stops.push({ kind: 'setting', made: true, ...bare }); return; }
     if (x && this.inList(x, site, found.text, found.off, now)) { this.letIn(); return; }
     if (s.kind === 'const') { this.decided(p.steps[n].site, now); return; }
     this.follow(site, now);
@@ -410,13 +420,17 @@ class Maker {
     const last = found.path[found.path.length - 1];
     this.card.bad.unshift({ name: short(name + found.path.map(q => r.nameOf(q.object, q.key)).join(''), 50), value: found.text });
     const way = r.follow({ object: last.object.id, key: last.key, e: now.e }), leaf = d.parse(this.p.raw((this.p.fieldAt(last.object, last.key, now.e) || {}).val) || 'u');
-    if (!this.twoNames(x, name, way, now)) { this.stops.push(...way); if (leaf.plain !== undefined) this.goDeeper(this.lang.squeeze ? this.lang.squeeze(leaf.plain) : leaf.plain, Math.max(0, off - found.from - 1)); }
+    if (!this.twoNames(x, name, way, now, site)) { this.stops.push(...way); if (leaf.plain !== undefined) this.goDeeper(this.lang.squeeze ? this.lang.squeeze(leaf.plain) : leaf.plain, Math.max(0, off - found.from - 1)); }
     return this.stops.length > 0;
   }
   // ordered = numbers; ordered.sort(): both names belong to the same list
-  twoNames(x, name, way, now) {
-    const by = way.find(s => s.site && ['inside', 'moved', 'put'].includes(s.kind) || (s.site && this.s.get(s.site).kind === 'item')), of = by && this.s.get(by.site).of, other = of ? this.text(of) : '', c = this.p.calls[now.call];
-    if (!by || !other || other === name || by.call !== now.call) return false;
+  twoNames(x, name, way, now, site) {
+    const by = way.find(s => s.site && ['inside', 'moved', 'put'].includes(s.kind) || (s.site && this.s.get(s.site).kind === 'item')), of = by && this.s.get(by.site).of, other = of ? this.text(of) : '', c = by && this.p.calls[by.call];
+    if (!by || !other || !c) return false;
+    if (by.call !== now.call) {                                // a function changed it. Did this name have the list before that?
+      const at = this.s.get(site), old = at.kind === 'name' ? this.p.varAt(this.p.owner(this.p.calls[now.call], at) || this.p.calls[now.call], at.name, now.e) : null;
+      if (!old || old.event > by.event || !/^\w+$/.test(other)) return false;
+    } else if (other === name) return false;
     if (!/^\w+$/.test(other)) return this.twoOwners(x, name, other, of, by, way);
     const w = this.p.varAt(c, other, by.event), s = w && w.site > 0 ? this.s.get(w.site) : null, from = s && s.from ? this.s.get(s.from) : null;
     if (!from || this.p.raw(w.val) !== 'o' + x.id || !['name', 'attr', 'item'].includes(from.kind)) return false;
@@ -499,9 +513,17 @@ class Maker {
     if (!quiet) { card.status = 'never_ends'; card.why = 'the program did not end'; }
     if (last < 0) return;
     card.stopped = this.spotOf(last);
+    const locks = quiet ? [] : (this.run.locks || []).filter(q => this.s.files[q[2]]);
+    if (locks.length) {                                        // two threads, and each of them has the lock that the other one needs
+      card.status = 'still_waits'; card.why = `${locks.length === 2 ? 'two' : locks.length} threads wait for each other, so none of them can go on: ${locks.map(q => `${q[0]} needs the lock that ${q[1]} holds`).join(', and ')}`;
+      this.stops.push(...locks.map(q => { const file = this.s.files[q[2]].path, step = p.steps.findLastIndex(y => y.line === q[3] && y.file === file); return { kind: 'setting', made: false, why: `${q[0]} waits here for the lock of ${q[1]}`, step, file, line: q[3] }; }));
+      const at = this.stops[this.stops.length - 1]; at.made = true; card.stopped = this.spot(at.file, at.line, at.step < 0 ? last : at.step);
+      return;
+    }
     if (!quiet && this.run.alive && p.open < 0) {              // no line of the program was running: something from outside keeps it alive
-      const by = [...new Set(this.run.alive.map(n => (/^Timeout|^Immediate/.test(n) ? 'a timer' : /Server/.test(n) ? 'a server that listens' : /Socket|TCP|HTTP|TLS/.test(n) ? 'an open connection' : /^FS/.test(n) ? 'a file that is watched' : /Process/.test(n) ? 'another program' : '')).filter(Boolean))];
+      const by = [...new Set(this.run.alive.map(n => (/^Timeout|^Immediate/.test(n) ? 'a timer' : /Server/.test(n) ? 'a server that listens' : /Socket|TCP|HTTP|TLS/.test(n) ? 'an open connection' : /^FS/.test(n) ? 'a file that is watched' : /Process/.test(n) ? 'another program' : /^pool /.test(n) ? 'a thread pool that nobody closed' : /^thread /.test(n) ? `the thread ${n.slice(7)}` : '')).filter(Boolean))];
       card.status = 'still_waits'; card.why = `all lines are done, but the program does not end${by.length ? `: ${by.join(' and ')} keeps it alive` : ''}`;
+      if (this.lang.alive) this.lang.alive(this);
       return;
     }
     const open = [];
@@ -554,6 +576,7 @@ class Maker {
 
   finish() {
     const { card, p } = this, key = x => x.file + ':' + x.line, seen = new Map(), line = s => { const o = this.spot(s.file, s.line, s.step), v = s.val === undefined || s.val === null ? undefined : short(this.d.text(s.val, s.event, s.name, 50), 60); return { ...o, kind: s.kind === 'setting' ? 'set' : s.kind, why: words.stop(s, v), made: !!s.made }; };
+    if (/^(crash|wrong_output)$/.test(card.status)) { if (this.lang.after) this.lang.after(this); often(this); }
     let born = null;
     for (const s of this.stops) {
       if (!s.line || !s.file) continue;
@@ -579,6 +602,8 @@ class Maker {
       more.push(...way);
       for (const s of way.filter(x => x.made && x.parts)) todo.push(...this.r.parts(s));
     }
+    const hid = swallowed(this, [...this.stops, ...more]);
+    if (hid) { const o = line(hid), old = card.chain.find(q => key(q) === key(o)); for (const q of card.chain) q.made = false; if (old) Object.assign(old, o); else { seen.set(key(o), o); card.chain.push(o); } card.born = { file: o.file, line: o.line, text: o.text }; }
     more.splice(12, 0, ...this.around().slice(0, 6));
     for (const s of more) { if (!s.line || !s.file) continue; const o = line(s); if (seen.has(key(o)) || (card.stopped && key(card.stopped) === key(o))) continue; seen.set(key(o), o); card.more.push(o); if (card.more.length >= 16) break; }
     if (card.status === 'never_ends' || card.status === 'still_waits') card.more = [];

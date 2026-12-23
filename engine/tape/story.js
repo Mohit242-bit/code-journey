@@ -20,9 +20,11 @@ class Story {
     this.events(n, (e, o) => {
       if (o !== OP.w) return;
       const s = this.s.get(t.a[e]), c = p.owner(p.calls[p.steps[n].call], s);
+      if (s.name === this.lang.self && s.scope === 'l') return;       // after super(…): the object itself was not changed
       if (!c) { if (s.scope === 'k' && t.valueAt(e)[0] !== 'k') out.push({ name: s.name, now: this.d.value(t.valueAt(e), e, s.name), old: null, event: e, site: s, raw: t.valueAt(e) }); return; }
       const w = p.varAt(c, s.name, e), before = w && w.i > 0 ? p.varAt(c, s.name, e - 1) : null, raw = t.valueAt(e);
       if (raw[0] === 'k' || raw[0] === 'm' || (raw === 'U' && s.empty && n > 0 && p.steps[n].how === 'enter') || (raw === 'u' && p.steps[n].how !== 'line' && !/^del\b/.test(this.s.line(s)))) return;
+      if (before && p.stepOf[before.event] === n && before.val >= 0 && p.raw(before.val) === raw && out.some(q => q.name === s.name)) return;       // a pattern gives the same value two times
       out.push({ name: s.name, now: this.d.value(raw, p.endOf(n), s.name), old: before && before.val >= 0 ? this.d.value(p.raw(before.val), p.steps[n].event - 1, s.name) : null, event: e, site: s, raw, oldRaw: before ? p.raw(before.val) : null });
     });
     return out;
@@ -56,7 +58,7 @@ class Story {
     for (const c of this.d.open(n).slice(0, 1)) for (const v of c.vars.keys()) { const w = p.varAt(c, v, p.endOf(n)); if (w && p.raw(w.val) === raw) return v; }
     return '';
   }
-  placeName(c, key) { const name = c.name || this.lang.kindOf('o', c.object), k = this.t.words[key]; return c.object.kind === 'object' || c.object.kind === 'class' || c.object.kind === 'error' ? `${name}.${k}` : `${name}[${LISTS.has(c.object.kind) ? k : short(this.d.keyText(k, c.event), 30)}]`; }
+  placeName(c, key) { const name = c.name || this.lang.kindOf('o', c.object), k = this.t.words[key]; return ['object', 'class', 'error', 'enum'].includes(c.object.kind) ? `${name}.${k}` : `${name}[${LISTS.has(c.object.kind) ? k : short(this.d.keyText(k, c.event), 30)}]`; }
 
   changeWords(c, n) {
     const { p, d } = this, x = c.object, from = p.steps[n].event - 1, to = p.endOf(n), name = c.name || this.lang.kindOf('o', x), was = key => { const f = p.fieldAt(x, key, from); return f && f.val >= 0 ? p.raw(f.val) : null; }, is = key => { const f = p.fieldAt(x, key, to); return f && f.val >= 0 ? p.raw(f.val) : null; };
@@ -193,7 +195,7 @@ class Story {
     }
     const tellWrites = () => { for (const w of rest.splice(0, 5)) this.tellWrite(w, n, say); };
     if (site.kind === 'while' && site.name === 'for') tellWrites();       // for (let i = 0; i < 3; i++): i gets its value before the question
-    const fits = site.kind === 'match' ? this.fits(n) : null;
+    const fits = this.fits(n);
     if (fits) say(...fits);
     if (c && c.plain) { if (c.ok) say(loop && loop.late ? 'The next round begins.' : `Round ${(s.round || 0) + 1}${loop && loop.ended ? ` of ${loop.rounds.length}` : ''} begins.`); } else if (c) {
       const yes = c.ok ? ['yes', 'yes'] : ['no', 'no'];
@@ -238,18 +240,30 @@ class Story {
     else say(code(w.name), w.oldRaw === w.raw && !y ? ' stays ' : ' is now ', ...(sum ? [code(sum), ' = '] : []), code(w.now.text), '.');
   }
   /** switch (day): which case is it? */
-  fits(n) { let out = null; this.events(n + 1 < this.p.steps.length ? n : n, (e, o) => { if (o === OP.t && this.s.get(this.t.a[e]).kind === 'branch') { const l = this.s.line(this.s.get(this.t.a[e])), m = /^case\s+(.+?):/.exec(l); out = m ? ['It is the case ', code(short(m[1], 60)), '.'] : ['No case fits, so it takes the last one: ', code('default'), '.']; } }); return out; }
+  fits(n) {
+    let out = null;
+    this.events(n, (e, o) => {
+      const s = o === OP.t ? this.s.get(this.t.a[e]) : null, up = s && s.kind === 'branch' && s.name === 'case' ? this.s.get(s.up) : null;
+      if (!up || !(up.kind === 'match' || up.kind === 'choice')) return;
+      const word = q => { const t = this.s.text(q), m = /^case\s+((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^"':-]|-(?!>))+?)\s*(?::|->)/.exec(/^(case|default)\b/.test(t) ? t : this.s.line(q)); return m ? m[1] : ''; };
+      const all = up.kids.map(k => this.s.get(k)).filter(q => q.kind === 'branch'), names = [word(s)];
+      for (let i = all.indexOf(s) - 1; i >= 0 && all[i].empty; i--) names.unshift(word(all[i]));        // case 1: case 2: they belong together
+      out = names.includes('') ? ['No case fits, so it takes ', code('default'), '.'] : ['It is the case ', code(short(names.join(', '), 60)), '.'];
+    });
+    return out;
+  }
   tellBack(s, say) {
     const { p, d } = this, b = s.back >= 0 ? p.calls[s.back] : null;
     if (s.waits >= 0) { const c = p.calls[s.call]; say(this.starts(p.calls[s.waits]), ' waits now (', code('await'), '), so ', code(c.module && c.parent < 0 ? 'the main program' : this.nameOfCall(c)), ' goes on.'); return; }
     if (s.woke) { say(this.starts(p.calls[s.call]), ' wakes up and goes on.'); return; }
     if (!b) return;
     if (s.slept) { const e = this.lastYield(b, s.event); say(code(b.fn), ' gave ', code(e >= 0 ? d.text(this.t.valueAt(e), e, '', 60) : '?'), '.'); return; }
-    if (this.lang.maker.test(b.fn)) { say('The new ', code(b.fn.replace(this.lang.maker, '') || 'object'), ' is ready.'); return; }
+    const by = b.via >= 0 ? this.s.get(this.t.a[b.via]) : null, inner = this.lang.maker.test(b.fn) && by && by.above || this.lang.maker.test(b.fn) && b.args[0] && p.calls[s.call].args.some(a => a.name === this.lang.self && p.raw(a.val) === p.raw(b.args[0].val));        // super(name): the same object goes on
+    if (this.lang.maker.test(b.fn) && !inner) { say('The new ', code(b.fn.replace(this.lang.maker, '') || 'object'), ' is ready.'); return; }
     if (b.module) { say(code(b.fn), ' is loaded.'); return; }
     if (!b.ok) return;
     const v = this.resultOf(b);
-    if (v && !(b.yields)) say(this.starts(b), ' gave back ', code(short(v.text, 100)), '.'); else say(code(this.nameOfCall(b)), ' is finished.');
+    if (v && !(b.yields)) say(this.starts(b), ' gave back ', code(short(v.text, 100)), '.'); else say(this.starts(b), ' is finished.');
   }
   lastYield(c, before) { for (let e = before - 1; e >= 0 && e > before - 40; e--) if (this.t.op[e] === OP.y) return e; return -1; }
   // "total + 3 * 2" with its values, if that says more than the result
@@ -272,6 +286,7 @@ class Story {
       case 'for': return ['The loop begins.'];
       case 'break': { let q = this.s.get(site.up); while (q && !['for', 'while', 'match', 'function'].includes(q.kind)) q = this.s.get(q.up); return q && q.kind === 'match' && !/^break\s+\w/.test(this.s.text(site)) ? ['It leaves the ', code('switch'), '.'] : ['It leaves the loop.']; }
       case 'continue': return ['It goes on with the next round.'];
+      case 'assign': { const v = site.value && this.s.get(site.value), w = v && v.kind === 'function' ? this.s.list.find(q => q && q.set && q.from === v.id && q.kind === 'name') : null; if (w) return [code(w.name), ' is now a small function. It does not run yet.']; }       // falls through
       default: return ['It does ', code(short(this.s.text(site).replace(/;$/, ''), 80)), '.'];
     }
   }

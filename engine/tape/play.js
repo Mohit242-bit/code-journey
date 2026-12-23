@@ -102,7 +102,7 @@ class Play {
           if (this.byRec.has(k)) break;                        // a long run: the second part begins with the calls that we know already
           const site = this.sites.get(+t.keyAt(e)) || null;
           if (!site) break;
-          const up = c && c.pending[c.pending.length - 1], id = calls.length, open = [], [outer, mark] = t.valueAt(e).split('\t');
+          const last = c && !site.once ? c.pending[c.pending.length - 1] : null, by = last ? this.sites.get(last.site) : null, up = by && !(site.maker && !by.new && !by.above) ? last : null, id = calls.length, open = [], [outer, mark] = t.valueAt(e).split('\t');
           const call = { id, rec: k, fn: site.kind === 'module' ? path.basename(this.sites.pathOf(site)) : site.name, site: site.id, file: this.sites.pathOf(site), line: site.line, parent: cur, from: cur, depth: c ? c.depth + 1 : 0, at: e, end: -1, ok: false, own: true, thread,
             args: [], back: null, by: steps.length ? steps.length - 1 : -1, via: up ? up.event : -1, own_: up ? up.own : false, first: -1, last: -1, mark: -1, vars: new Map(), loops: open, pending: [], outer: this.byRec.get(+outer || -1) ?? -1, made: mark ? this.marks.get(+mark) : undefined, module: site.kind === 'module', yields: 0 };
           if (up) { up.kid = id; const l = this.vias.get(up.event); if (l) l.push(id); else this.vias.set(up.event, [id]); }
@@ -119,6 +119,7 @@ class Play {
           if (!x) break;
           x.end = e; x.ok = t.keyAt(e) === '1' || t.valueAt(e) === '1';
           x.pending.length = 0;
+          if (x.via >= 0 && x.parent >= 0 && this.sites.get(t.a[x.via]).constant) calls[x.parent].pending.pop();       // enum Size { LARGE(5) }: nobody gets this value back
           if (cur === id) { cur = x.from; left = { call: id, to: cur, slept: false }; }
           break;
         }
@@ -206,7 +207,7 @@ class Play {
   owner(c, s) {
     switch (s.scope) {
       case 'l': return c;
-      case 'g': { const m = this.modules.get(s.file); return m === undefined ? null : this.calls[m]; }
+      case 'g': { const m = this.modules.get(s.home === undefined ? s.file : s.home); return m === undefined ? null : this.calls[m]; }
       case 'f': for (let x = c; x; x = this.calls[x.outer]) if (x.site === s.owner) return x; return null;
       default: return null;                                    // a name inside [x for x in …], or in the body of a class
     }

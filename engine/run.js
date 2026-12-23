@@ -45,6 +45,7 @@ function family(recording) {
  * @param {number} [o.seconds]        stop after this time
  * @param {number} [o.events]         how many events to keep
  * @param {number} [o.memory]         stop if the program uses more than so many MB
+ * @param {boolean} [o.gentle]        no signal: the recorder sees the file "stop" by itself and ends the program (Java dies at once from a signal)
  * @param {boolean} [o.watch]         look at its memory from outside (a program in C watches itself)
  * @param {boolean} [o.first]         keep the beginning of the run, not the end
  * @param {object} [o.env]
@@ -72,7 +73,7 @@ function run(o) {
     child.stderr.on('data', collect(err, true));
     if (child.stdin) { child.stdin.on('error', () => {}); if (o.stream) { o.stream.on('data', d => typed.push(d)); o.stream.pipe(child.stdin); } else if (o.input !== undefined) child.stdin.end(o.input); }
     const others = () => { for (const p of family(recording)) if (p !== child.pid) try { process.kill(p, 'SIGKILL'); } catch { /* it is gone */ } };
-    const stop = () => { stopping = true; if (o.watch) fs.writeFileSync(path.join(folder, 'stop'), ''); child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
+    const stop = () => { stopping = true; if (o.watch) fs.writeFileSync(path.join(folder, 'stop'), ''); if (!o.gentle) child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
 
     if (o.onStart) o.onStart(() => { if (!stopping) { byHand = true; if (asleep) waiting = true; else timedOut = true; stop(); } });
 

@@ -52,6 +52,23 @@ const LANGUAGES = {
     start(project, folder, args) { return { program: project.tool.program, args: ['--expose-internals', '--no-memory-reducer', ...bigStack(), path.join(RECORDER, 'javascript/record.js'), folder, project.root, ...project.target, ...args] }; },
     normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
   },
+  java: {
+    id: 'java', name: 'Java', files: /\.java$/, starters: /^java$/,
+    get words() { return require('./java').java; },
+    signs: ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', '.git'],
+    find() { return require('./java-build').find(); },
+    tiny: ['Try.java', 'public class Try {\n  public static void main(String[] args) {\n    int total = 0;\n    for (int i = 1; i <= 3; i++) {\n      total += i;\n    }\n    System.out.println(total);\n  }\n}\n'],
+    missing: 'I need a JDK (the Java for programmers, with a compiler), version 17 or newer, and I did not find it. On Ubuntu: sudo apt install default-jdk',
+    /** Java must be compiled first. home: the folder .journey of the project */
+    prepare(project, home) { return require('./java-build').prepare(project, home); },
+    start(project, folder, args) {
+      const { made, recorder, classPath } = project;
+      fs.copyFileSync(path.join(made.folder, 'run.sites'), path.join(folder, 'run.sites'));
+      // A recorded call needs more room than a normal one
+      return { program: project.tool.program, args: ['-XX:+UseSerialGC', '-Xshare:auto', '-Xss6m', '--add-opens', 'java.base/java.lang=ALL-UNNAMED', '-cp', [path.join(made.folder, 'classes'), recorder, ...classPath].join(':'), made.main, ...args], gentle: true, env: { CJ_JAVA: folder, CJ_NOTES: path.join(made.folder, 'java.info') } };
+    },
+    normal(project, args) { return { program: project.tool.program, args: ['-cp', [path.join(project.made.folder, 'normal'), ...project.classPath].join(':'), project.made.main, ...args] }; },
+  },
 };
 
 /** A recorded call needs more room than a normal one. So functions that call themselves often get more, if the computer gives it to us */

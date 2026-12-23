@@ -1,0 +1,21 @@
+import java.math.*;
+import java.util.*;
+
+class Numbers {
+  static final int SIZE = 4; static final long BIG = 1L << 40; static final String NAME = "n" + SIZE; static final double HALF = 1 / 2.0; static byte b = (byte) 200; static short sh = 3; static char c = 'a'; static float f = 1.1f; static long total;
+  static int calls; static int once() { return ++calls; }
+  static void over(int x) { System.out.print("int "); } static void over(long x) { System.out.print("long "); } static void over(double x) { System.out.print("double "); } static void over(Object x) { System.out.print("Object "); } static void over(Integer x) { System.out.print("Integer "); } static void over(char x) { System.out.print("char "); } static void over(int... x) { System.out.print("many" + x.length + " "); }
+  public static void main(String[] args) {
+    System.out.println(b + " " + (b & 0xff) + " " + (b >> 1) + " " + (b >>> 1) + " " + (byte) (b << 1) + " " + ~b + " " + (5 ^ 3 | 8) + " " + (-17 >> 2) + " " + (-17 >>> 28) + " " + -17 / 5 + " " + -17 % 5 + " " + Math.floorMod(-17, 5));
+    b += 100; sh *= 2; sh++; c += 1; c++; f /= 3; total += 1.9; total -= 3; total <<= 3; System.out.println(b + " " + sh + " " + c + " " + f + " " + total + " " + (c + 1) + (char) (c + 1) + (int) c);
+    int i = 5; i = i++ + ++i; System.out.println(i + " " + i-- + " " + --i); int[] a = { 1, 2, 3, 4 }; int k = 0; a[k++] = a[k] + k++; a[k]++; a[once()] += once(); a[a[0] - 1] <<= 2; System.out.println(Arrays.toString(a) + k + calls);
+    System.out.println(Integer.MAX_VALUE + 1); System.out.println(Long.MIN_VALUE - 1 + " " + (int) 3.99e20 + " " + (long) -2.5 + " " + (int) Double.NaN + " " + (char) 98 + " " + (short) 70000 + " " + 1e10f + " " + 100.0 / 3 + " " + 0.1f + (0.1 + 0.2) + " " + 1.0 / 0 + " " + -0.0 + " " + (0.0 == -0.0));
+    over(1); over('c'); over(1L); over(1f); over((byte) 1); over(Integer.valueOf(1)); over("s"); over(); over(1, 2); over(sh); over(c); over(a[0]); over(true ? 1 : 2.0); over((Object) 1); Integer w = 3; over(w); over(w + 1); System.out.println();
+    Integer x = 127, y = 127; System.out.println((x == y) + " " + x.equals(y) + " " + (x < y || x >= y)); Integer n = 5; n++; n += 2; System.out.println(n); Character ch = 'z'; ch--; System.out.println(ch); Double dd = 2.0; dd *= 1.5; System.out.println(dd); Long lo = 5L; System.out.println(lo.equals(5) + " " + lo.equals(5L) + " " + (lo == 5));
+    BigDecimal price = new BigDecimal("19.99").multiply(BigDecimal.valueOf(3)).setScale(1, RoundingMode.HALF_UP); BigInteger fact = BigInteger.ONE; for (int j = 2; j <= 25; j++) fact = fact.multiply(BigInteger.valueOf(j)); System.out.println(price + " " + fact + " " + fact.bitLength());
+    System.out.println(Integer.toBinaryString(42) + Integer.toHexString(-1) + Integer.parseInt("-7f", 16) + Long.parseLong("99") + Double.parseDouble("1e3") + Integer.valueOf(77) + NAME + SIZE + BIG + HALF); System.out.println(0x1F + 0b101 + 017 + 1_000 + 'a' + 2L + "" + 'a' + 1 + null + true + 1.0f);
+    boolean t = true, q = false; q |= t; t &= !q; t ^= true; System.out.println(t + " " + q + " " + (t & q | !t ^ q) + (once() > 0 || once() > 0) + (once() < 0 && once() > 0) + calls); System.out.println(i > 3 ? i > 5 ? "a" : "b" : "c"); final int z; if (i > 0) z = 1; else z = 2; System.out.println(z + (z == 1 ? 1 : 2.5));
+    double r = 0; for (double e = 0; e < 1; e += 0.25) r += e; System.out.println(r); int m = 0; do { m += 3; if (m == 6) continue; if (m > 20) break; } while (m < 100); System.out.println(m); for (int p = 0, s = 10; p < s; p += 3, s--) System.out.print(p * s + ","); for (;;) { if (--m < 15) break; } System.out.println(m); outer: for (int g = 2; ; g++) { for (int h = 2; h * h <= g; h++) if (g % h == 0) continue outer; if (g > 40) { System.out.println(g); break outer; } }
+    System.out.printf(Locale.ROOT, "%5d|%-6s|%05.1f|%x|%c|%b|%,d|%s%n", 42, "ab", 3.14159, 255, 'q', true, 1234567, List.of(1)); Random rnd = new Random(42); System.out.println(rnd.nextInt(100) + " " + rnd.nextInt(100)); System.out.println(Math.round(2.5) + Math.round(-2.5) + " " + Math.max(1, 2L) + Math.abs(-3.5) + (5 & 6) + (int) Math.signum(-4.0) + Math.sqrt(2)); assert m > 1000 : "never checked"; System.out.println(1 + 2 + "3" + 4 + 5); ;
+  }
+}

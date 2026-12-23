@@ -37,6 +37,7 @@ class Data {
     const { lang } = this;
     if (x.kind === 'other') return lang.other(x.type);
     if (x.kind === 'class') return lang.klass(x.type);
+    if (x.kind === 'enum') return x.type.split('.').pop();
     if (x.kind === 'error') { const m = this.fields(x, e, 1)[0], t = m ? this.parse(this.word(m.val)) : null; return `${x.type}(${t && t.plain ? quote(short(t.plain, 60)) : ''})`; }
     const own = !BOXED.has(x.kind), size = own ? 0 : this.size(x, e), [open, close] = own ? lang.object(x.type) : lang.brackets(x.kind, x.type);
     if (!own && !size) return lang.empty(x.kind, x.type);
