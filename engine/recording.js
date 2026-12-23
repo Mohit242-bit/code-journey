@@ -2,8 +2,8 @@
 // Reads the files that recorder.c wrote. Events are kept in flat arrays, because there can be millions.
 const fs = require('fs');
 
-const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10, WAIT: 11 };
-const HEADER = 4096, BYTES = 24, MAGIC = 0x324a43n;
+const KIND = { LOAD: 1, STORE: 2, BLOCK: 3, ENTER: 4, LEAVE: 5, ALLOC: 6, FREE: 7, PRINT: 8, COPY: 9, FROM: 10, WAIT: 11, PROBLEM: 12, LINE: 13 };       // LINE is not in the file: see quiet.js
+const HEADER = 4096, BYTES = 24, MAGIC = 0x334a43n;
 
 function readInto(fd, buffer, position) {
   for (let done = 0; done < buffer.length;) {
@@ -15,7 +15,7 @@ function readInto(fd, buffer, position) {
 
 class Recording {
   constructor(path) {
-    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(64);
+    const fd = fs.openSync(path, 'r'), head = Buffer.alloc(96);
     try {
       readInto(fd, head, 0);
       const h = i => Number(head.readBigUInt64LE(i * 8));
@@ -23,7 +23,8 @@ class Recording {
       const capacity = h(1), total = h(2);
       this.base = h(3); this.threads = h(4); this.touched = h(5) !== 0; this.asked = h(6) !== 0; this.total = total;
       const n = this.n = Math.min(total, capacity);
-      this.short = h(7) !== 0 && total > n;                    // only the beginning was kept, and the run went on after it
+      this.ring = h(8); this.saved = h(9); this.endedBy = h(10) - 1;      // endedBy: the thread in which the program failed, or -1
+      this.short = h(7) !== 0 && (total > n || h(11) !== 0);                    // only the beginning was kept, and the run went on after it
       this.lost = this.short ? 0 : total - n;                  // how many of the oldest events were overwritten
       const raw = Buffer.from(new ArrayBuffer(n * BYTES));
       const oldest = this.lost ? total % capacity : 0;
@@ -60,16 +61,37 @@ class Recording {
     }
   }
 
+  /** Puts new events of one kind into the recording. before: in front of which events (sorted). where: the numbers of their code addresses. */
+  insert(before, where, kind) {
+    const n = this.n, m = n + before.length, from = {}, names = ['kind', 'size', 'thread', 'addr', 'lo', 'hi', 'where'];
+    for (const x of names) { from[x] = this[x]; this[x] = new from[x].constructor(m); }
+    for (let q = 0, i = 0, to = 0; q <= before.length; q++) {
+      const end = q < before.length ? before[q] : n;
+      for (const x of names) this[x].set(from[x].subarray(i, end), to);
+      to += end - i; i = end;
+      if (q < before.length) { this.kind[to] = kind; this.size[to] = 1; this.thread[to] = from.thread[end]; this.where[to] = where[q]; to++; }
+    }
+    this.n = m;
+  }
+
   big(i) { return BigInt(this.hi[i]) << 32n | BigInt(this.lo[i]); }                     // the exact value
   number(i) { return this.hi[i] * 4294967296 + this.lo[i]; }                            // good for addresses and sizes
   bytes(i) {                                                                           // what a write put into memory
-    if (this.kind[i] === KIND.COPY) { const v = this.big(i), at = Number(v >> 20n), n = Number(v & 0xfffffn); return this.data.subarray(at, at + n); }
+    if (this.isFill(i)) return Buffer.alloc(Math.min(this.length(i), 1 << 24), this.hi[i] >>> 24);
+    if (this.kind[i] === KIND.COPY) { const v = this.big(i); return this.saves(Number(v >> 20n), Number(v & 0xfffffn)); }
     const b = Buffer.alloc(8);
     b.writeUInt32LE(this.lo[i], 0); b.writeUInt32LE(this.hi[i], 4);
     return b.subarray(0, Math.min(8, this.size[i]));
   }
-  length(i) { return this.kind[i] === KIND.COPY ? Number(this.big(i) & 0xfffffn) : Math.min(8, this.size[i]); }
-  text(i) { const at = this.addr[i]; return this.data.toString('utf8', at, at + this.number(i)); }           // for PRINT
+  isFill(i) { return this.kind[i] === KIND.COPY && this.size[i] === 2; }                 // the same byte everywhere, like memset
+  length(i) { return this.isFill(i) ? (this.hi[i] & 0xffffff) * 4294967296 + this.lo[i] : this.kind[i] === KIND.COPY ? Number(this.big(i) & 0xfffffn) : Math.min(8, this.size[i]); }
+  // Saved texts and copies. The file is a ring too: null means that these bytes were overwritten long ago.
+  saves(at, n) {
+    if (at < this.saved - this.ring) return null;
+    const here = at % this.ring;
+    return here + n <= this.ring ? this.data.subarray(here, here + n) : Buffer.concat([this.data.subarray(here, this.ring), this.data.subarray(0, here + n - this.ring)]);
+  }
+  text(i) { const b = this.saves(this.addr[i], this.number(i)); return b ? b.toString('utf8') : ''; }           // for PRINT and PROBLEM
 }
 
 // Looks into a recording while the program is still running.

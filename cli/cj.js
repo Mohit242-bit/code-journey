@@ -13,7 +13,7 @@ const HELP = `
 
   cj run ./bill butter            build, run once, show the card
   cj run bill.c butter            the same, straight from the source file
-  cj run a.c b.c -- butter        a program made of more than one file
+  cj run a.c b.c -lcurl -- butter      more than one file, and options for the compiler
   cj run                          do the last run again
   cj open                         show the last run in the browser, step by step
   cj compare --good bread --bad butter ./bill      one input works, the other does not
@@ -39,6 +39,7 @@ function options(words, known) {
   let i = 0;
   for (; i < words.length && words[i].startsWith('--') && words[i] !== '--'; i++) {
     const [name, given] = words[i].slice(2).split(/=(.*)/s);
+    if (name === 'help') { console.log(HELP); process.exit(0); }
     if (!(name in known)) throw new BuildError(`I do not know the option --${name}. See: cj help`);
     if (!known[name]) o[name] = true;
     else { o[name] = given !== undefined ? given : words[++i]; if (o[name] === undefined) throw new BuildError(`--${name} needs a value`); }
@@ -74,10 +75,15 @@ async function doRun(words) {
   const names = { build: 'building', run: '', read: 'reading the recording', 'second check': 'checking for values that were never set' };
   const seconds = o.seconds === undefined ? undefined : Number(o.seconds);
   if (seconds !== undefined && !(seconds > 0)) throw new BuildError('--seconds needs a number, for example --seconds 60');
-  process.on('SIGINT', () => {});                              // Ctrl+C stops the program. We stay and show what happened
+  // Ctrl+C stops the program. We stay and show what happened
+  let stop = null;
+  const terminal = o.input === undefined && process.stdin.isTTY;
+  process.on('SIGINT', () => { if (stop && !terminal) stop(); });
+  // "cj run ... | head": the reader is gone, so nobody sees what we print
+  process.stdout.on('error', e => { if (e.code !== 'EPIPE') throw e; if (stop) stop(); process.exit(0); });
   const r = await follow({
     targets: again ? again.targets : o.targets, args: again ? again.args : o.args, cwd: again ? again.cwd : process.cwd(), expected: o.expect !== undefined ? o.expect : again ? again.expected : undefined,
-    input: o.input !== undefined ? fs.readFileSync(o.input) : undefined, terminal: o.input === undefined && process.stdin.isTTY, stream: o.input === undefined && !process.stdin.isTTY ? process.stdin : undefined,
+    input: o.input !== undefined ? fs.readFileSync(o.input) : undefined, terminal, onStart: f => { stop = f; }, stream: o.input === undefined && !process.stdin.isTTY ? process.stdin : undefined,
     seconds, deep: o.deep ? true : o.once ? false : undefined, allow: o.yes ? async () => true : allow,
     onState: s => say(names[s]), onOutput: o.json ? undefined : (t, isError) => (isError ? process.stderr : process.stdout).write(t),
   });
@@ -104,10 +110,14 @@ async function main([command, ...words]) {
     case 'doctor': return require('./doctor').doctor();
     case 'forget': return forget(words);
     case '--version': case 'version': console.log(require('../package.json').version); return 0;
-    default: console.log(HELP); return command && command !== 'help' && command !== '--help' ? 1 : 0;
+    default:
+      if (command && (/\.c$/.test(command) || (!command.startsWith('-') && fs.existsSync(command)))) return doRun([command, ...words]);      // "cj bill.c" without "run"
+      if (command && !/^(help|--help|-h)$/.test(command)) console.error(`\n  ${c.red(`I do not know "${command}".`)}`);
+      console.log(HELP);
+      return command && !/^(help|--help|-h)$/.test(command) ? 1 : 0;
   }
 }
 
 main(process.argv.slice(2)).then(code => { process.exitCode = code; if (process.stdin.unref) process.stdin.unref(); }, e => {
-  if (e instanceof BuildError) { console.error(`\n  ${c.red(e.message)}${e.output ? '\n\n' + e.output.trim().split('\n').slice(-20).map(l => '  ' + l).join('\n') : ''}\n`); process.exitCode = 1; } else { console.error(e); process.exitCode = 2; }
+  if (e instanceof BuildError) { console.error(`\n  ${c.red(e.message)}${e.output ? '\n\n' + e.output.trim().split('\n').slice(-20).map(l => '  ' + l).join('\n') : ''}\n`); process.exitCode = 1; } else if (e.code === 'ENOENT' && e.path) { console.error(`\n  ${c.red(`There is no file ${e.path}`)}\n`); process.exitCode = 1; } else { console.error(e); process.exitCode = 2; }
 });

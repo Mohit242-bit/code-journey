@@ -15,7 +15,7 @@ const source = require('./source');
 const words = require('./words');
 const { useNames } = require('./secrets');
 
-const KEEP_RUNS = 10, KEEP_DAYS = 7;
+const KEEP_RUNS = 10, KEEP_DAYS = 7, KEEP_BYTES = 2 ** 30;
 
 /**
  * @param {object} o
@@ -32,11 +32,15 @@ const KEEP_RUNS = 10, KEEP_DAYS = 7;
  * @param {(what: string) => void} [o.onState]  @param {(text: string) => void} [o.onBuild]  @param {(text: string, isError: boolean) => void} [o.onOutput]
  */
 async function follow(o) {
+  const made = {};                                             // the new folder. If something goes wrong, it may not stay
+  try { return await work(o, made); } catch (e) { if (made.folder) fs.rmSync(made.folder, { recursive: true, force: true }); throw e; }
+}
+async function work(o, made) {
   const cwd = o.cwd || process.cwd(), state = o.onState || (() => {}), project = detect(o.targets, cwd), settings = project.settings || {};
   if (project.kind === 'own') await askOnce(project, o.allow);
   const old = o.version ? o.version(project) : null, how = old ? { source: old.source, folder: old.folder } : {};
   if (old) project.top = old.top;
-  const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = newFolder(home);
+  const args = o.args && o.args.length ? o.args : project.args || [], home = ownFolder(project.root), folder = made.folder = newFolder(home);
   const small = project.kind === 'files', name = o.targets[0] && !/\.c$/.test(o.targets[0]) ? o.targets[0] : './' + path.basename(project.program);
   const about = { version: 1, name, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), own: settings.own, skip: settings.skip, hide: settings.hide, expected: o.expected, code: old ? old.name : undefined };
 
@@ -47,7 +51,7 @@ async function follow(o) {
     program = await build(project, { ...how, onLine: o.onBuild });
   } catch (e) {
     if (second) await second;
-    if (!(e instanceof BuildError) || !e.card) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
+    if (!(e instanceof BuildError) || !e.card) throw e;
     fs.writeFileSync(path.join(folder, 'build.txt'), e.output || '', { mode: 0o600 });
     save(folder, about, e.card);
     return { card: e.card, folder, project, about, output: e.output, journey: null };
@@ -56,7 +60,8 @@ async function follow(o) {
   try { fs.linkSync(program, about.program); } catch { fs.copyFileSync(program, about.program); }
 
   state('run');
-  const options = { args, cwd, name, input: o.input, seconds: o.seconds || settings.stop_after_seconds || 10 };
+  const libraries = [...(project.libraries || []), ...(process.env.LD_LIBRARY_PATH ? [process.env.LD_LIBRARY_PATH] : [])].join(':');
+  const options = { args, cwd, name, env: libraries ? { LD_LIBRARY_PATH: libraries } : undefined, input: o.input, seconds: o.seconds || settings.stop_after_seconds || 10 };
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null;
   const slow = setTimeout(() => {
@@ -65,7 +70,11 @@ async function follow(o) {
   }, 1000);
   const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput, onStart: o.onStart });
   clearTimeout(slow);
-  if (!result.recording) throw new BuildError('The program ran, but it made no recording. Was it built with cj-cc?');
+  if (!result.recording) {
+    const missing = /error while loading shared libraries: ([^:]+)/.exec(result.stderr);
+    if (missing) throw new BuildError(`The program could not start: it did not find the library ${missing[1]}.`);
+    throw new BuildError(`The program ran, but it was not built with my compiler (cj-cc), so I saw nothing.${{ make: ' Does the Makefile use a compiler with its full path, like /usr/bin/gcc? Then write $(CC) there.', cmake: ' Does CMakeLists.txt choose its own compiler? Then take that line out.', own: ' Use {cc} as the compiler in the "build" line of journey.json.' }[project.kind] || ''}`, result.stderr);
+  }
   about.seconds = result.seconds; about.first = !!o.first;
   if (result.input !== undefined) fs.writeFileSync(path.join(folder, 'input.txt'), result.input, { mode: 0o600 });
   fs.writeFileSync(path.join(folder, 'out.txt'), result.stdout, { mode: 0o600 });
@@ -73,7 +82,7 @@ async function follow(o) {
 
   state('read');
   source.forget(old ? { root: old.top, folder: old.source } : null); useNames(settings.hide);
-  const journey = new Journey(about.program, result.recording, { own: ownFiles(project.root, settings) });
+  const journey = new Journey(about.program, result.recording, { root: project.root, own: ownFiles(project.root, settings) });
   let card = makeCard(journey, { ...result, expected: o.expected });
   if (journey.rec.short) card = { ...card, stopped: null, born: null, bad: [], chain: [], more: [] };      // the end was not recorded: we cannot say where it stopped
 
@@ -95,6 +104,8 @@ async function follow(o) {
     card.why = `the normal program ends after ${plain.seconds.toFixed(1)} seconds, but recording makes it slower. Give it more time, for example: --seconds ${Math.max(60, 2 * options.seconds)}`;
   }
   card.leaks = leaks(result.report, journey);
+  if (result.left.length) card.left = result.left;             // processes that the program started and that still run
+  if (project.added) card.added = project.added;
   card.engine = `clang ${findClang().version}, full recording`;
   save(folder, about, card, journey);
   forgetOld(home);
@@ -158,7 +169,11 @@ async function askOnce(project, allow) {
 const runsFolder = home => path.join(home, 'runs');
 function newFolder(home) {
   const base = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
-  for (let n = 0; ; n++) { const f = path.join(runsFolder(home), base + (n ? '-' + n : '')); if (!fs.existsSync(f)) { fs.mkdirSync(f, { recursive: true, mode: 0o700 }); return f; } }
+  fs.mkdirSync(runsFolder(home), { recursive: true, mode: 0o700 });
+  for (let n = 0; ; n++) {                                     // two runs can start in the same second. Only one of them can make the folder
+    const f = path.join(runsFolder(home), base + (n ? '-' + n : ''));
+    try { fs.mkdirSync(f, { mode: 0o700 }); return f; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
 }
 function save(folder, about, card, journey) {
   const sources = {}, texts = {};
@@ -173,10 +188,17 @@ function savedRuns(root) {
   if (!fs.existsSync(f)) return [];
   return fs.readdirSync(f).filter(x => fs.existsSync(path.join(f, x, 'run.json'))).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(x => path.join(f, x));
 }
-// A recording can hold secret values, so it does not stay for ever: only the last ten, and none older than a week.
+// A recording can hold secret values, so it does not stay for ever: only the last ten, none older than a week, and not more than 1 GB together.
 function forgetOld(home) {
   const old = Date.now() - KEEP_DAYS * 86400e3;
-  savedRuns(path.dirname(home)).forEach((f, i) => { if (i >= KEEP_RUNS || (i && fs.statSync(path.join(f, 'run.json')).mtimeMs < old)) fs.rmSync(f, { recursive: true, force: true }); });
+  let bytes = 0;
+  savedRuns(path.dirname(home)).forEach((f, i) => {
+    for (const x of fs.readdirSync(f)) bytes += fs.lstatSync(path.join(f, x)).blocks * 512;
+    if (i >= KEEP_RUNS || (i && (bytes > KEEP_BYTES || fs.statSync(path.join(f, 'run.json')).mtimeMs < old))) fs.rmSync(f, { recursive: true, force: true });
+  });
+  // Runs that never came to their end, for example because the computer was switched off
+  const all = runsFolder(home), yesterday = Date.now() - 86400e3;
+  for (const x of fs.readdirSync(all)) { const f = path.join(all, x); if (/^\d{4}-\d\d-\d\d-/.test(x) && !fs.existsSync(path.join(f, 'run.json')) && fs.statSync(f).mtimeMs < yesterday) fs.rmSync(f, { recursive: true, force: true }); }
 }
 
 /** Opens a saved run again. */
@@ -184,7 +206,7 @@ function openRun(folder) {
   const read = n => JSON.parse(fs.readFileSync(path.join(folder, n), 'utf8')), about = read('run.json'), card = read('card.json'), sources = read('sources.json');
   source.remember(sources);                                    // show the code as it was in this run, even if it was changed later
   const recording = path.join(folder, 'run.rec');
-  const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { own: ownFiles(about.root, about) });
+  const journey = card.status === 'build_failed' || !fs.existsSync(recording) ? null : new Journey(about.program, recording, { root: about.root, own: ownFiles(about.root, about) });
   useNames(about.hide);
   const text = n => (fs.existsSync(path.join(folder, n)) ? fs.readFileSync(path.join(folder, n), 'utf8') : '');
   return { about, card, sources, journey, folder, stderr: text('err.txt'), build: text('build.txt'), stdout: text('out.txt') };

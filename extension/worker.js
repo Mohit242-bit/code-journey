@@ -13,10 +13,13 @@ const desk = root => { if (!desks.has(root)) desks.set(root, new Desk(root)); re
 const tell = x => parentPort.postMessage(x);
 const ask = x => new Promise(ok => { waiting.set(++asked, ok); tell({ ...x, reply: asked }); });
 
+// The editor becomes slow with very much text. After 1 MB we say so once.
+function limited(show) { let n = 0; return (text, isError) => { if (n > 1 << 20) return; n += text.length; show(text, isError); if (n > 1 << 20) show('\n… the program prints more, but it is not shown here.\n', false); }; }
+
 const does = {
   async run({ targets, args, cwd, input, seconds, expected }) {
     const r = await follow({ targets, args, cwd, input: input === undefined ? '' : input, seconds, expected,
-      onState: state => tell({ state }), onOutput: (text, isError) => tell({ output: text, isError }), onStart: f => { stop = f; }, allow: commands => ask({ allow: commands }) });
+      onState: state => tell({ state }), onOutput: limited((text, isError) => tell({ output: text, isError })), onStart: f => { stop = f; }, allow: commands => ask({ allow: commands }) });
     stop = null;
     return { root: r.project.root, run: path.basename(r.folder), status: r.card.status, why: r.card.why || '' };
   },

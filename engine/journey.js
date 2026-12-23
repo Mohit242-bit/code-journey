@@ -6,10 +6,11 @@ const { Dwarf, variables, typeOf, sizeOf, members, lengths } = require('./dwarf'
 const { Recording, KIND } = require('./recording');
 const { Memory, KNOWN, NOT_SET, UNKNOWN } = require('./memory');
 const source = require('./source');
-const { LOAD, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM } = KIND;
+const { addQuietLines } = require('./quiet');
+const { LOAD, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, PROBLEM } = KIND;
 
 const NOWHERE = { fn: '', file: '', line: 0, col: 0, die: null, own: false };
-const CELL = 64;
+const CELL = 64, BIG = 1 << 18;                                // BIG: from here on a write is not put into every cell
 
 class Journey {
   /** @param {string} program  @param {string} recording
@@ -19,6 +20,9 @@ class Journey {
     this.elf = new Elf(program);
     this.dwarf = new Dwarf(this.elf);
     const r = this.rec = new Recording(recording);
+    if (this.elf.fixedPlace) r.base = 0;                       // then the addresses in the file are already the real ones
+    r.low = r.base + this.elf.start; r.high = r.base + this.elf.end;
+    addQuietLines(r, this.elf, this.dwarf, (file, line) => !!file && this.isOwn(file) && !/^\s*(?:[{}\s;]*|(?:}\s*)?else\s*{?|do\s*{?|default\s*:|case\b[^:]*:)\s*$/.test(source.line(file, line)));
     this.places = r.codes.map(code => this.place(code));
     this.files = new Set(this.places.filter(p => p.own).map(p => p.file));
     this.walk();
@@ -27,10 +31,12 @@ class Journey {
   place(code) {
     if (!code) return NOWHERE;
     const p = this.dwarf.place(code - this.rec.base - 1);
-    p.own = !!p.file && !p.file.startsWith('/usr/') && this.exists(p.file);
+    p.own = !!p.file && this.isOwn(p.file);
+    if (p.own) p.col = source.column(p.file, p.line, p.col);
     p.name = null;
     return p;
   }
+  isOwn(file) { return (!file.startsWith('/usr/') || (this.options.root && file.startsWith(this.options.root + '/'))) && this.exists(file); }
   exists(file) {
     this.known = this.known || new Map();
     if (!this.known.has(file)) this.known.set(file, source.has(file) && (!this.options.own || this.options.own(file)));
@@ -68,32 +74,29 @@ class Journey {
 
   walk() {
     const r = this.rec, n = r.n, { kind, addr, thread, where } = r;
-    this.calls = []; this.steps = []; this.loops = []; this.prints = []; this.errors = [];        // errors: what went to the error output
+    this.calls = []; this.steps = []; this.loops = []; this.prints = []; this.errors = []; this.problems = [];        // errors: what went to the error output. problems: what the checks said on the way
     this.callOf = new Int32Array(n).fill(-1); this.stepOf = new Int32Array(n).fill(-1);
     this.blocks = []; this.blockIndex = new Map(); this.liveBlock = new Map();
+    this.bigCopies = []; this.unseen = new Map();             // unseen: address -> events where a value was suddenly another one
     this.lastStore = new Map(); this.storeBefore = new Int32Array(n).fill(-1); this.copyCells = new Map();
     this.filledBy = new Map();                                 // event of a call -> name of the library function that filled a variable there
     this.learned = new Set(); this.unset = []; this.findings = [];
     // If the beginning of the run is lost, we do not know the global variables. Only the fixed texts are as in the file.
-    const memory = this.memory = r.lost ? new Memory(0, 0) : new Memory(r.base, r.base + this.elf.end);
+    const memory = this.memory = r.lost ? new Memory(0, 0) : new Memory(r.low, r.high);
     if (r.lost) for (const f of this.elf.fixed) memory.write(r.base + f.addr, this.elf.bytes.subarray(f.offset, f.offset + f.size));
-    const state = { memory, from: null, loose: [] }, stack = this.stack = [];
-    this.saved = [{ event: 0, memory: memory.copy(), from: null, loose: [] }];
+    const state = { memory, from: [], loose: [] }, stacks = [], gone = [];       // every thread has its own calls. gone: calls that we left with a jump
+    const save = event => this.saved.push({ event, memory: memory.copy(), from: state.from.slice(), loose: state.loose.map(l => l && l.slice()) });
+    this.saved = []; save(0);
     const every = Math.max(20000, Math.ceil(n / 50));
 
     for (let i = 0; i < n; i++) {
-      if (i && i % every === 0) this.saved.push({ event: i, memory: memory.copy(), from: state.from, loose: state.loose.slice() });
+      if (i && i % every === 0) save(i);
       const k = kind[i], place = this.places[where[i]];
-      if (thread[i]) {                                         // other threads: only what they do to the memory
-        if (k === ALLOC) this.addBlock(i, place);
-        if (k === FREE) this.freeBlock(i);
-        if (k === STORE) this.noteStore(i);
-        if (k === COPY) this.noteCopy(i);
-        this.apply(state, i);
-        continue;
-      }
-      if (k === BLOCK && i + 1 < n && kind[i + 1] === ENTER && this.places[where[i + 1]].die === place.die) continue;      // reported just before its function begins
+      const stack = this.stack = stacks[thread[i]] || (stacks[thread[i]] = []);
+      if (k === BLOCK) { const e = this.after(i); if (e >= 0 && kind[e] === ENTER && this.places[where[e]].die === place.die) continue; }      // reported just before its function begins
       if (k === ENTER) {
+        const frame = r.number(i), bottom = stack.length ? stack[0].frame : 0;          // a new call always lies below the open ones. So a call that lies deeper is over: longjmp
+        if (frame <= bottom && frame > bottom - (1 << 26)) while (stack.length > 1 && stack[stack.length - 1].frame && stack[stack.length - 1].frame <= frame) { const x = stack.pop(); x.end = i; x.left = true; }
         const up = stack[stack.length - 1];
         if (up && up.own && addr[i]) {          // put(&words, "one", 1): this line reads nothing, so it has no step yet
           const site = this.siteAt(addr[i]), now = this.steps[up.step];
@@ -105,7 +108,7 @@ class Journey {
         }
         const call = {
           id: this.calls.length, fn: place.fn || this.elf.functionAt(r.codes[where[i]] - r.base), from: addr[i], file: place.file, line: place.line, die: place.die, own: place.own, parent: up ? up.id : -1,
-          at: i, end: -1, frame: r.number(i), depth: stack.length, by: up ? up.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
+          at: i, end: -1, frame, thread: thread[i], depth: stack.length, by: up ? up.step : -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null,
         };
         this.calls.push(call); stack.push(call); this.callOf[i] = call.id;
         this.apply(state, i);
@@ -113,10 +116,13 @@ class Journey {
       }
       // the end of a call is missing after longjmp or exit
       if (stack.length > 1 && place.die && k !== ALLOC && k !== PRINT && k !== FREE && stack[stack.length - 1].die !== place.die && stack.some(c => c.die === place.die)) {
-        while (stack[stack.length - 1].die !== place.die) { const gone = stack.pop(); gone.end = i; gone.left = true; }        // left: it never came to its own end
+        while (stack[stack.length - 1].die !== place.die) { const x = stack.pop(); x.end = i; x.left = true; gone.push(x); if (gone.length > 64) gone.shift(); }        // left: it never came to its own end
+      } else if (stack.length && place.own && place.die && stack[stack.length - 1].die !== place.die && (k === LOAD || k === STORE || k === BLOCK)) {        // the program jumped back into a call that we had left: swapcontext()
+        const q = gone.findLastIndex(x => x.die === place.die && x.thread === thread[i]);
+        if (q >= 0) { const x = gone.splice(q, 1)[0]; x.end = -1; x.left = false; x.seen = x.seen || []; stack.push(x); }
       }
       if (!stack.length && place.own && (k === LOAD || k === STORE || k === BLOCK)) {        // the beginning of the run is overwritten: we start in the middle of a function
-        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, depth: 0, by: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
+        const call = { id: this.calls.length, fn: place.fn, file: place.file, line: place.line, die: place.die, own: true, parent: -1, at: i, end: -1, frame: 0, thread: thread[i], depth: 0, by: -1, step: -1, back: -1, first: -1, last: -1, seen: [], pointer: null, cut: true };
         this.calls.push(call); stack.push(call);
       }
       const call = stack[stack.length - 1];
@@ -126,6 +132,7 @@ class Journey {
         continue;
       }
       if (k === FROM) { this.apply(state, i); continue; }
+      if (k === PROBLEM) { this.problems.push({ event: i, text: r.text(i) }); if (call && call.step >= 0) this.stepOf[i] = call.step; continue; }
       if (k === ALLOC) { this.addBlock(i, place); this.apply(state, i); continue; }
       if (k === FREE) { this.freeBlock(i); if (call && call.step >= 0) { this.steps[call.step].freed = addr[i]; this.stepOf[i] = call.step; } continue; }
       if (k === PRINT) (r.size[i] === 2 ? this.errors : this.prints).push(i);
@@ -134,8 +141,9 @@ class Journey {
       if (!call || !(place.own || (!place.line && call.own))) { this.apply(state, i); continue; }
       this.stepFor(i, k, call, place);
       if (k === LOAD) this.load(state, i, call, place);
-      else { this.apply(state, i); if (k === STORE || k === COPY) this.checkWrite(i, call, place, k); if (k !== COPY) this.flagLoose(state, i, k, call, place); }
+      else { this.apply(state, i); if (k === STORE || k === COPY) this.checkWrite(i, call, place, k); if (k !== COPY && k !== KIND.LINE && k !== KIND.WAIT) this.flagLoose(state, i, k, call, place); }
     }
+    this.stack = stacks[Math.max(0, r.endedBy)] || stacks[0] || []; this.stacks = stacks;
     for (const c of this.calls) { c.seen = null; }
     this.steps.forEach((s, i) => { const c = this.calls[s.call]; if (c.first < 0) c.first = i; c.last = i; });
   }
@@ -164,11 +172,14 @@ class Journey {
     }
   }
 
+  // The next event of the same thread. We look only a little ahead.
+  after(i) { const { thread, n } = this.rec; for (let e = i + 1; e < n && e < i + 2000; e++) if (thread[e] === thread[i]) return e; return -1; }
+
   // ---------------------------------------------------------------- memory
 
   // What one event does to the memory. Used in the pass, and again later to rebuild the memory of any step.
   apply(s, i) {
-    const r = this.rec, m = s.memory, a = r.addr[i];
+    const r = this.rec, m = s.memory, a = r.addr[i], t = r.thread[i], loose = s.loose[t] || (s.loose[t] = []);
     switch (r.kind[i]) {
       case ENTER: {
         const die = this.places[r.where[i]].die, frame = r.number(i);
@@ -179,24 +190,27 @@ class Journey {
         break;
       }
       case ALLOC: m.mark(a, r.number(i), NOT_SET); break;
-      case FROM: s.from = { event: i, addr: a }; break;
+      case FROM: s.from[t] = a; break;
       case COPY: {
-        const bytes = r.bytes(i);
+        const from = s.from[t], bytes = r.isFill(i) ? null : r.bytes(i);
         let states = null;
-        if (s.from && s.from.event === i - 1) { states = m.snapshotOf(s.from.addr, bytes.length).states; for (let q = 0; q < states.length; q++) if (states[q] === UNKNOWN) states[q] = KNOWN; }      // a copy of "not set" is still "not set"
+        s.from[t] = 0;
+        if (r.isFill(i)) { m.fill(a, r.length(i), r.hi[i] >>> 24); break; }
+        if (!bytes) { m.mark(a, r.length(i), UNKNOWN); break; }                            // these bytes were not kept
+        if (from) { states = m.states(from, bytes.length); for (let q = 0; q < states.length; q++) if (states[q] === UNKNOWN) states[q] = KNOWN; }      // a copy of "not set" is still "not set"
         m.write(a, bytes, states);
         break;
       }
       case STORE: {
-        const q = s.loose.length ? s.loose.findIndex(x => x.size === r.size[i] && r.lo[x.event] === r.lo[i] && r.hi[x.event] === r.hi[i]) : -1;
+        const q = loose.length ? loose.findIndex(x => x.size === r.size[i] && r.lo[x.event] === r.lo[i] && r.hi[x.event] === r.hi[i]) : -1;
         if (q < 0) { m.put(a, Math.min(8, r.size[i]), r.lo[i], r.hi[i]); break; }
-        m.write(a, r.bytes(i), s.loose[q].states);
-        s.loose.splice(q, 1);
+        m.write(a, r.bytes(i), loose[q].states);
+        loose.splice(q, 1);
         break;
       }
       case LOAD: {
         const size = Math.min(8, r.size[i]);
-        if (m.notSet(a, size) && !this.learned.has(i)) { s.loose.push({ event: i, size: r.size[i], states: m.snapshotOf(a, size).states }); if (s.loose.length > 16) s.loose.shift(); break; }
+        if (m.notSet(a, size) && !this.learned.has(i)) { loose.push({ event: i, size: r.size[i], states: m.snapshotOf(a, size).states }); if (loose.length > 16) loose.shift(); break; }
         m.put(a, size, r.lo[i], r.hi[i]);                                  // now we know it, even if a library wrote it without telling us
       }
     }
@@ -222,6 +236,9 @@ class Journey {
     if (s.memory.notSet(a, size)) {
       const lib = this.filled(call, a, this.nameOf(i));
       if (lib) { this.learned.add(i); this.noteFilled(lib, a); }
+    } else if (s.memory.differs(a, size, r.lo[i], r.hi[i])) {        // somebody changed it, and we did not see who. A write of another thread can be a moment late: that is no riddle
+      const w = this.lastWrite(a, i);
+      if (w < 0 || r.thread[w] === r.thread[i]) { const l = this.unseen.get(a); if (l) l.push(i); else this.unseen.set(a, [i]); }
     }
     this.apply(s, i);
     if (size === 8) call.pointer = { event: i, value: r.number(i), line: place.line };
@@ -230,8 +247,9 @@ class Journey {
 
   // A value that was never set may be copied around. It is only a mistake when it is USED: in a decision, a calculation, or printed.
   flagLoose(s, i, k, call, place) {
-    if (!s.loose.length) return;
-    s.loose = s.loose.filter(x => {
+    const t = this.rec.thread[i], loose = s.loose[t];
+    if (!loose || !loose.length) return;
+    s.loose[t] = loose.filter(x => {
       const here = this.callOf[x.event] === call.id;
       if (k === STORE) {
         if (!here || this.at(x.event).line !== place.line) return true;
@@ -278,18 +296,18 @@ class Journey {
     const at = this.cursor;
     let from = this.saved[0];
     for (const s of this.saved) if (s.event <= end + 1) from = s;
-    if (!(at && at.event <= end + 1 && at.event >= from.event)) this.cursor = { event: from.event, memory: from.memory.copy(), from: from.from, loose: from.loose.slice() };
+    if (!(at && at.event <= end + 1 && at.event >= from.event)) this.cursor = { event: from.event, memory: from.memory.copy(), from: from.from.slice(), loose: from.loose.map(l => l && l.slice()) };
     const c = this.cursor;
-    const { kind, thread } = this.rec;
-    for (; c.event <= end; c.event++) if (!thread[c.event] || kind[c.event] === STORE || kind[c.event] === COPY || kind[c.event] === ALLOC) this.apply(c, c.event);
+    for (; c.event <= end; c.event++) this.apply(c, c.event);
     return c.memory;
   }
   // The last event of a step: before the next step begins, or before the program goes into or out of a function.
   endOf(n) {
     const { kind, thread, n: count } = this.rec;
     let i = this.steps[n].event;
+    const t = thread[i];
     if (kind[i] === ENTER) return i - 1;
-    while (i + 1 < count && !(!thread[i + 1] && (kind[i + 1] === ENTER || kind[i + 1] === LEAVE || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
+    while (i + 1 < count && !(thread[i + 1] === t && (kind[i + 1] === ENTER || kind[i + 1] === LEAVE || (this.stepOf[i + 1] >= 0 && this.stepOf[i + 1] !== n)))) i++;
     return i;
   }
 
@@ -314,6 +332,7 @@ class Journey {
   noteCopy(i) {
     const a = this.rec.addr[i], n = this.rec.length(i);
     if (!this.rec.codes[this.rec.where[i]] && n > 4000) return;                          // the start values of the program
+    if (n >= BIG) { this.bigCopies.push(i); return; }
     for (let c = Math.floor(a / CELL); c <= Math.floor((a + n - 1) / CELL); c++) { const l = this.copyCells.get(c); if (l) l.push(i); else this.copyCells.set(c, [i]); }
   }
   // The last event before `before` that wrote the byte at address a, or -1.
@@ -333,6 +352,8 @@ class Journey {
         if (c < before && (this.filledBy.has(c) || (this.rec.addr[c] <= a && a < this.rec.addr[c] + this.rec.length(c)))) { best = c; break; }
       }
     }
+    for (let q = this.bigCopies.length - 1; q >= 0 && this.bigCopies[q] > best; q--) { const c = this.bigCopies[q]; if (c < before && this.rec.addr[c] <= a && a < this.rec.addr[c] + this.rec.length(c)) { best = c; break; } }
+    for (let d = 0; this.unseen.size && d < 8; d++) for (const c of this.unseen.get(a - d) || []) if (c <= before && c > best && Math.min(8, this.rec.size[c]) > d) best = c;      // <=: the reading itself showed us the new value
     return best;
   }
 
@@ -400,9 +421,10 @@ class Journey {
 
   // All events of step n, without those of the functions that it called.
   eventsOf(n) {
-    const s = this.steps[n], out = [];
+    const s = this.steps[n], out = [], { thread } = this.rec, t = thread[s.event];
     for (let i = s.event, end = this.callEnd(s.call); i <= end; i++) {
-      const enter = this.rec.kind[i] === ENTER && !this.rec.thread[i] && this.callOf[i] !== s.call;
+      if (thread[i] !== t) continue;
+      const enter = this.rec.kind[i] === ENTER && this.callOf[i] !== s.call;
       if (enter && this.stepOf[i] > n && this.steps[this.stepOf[i]].call === s.call) break;
       if (this.stepOf[i] === n && !enter) out.push(i);
       else if (this.stepOf[i] > n && this.callOf[i] === s.call) break;

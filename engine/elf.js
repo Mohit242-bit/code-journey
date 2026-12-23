@@ -18,10 +18,12 @@ class Elf {
 
     // the part of memory that belongs to the program file itself
     const parts = Number(b.readBigUInt64LE(32)), partSize = b.readUInt16LE(54), partCount = b.readUInt16LE(56);
-    this.end = 0; this.fixed = [];                             // fixed: parts that the program can only read. Their content is always as in the file
+    this.end = 0; this.start = Infinity; this.fixed = []; this.fixedPlace = b.readUInt16LE(16) === 2;      // fixedPlace: the program is always at the same address (-no-pie)
+                                 // fixed: parts that the program can only read. Their content is always as in the file
     for (let i = 0; i < partCount; i++) {
       const p = parts + i * partSize;
       if (b.readUInt32LE(p) === 1 && !(b.readUInt32LE(p + 4) & 3)) this.fixed.push({ addr: Number(b.readBigUInt64LE(p + 16)), offset: Number(b.readBigUInt64LE(p + 8)), size: Number(b.readBigUInt64LE(p + 32)) });
+      if (b.readUInt32LE(p) === 1) this.start = Math.min(this.start, Number(b.readBigUInt64LE(p + 16)));
       if (b.readUInt32LE(p) === 1) this.end = Math.max(this.end, Number(b.readBigUInt64LE(p + 16)) + Number(b.readBigUInt64LE(p + 40)));
     }
   }
@@ -29,6 +31,17 @@ class Elf {
   section(name) {
     const s = this.sections.get(name);
     return s ? this.bytes.subarray(s.offset, s.offset + s.size) : Buffer.alloc(0);
+  }
+
+  // Where does every small block of code begin? The compiler made this list (-fsanitize-coverage=pc-table). first: the block is the start of a function.
+  blocks() {
+    const s = this.sections.get('__sancov_pcs'), out = [];
+    if (!s) return out;
+    const at = new Float64Array(s.size / 8), rela = this.sections.get('.rela.dyn'), b = this.bytes;
+    for (let i = 0; i < at.length; i++) at[i] = Number(b.readBigUInt64LE(s.offset + i * 8));
+    if (rela) for (let p = rela.offset; p < rela.offset + rela.size; p += 24) { const to = Number(b.readBigUInt64LE(p)) - s.addr; if (to >= 0 && to < s.size && b.readUInt32LE(p + 8) === 8) at[to / 8] = Number(b.readBigUInt64LE(p + 16)); }
+    for (let i = 0; i + 1 < at.length; i += 2) if (at[i]) out.push({ addr: at[i], first: at[i + 1] === 1 });
+    return out.sort((x, y) => x.addr - y.addr);
   }
 
   // The libraries that this program needs, for example libz.so.1

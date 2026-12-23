@@ -10,26 +10,48 @@ here=$(dirname "$(readlink -f "$0")")
 clang=${CJ_CLANG:-clang}
 cache=${CJ_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/code-journey}
 
+# Options that only gcc knows, or that do not work together with our checks, are left out.
 link=1
-for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dumpversion|-dumpmachine|-v|-print-*) link=0 ;; -shared|-r) link=library ;; esac; done
+for a in "$@"; do
+  shift
+  case "$a" in
+    -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dumpversion|-dumpmachine|-v|-print-*) link=0 ;;
+    -shared|-r) [ $link = 0 ] || link=library ;;
+    -static|-static-pie|-s|-pg|--coverage|-fsanitize=*|-fno-sanitize*|-fsanitize-*|-fprofile-*|-ftest-coverage|-flto*|-ffat-lto-objects|-fuse-linker-plugin|-fwhole-program|-gsplit-dwarf|-gz*|-Werror*|-fanalyzer|-fmax-errors=*) continue ;;
+    -Wl,-s|-Wl,-S|-Wl,--strip-*|-Wl,-z,defs|-Wl,--no-undefined|-Wl,-static) continue ;;
+  esac
+  set -- "$@" "$a"
+done
+# C++ files are built and linked, but not recorded.
+case "$0" in *++) plus=1; clang=${CJ_CLANG_PLUS:-$clang++} ;; *) plus=0 ;; esac
+# One more try if clang does not know an option.
+build() {
+  "$clang" "$@" && exit 0
+  code=$?
+  unknown=$("$clang" "-###" "$@" 2>&1 >/dev/null | sed -n "s/.*\(unknown argument\|unsupported option\|unsupported argument\):* '\([^']*\)'.*/\2/p" | tr '\n' ' ')
+  [ -n "$unknown" ] || exit $code
+  for a in "$@"; do shift; case " $unknown" in *" $a "*|*" ${a#*=} "*) ;; *) set -- "$@" "$a" ;; esac; done
+  exec "$clang" "$@"
+}
 
 # Old code that gcc accepts must also work here. The normal build of the project already shows the warnings.
 quiet="-w -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -Wno-unused-command-line-argument"
 case "$CJ_CHECKS" in
-  memory) exec "$clang" "$@" -gdwarf-4 -O0 -fno-omit-frame-pointer -U_FORTIFY_SOURCE $quiet ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -fsanitize=memory -fsanitize-memory-track-origins=2 ;;
-  none) exec "$clang" "$@" -g -O0 $quiet ;;
+  memory) build "$@" -gdwarf-4 -O0 -fno-omit-frame-pointer -U_FORTIFY_SOURCE $quiet ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -fsanitize=memory -fsanitize-memory-track-origins=2 ;;
+  none) build "$@" -g -O0 $quiet ;;
 esac
 flags="-gdwarf-4 -O0 -fno-omit-frame-pointer -fno-lto -U_FORTIFY_SOURCE $quiet
-  -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift-base,nonnull-attribute -mllvm -asan-stack=0
-  -fsanitize-coverage=edge,no-prune,trace-pc-guard,trace-loads,trace-stores -finstrument-functions"
+  -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift,nonnull-attribute,signed-integer-overflow,bool,enum -fno-sanitize=function -mllvm -asan-stack=0
+  -fsanitize-coverage=edge,no-prune,trace-pc-guard,pc-table,trace-loads,trace-stores -finstrument-functions"
+[ $plus = 0 ] || flags="-g -O0 $quiet -fsanitize=address,undefined"
 
-[ $link = 1 ] || exec "$clang" "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"}      # a library finds the recorder in the program that loads it
+[ $link = 1 ] || build "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"}      # a library finds the recorder in the program that loads it
 
 # The recorder is built once and kept. Its name holds a checksum, so a new version never meets an old file.
 sum=$( { cat "$here/recorder.c" "$here/library.def"; "$clang" --version; } | cksum | tr ' ' '-')
 recorder="$cache/recorder-$sum.o"
 if [ ! -f "$recorder" ]; then
-  mkdir -p "$cache" && "$clang" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/recorder.c" -o "$recorder.$$" && mv "$recorder.$$" "$recorder" || exit 1
+  mkdir -p "$cache" && "${CJ_CLANG:-clang}" -O2 -g0 -fPIC -fno-omit-frame-pointer -c "$here/recorder.c" -o "$recorder.$$" && mv "$recorder.$$" "$recorder" || exit 1
 fi
-wrap=$(awk -F'[(,)]' '/^(FILL|READS|COPYFN)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
-exec "$clang" "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -rdynamic "-Wl$wrap" "$recorder" -lm -lpthread
+wrap=$(awk -F'[(,)]' '/^(FILL|READS|COPYFN|WAITS)\(/ { gsub(/ /, "", $3); printf ",--wrap=%s", $3 } /^SPECIAL\(/ { printf ",--wrap=%s", $2 }' "$here/library.def")
+build "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"} -rdynamic "-Wl$wrap" "$recorder" -lm -lpthread

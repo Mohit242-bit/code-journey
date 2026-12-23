@@ -17,7 +17,8 @@ class Trail {
 
   callsOpenAt(i) {
     const out = [];
-    for (let c = this.j.callOf[Math.min(i, this.r.n - 1)]; c >= 0; c = this.j.calls[c].parent) out.unshift(this.j.calls[c]);
+    for (let c = this.j.callOf[Math.min(i, this.r.n - 1)]; c >= 0; c = this.j.calls[c].parent) out.push(this.j.calls[c]);
+    out.reverse();
     return out;
   }
 
@@ -63,6 +64,7 @@ class Trail {
       if (v && v.die && !r.lost) return [{ event: -1, kind: 'start', made: true, name: v.name, place: { file: j.dwarf.rows(v.die.unit)[0][1], line: v.die.line } }];
       return [];
     }
+    if (r.kind[w] === LOAD) return [{ event: w, kind: 'unseen', made: true }];
     if (j.fills && j.fills.has(a) && j.fills.get(a).includes(w)) return [{ event: w, kind: 'filled', made: true, name: j.filledBy.get(w) }];
     if (!r.codes[r.where[w]]) return [{ event: w, kind: 'outside', made: true }];
     if (r.kind[w] === COPY) {
@@ -197,7 +199,8 @@ class Trail {
     const { call, line } = j.steps[step];
     for (const e of j.eventsOf(step)) if (r.kind[e] === LOAD) out.push({ event: e });
     for (let q = i, end = j.callEnd(call); q <= end; q++) {    // the calls in this line, up to the next step of the same function
-      if (r.kind[q] === ENTER && !r.thread[q] && j.calls[j.callOf[q]].parent === call) { const c = j.calls[j.callOf[q]]; if (j.siteOf(c).line === line) out.push({ call: c.id }); if (c.end < 0) break; q = c.end; } else if (j.callOf[q] === call && j.stepOf[q] > step && j.steps[j.stepOf[q]].line !== line) break;
+      if (r.thread[q] !== r.thread[i]) continue;
+      if (r.kind[q] === ENTER && j.calls[j.callOf[q]].parent === call) { const c = j.calls[j.callOf[q]]; if (j.siteOf(c).line === line) out.push({ call: c.id }); if (c.end < 0) break; q = c.end; } else if (j.callOf[q] === call && j.stepOf[q] > step && j.steps[j.stepOf[q]].line !== line) break;
     }
     return out.reverse();
   }
@@ -311,7 +314,7 @@ class Trail {
   // Does this address belong to the program itself, and not to the C library?
   isOurs(a) {
     const { j, r } = this;
-    if (a >= r.base && a < r.base + j.elf.end) return true;
+    if (a >= r.low && a < r.high) return true;
     const b = j.blockAt(a);
     if (b) return b.place.own;
     return j.calls.some(c => c.frame && a <= c.frame && a > c.frame - (1 << 20));

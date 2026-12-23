@@ -81,14 +81,14 @@ function drawRounds(box, t, round, act) {
 
 // ---------------------------------------------------------------- the card
 
-const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', build_failed: 'The build failed', ok: 'Finished without an error' };
+const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
 const big = t => t.replace(/^./, x => x.toUpperCase());
 
 function drawCard(box, info, act) {
   const c = info.card, at = p => `${p.file}:${p.line}`, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line;
   const notes = (c.leaks ? 1 : 0) + c.notes.length, all = (c.chain.length > 1 || (c.more || []).length || notes) ? h('button', { class: 'all', on: { click: e => act.whole(e.currentTarget) } }, 'All details') : null;
   if (c.status === 'ok') return box.replaceChildren(h('div', { class: 'box fine' }, h('b', {}, '✓ ' + TITLES.ok), info.output.trim() ? h('small', {}, 'It printed ', h('span', { class: 'mono' }, cut(info.output.trim().replace(/\s+/g, ' '), 90))) : null, c.leaks ? h('small', {}, `${plural(c.leaks.bytes, 'byte')} of memory were never given back`) : null), h('span', { class: 'grow' }), all || '');
-  const stop = c.stopped, born = c.born && !same(c.born, stop) && c.status !== 'never_ends' ? c.born : null, star = born && c.chain.find(x => same(x, born)), hops = born ? c.chain.filter(x => !same(x, born) && !same(x, stop) && !['part', 'check', 'decided', 'could'].includes(x.kind)).slice(0, 2).reverse() : [], bad = c.bad[0], why = born && c.chain.find(x => x.kind === 'decided' && x.file === born.file && !same(x, born));
+  const stop = c.stopped, born = c.born && !same(c.born, stop) && !/^(never_ends|still_waits)$/.test(c.status) ? c.born : null, star = born && c.chain.find(x => same(x, born)), hops = born ? c.chain.filter(x => !same(x, born) && !same(x, stop) && !['part', 'check', 'decided', 'could'].includes(x.kind)).slice(0, 2).reverse() : [], bad = c.bad[0], why = born && c.chain.find(x => x.kind === 'decided' && x.file === born.file && !same(x, born));
   box.replaceChildren(...[
     born ? h('button', { class: 'box born', on: { click: () => act.place(born, info.born) } }, h('b', {}, '● ' + (star ? big(star.why) : 'Look here first')), h('span', { class: 'mono' }, born.text), h('small', {}, at(born), why ? `   it ran because of line ${why.line}` : '')) : null,
     born ? h('div', { class: 'hops' }, hops.length ? hops.map(x => h('button', { on: { click: () => act.place(x, x.step) } }, `${x.why} `, h('span', { class: 'mono' }, at(x)))) : h('span', {}, 'and then')) : null,

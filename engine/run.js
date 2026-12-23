@@ -2,14 +2,29 @@
 // Starts a recorded program once and collects everything about this run in one folder.
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { StringDecoder } = require('string_decoder');
 const { spawn } = require('child_process');
 
 const MOST_OUTPUT = 4 << 20;                                   // we keep the first 4 MB of what the program prints
 const HEADER = 4096, EVENT = 24;
+// In MB. A program that asks for more and more memory would make the whole computer slow. So it gets half of the memory, and not more than 70% of what is free now.
+function mostMemory() {
+  let free = os.freemem();
+  try { free = 1024 * /^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1]; } catch { /* no Linux */ }
+  return Math.max(512, Math.floor(Math.min(os.totalmem() / 2, free * 0.7) / 2 ** 20));
+}
 
 /** Is the process waiting for a key press? Linux tells us which system call it is in: "0 0x0" is read(standard input). */
 function waitsForInput(pid) {
   try { return /^0 0x0 /.test(fs.readFileSync(`/proc/${pid}/syscall`, 'utf8')); } catch { return false; }
+}
+
+/** The program can start other processes. We know them by their environment: it names the file of this run. */
+function family(recording) {
+  const out = [], mark = Buffer.from(`CJ_FILE=${recording}\0`);
+  for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) try { if (fs.readFileSync(`/proc/${p}/environ`).includes(mark)) out.push(Number(p)); } catch { /* it is not ours, or it is gone */ }
+  return out;
 }
 
 /**
@@ -24,6 +39,7 @@ function waitsForInput(pid) {
  * @param {NodeJS.ReadableStream} [o.stream]   or send it this stream, for example our own standard input
  * @param {number} [o.seconds]        stop after this time
  * @param {number} [o.events]         how many events to keep
+ * @param {number} [o.memory]         stop if the program uses more than so many MB
  * @param {boolean} [o.first]         keep the beginning of the run, not the end
  * @param {object} [o.env]
  * @param {(text: string, isError: boolean) => void} [o.onOutput]
@@ -32,7 +48,7 @@ function waitsForInput(pid) {
 function run(o) {
   const folder = path.resolve(o.folder), recording = path.join(folder, 'run.rec'), report = path.join(folder, 'report');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const mark = report.includes("'") ? '"' : "'", checks = `symbolize=0:log_path=${mark}${report}${mark}:allocator_may_return_null=1`;      // in quotes: the folder may have a space in its name
+  const mark = report.includes("'") ? '"' : "'", checks = `symbolize=0:log_path=${mark}${report}${mark}:allocator_may_return_null=1:hard_rss_limit_mb=${o.memory || mostMemory()}`;      // in quotes: the folder may have a space in its name
   const env = { ...process.env, ...o.env, CJ_FILE: recording, CJ_EVENTS: String(o.events || 1 << 22), DEBUGINFOD_URLS: '', ASAN_OPTIONS: checks + ':detect_leaks=1', UBSAN_OPTIONS: checks, MSAN_OPTIONS: checks, LSAN_OPTIONS: 'exitcode=0' };
   if (o.first) env.CJ_FIRST = '1'; else delete env.CJ_FIRST;
 
@@ -41,13 +57,15 @@ function run(o) {
     let kept = 0, timedOut = false, waiting = false, asleep = 0, busy = 0, stopping = false, byHand = false;
     const typed = [], person = o.terminal || o.stream;
     const child = spawn(o.program, o.args || [], { cwd: o.cwd, env, argv0: o.name || o.program, stdio: [o.terminal ? 'inherit' : 'pipe', 'pipe', 'pipe'] });
-    const collect = (list, isError) => chunk => {
+    const noise = /^AddressSanitizer:DEADLYSIGNAL\n?/gm;        // the checks say this on their own. It is not from the program
+    const collect = (list, isError, letters = new StringDecoder('utf8')) => chunk => {        // one letter can be cut in two pieces
       if (kept < MOST_OUTPUT) { list.push(chunk); kept += chunk.length; }
-      if (o.onOutput) o.onOutput(chunk.toString(), isError);
+      if (o.onOutput) o.onOutput(isError ? letters.write(chunk).replace(noise, '') : letters.write(chunk), isError);
     };
     child.stdout.on('data', collect(out, false));
     child.stderr.on('data', collect(err, true));
     if (child.stdin) { child.stdin.on('error', () => {}); if (o.stream) { o.stream.on('data', d => typed.push(d)); o.stream.pipe(child.stdin); } else if (o.input !== undefined) child.stdin.end(o.input); }
+    const others = () => { for (const p of family(recording)) if (p !== child.pid) try { process.kill(p, 'SIGKILL'); } catch { /* it is gone */ } };
     const stop = () => { stopping = true; child.kill('SIGABRT'); setTimeout(() => child.kill('SIGKILL'), 3000).unref(); };      // SIGABRT first: then the recorder can save its last table
 
     if (o.onStart) o.onStart(() => { if (!stopping) { byHand = true; if (asleep) waiting = true; else timedOut = true; stop(); } });
@@ -62,14 +80,21 @@ function run(o) {
     }, tick);
 
     child.on('error', e => { clearInterval(clock); reject(e); });
+    // The program is over, but a process that it started can live on and keep the output open. We do not wait for it.
+    let left = [];
+    child.on('exit', () => {
+      clearInterval(clock);
+      if (stopping) others();
+      setTimeout(() => { left = family(recording); child.stdout.destroy(); child.stderr.destroy(); }, 1000).unref();
+    });
     child.on('close', (code, signal) => {
       clearInterval(clock);
       if (o.stream) { o.stream.unpipe(); o.stream.pause(); }
       if (signal === 'SIGINT' && !stopping) { stopping = true; if (asleep) waiting = true; else timedOut = true; }                 // the user pressed Ctrl+C
       const text = l => Buffer.concat(l).toString();
       const result = {
-        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, waiting, byUser: byHand || signal === 'SIGINT', input: o.stream ? Buffer.concat(typed) : o.input, seconds: (Date.now() - started) / 1000,
-        stdout: text(out), stderr: text(err), report: readReport(report, child.pid), recording: fs.existsSync(recording) ? recording : null,
+        code: code === null ? 0 : code, signal: signal && !stopping ? signalNumber(signal) : 0, timedOut, waiting, byUser: byHand || signal === 'SIGINT', left, input: o.stream ? Buffer.concat(typed) : o.input, seconds: (Date.now() - started) / 1000,
+        stdout: text(out), stderr: text(err).replace(noise, ''), report: readReport(report, child.pid), recording: fs.existsSync(recording) ? recording : null,
       };
       if (result.recording) shorten(recording);
       resolve(result);
@@ -90,4 +115,4 @@ function shorten(file) {
   } finally { fs.closeSync(fd); }
 }
 
-module.exports = { run, waitsForInput };
+module.exports = { run, waitsForInput, family };

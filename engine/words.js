@@ -13,8 +13,12 @@ const FAILURES = [
   [/stack-buffer-(over|under)flow/, () => 'went outside a local array'],
   [/stack-overflow/, () => 'a function calls itself and never stops'],
   [/negative-size-param/, () => 'a size is negative'],
+  [/^signed integer overflow: (.*) cannot be represented in type '(.*?)'/, m => `${m[1]} does not fit into the type ${m[2]}`],
+  [/^negation of (\S+) cannot be represented in type '(.*?)'/, m => `-(${m[1]}) does not fit into the type ${m[2]}`],
+  [/^division of (\S+) by -1 cannot be represented in type '(.*?)'/, m => `${m[1]} / -1 does not fit into the type ${m[2]}`],
   [/signed integer overflow/, () => 'the number is too big for its type'],
-  [/shift exponent/, () => 'shifted by a number of bits that is not possible'],
+  [/shift exponent (-?\d+) is (?:negative|too large for (\d+)-bit)/, m => `shifted by ${m[1]} bits, but only 0 to ${(m[2] || 32) - 1} are possible`],
+  [/load of value (\d+), which is not a valid value for type '(.*?)'/, m => `the value ${m[1]} is not possible for the type ${m[2]}`],
   [/attempting free on address which was not malloc/, () => 'gave back memory that was not made with malloc'],
   [/requested allocation size|allocation-size-too-big/, () => 'asked for far too much memory'],
   [/reached.*unreachable|without returning a value/, () => 'the function ended without giving back a value'],
@@ -42,6 +46,9 @@ function stop(s, name, value) {
     case 'library': return s.name === 'calloc' ? 'calloc() set it to 0 here' : s.name ? `written by ${s.name}()` : 'written by a library function';
     case 'library_gave': return `given back by the library function ${s.name}()`;
     case 'outside': return 'came from outside the program';
+    case 'hungry': return s.text;
+    case 'unseen': return `${what}${is}: changed by code that I cannot see`;
+    case 'waits': return s.thread ? `thread ${s.thread + 1} waits here` : 'the program waits here';
     case 'long_ago': return 'set here, long before the end';
     case 'part': return `made from ${s.name}`;
     case 'decided': return 'this decided that the line runs';

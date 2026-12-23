@@ -12,9 +12,10 @@
 //   CJ_EVENTS   how many events to keep (default 4194304)
 //   CJ_FIRST=1  keep the beginning of the run instead of the end (needed to compare two runs)
 //
-// Three files are written: CJ_FILE (events), CJ_FILE.data (texts and copied memory),
+// Three files are written: CJ_FILE (events), CJ_FILE.data (texts and copied memory, also a ring, so it cannot fill the disk),
 // CJ_FILE.writers (who wrote a value long ago, before the oldest event that is left).
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -23,24 +24,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <sys/epoll.h>
 #include <sys/mman.h>
+#include <sys/random.h>
+#include <sys/resource.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
-#define MAGIC 0x324a43            // "CJ2"
+#define MAGIC 0x334a43            // "CJ3"
 #define HEADER_BYTES 4096
-#define MAX_COPY 65536            // longer copies are cut
+#define PIECE 65536               // a longer copy becomes more than one event
+#define DATA_RING (1ULL << 27)     // so much of the texts and copied memory is kept: 128 MB
 #define PC ((uint64_t)__builtin_return_address(0))
 
-enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT };
+enum Kind { LOAD = 1, STORE, BLOCK, ENTER, LEAVE, ALLOC, FREE, PRINT, COPY, FROM, WAIT, PROBLEM };
 
 typedef struct { uint64_t head, addr, value; } Event;          // head = code address:48 | kind:4 | log2(size):3 | thread:9
-typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked, first; } Header;
+typedef struct { uint64_t magic, capacity, next, base, threads, touched, asked, first, data_ring, data_next, ended_by, cut; } Header;
 // touched: the program changed something outside, for example a file.  asked: it read from its standard input.  first: the beginning is kept, not the end
+// ended_by: 1 + the thread in which the program failed.  cut: with "first", there was no more room for copied memory
 typedef struct { uint64_t when, head; } Writer;                // the last write to one place in memory
+typedef struct { uint64_t from, to; Writer w; } Range;         // the same for a big piece of memory: one entry is enough for all of it
 
 extern char __executable_start;
 extern void __sanitizer_set_death_callback(void (*)(void)) __attribute__((weak));
@@ -50,8 +62,9 @@ static Header *header;
 static Event *events;
 static uint64_t mask;
 static Writer *writers;
+static Range ranges[64];
+static uint32_t next_range;
 static int data_file = -1;
-static uint64_t data_length;
 static int off, keep_first;
 static char writers_path[4096];
 
@@ -73,6 +86,8 @@ static void start(void) {
     uint64_t capacity = 1;
     while (capacity < (count ? strtoull(count, 0, 10) : 1u << 22)) capacity *= 2;
     size_t bytes = HEADER_BYTES + capacity * sizeof(Event);
+    // Ask for the room now. Without this, a full disk would stop the program in the middle, and it would look like its own mistake.
+    while (file >= 0 && capacity > 1024 && fallocate(file, 0, 0, bytes) && errno == ENOSPC) { capacity /= 4; bytes = HEADER_BYTES + capacity * sizeof(Event); }
     if (file < 0 || ftruncate(file, bytes)) { off = 1; busy = 0; return; }
     Header *h = mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
     close(file);
@@ -80,6 +95,7 @@ static void start(void) {
     events = (Event *)((char *)h + HEADER_BYTES);
     mask = capacity - 1;
     h->capacity = capacity;
+    h->data_ring = DATA_RING;
     h->base = (uint64_t)&__executable_start;
     h->magic = MAGIC;
 
@@ -160,21 +176,43 @@ void __sanitizer_free_hook(const volatile void *p) { if (header && !off && !busy
 
 // ---------------------------------------------------------------- library functions that write memory
 
+// The place counts on for ever. In the file it goes round in a ring, so the newest 128 MB are there.
 static uint64_t save_data(const void *p, size_t n) {
-    uint64_t at = __atomic_fetch_add(&data_length, n, __ATOMIC_RELAXED);
-    syscall(SYS_pwrite64, data_file, p, n, at);
+    uint64_t at = __atomic_fetch_add(&header->data_next, n, __ATOMIC_RELAXED), here = at % DATA_RING;
+    if (keep_first && at + n > DATA_RING) { header->cut = 1; off = 1; return at; }
+    size_t first = n < DATA_RING - here ? n : DATA_RING - here;
+    syscall(SYS_pwrite64, data_file, p, first, here);
+    if (first < n) syscall(SYS_pwrite64, data_file, (const char *)p + first, n - first, 0);
     return at;
 }
-static void wrote(const void *to, size_t n, uint64_t pc) {
-    if (!RECORDING || !n) return;
-    if (n > MAX_COPY) n = MAX_COPY;
-    finish_write();
-    Event *e = add(COPY, 0, pc, (uint64_t)to, save_data(to, n) << 20 | n);
-    if (writers) for (uint64_t a = (uint64_t)to & ~3ULL; a < (uint64_t)to + n; a += 4) { Writer *w = writer_of(a); w->when = header->next - 1; w->head = e->head; }
+// Remember who wrote this memory, for later when the event itself is overwritten.
+static void remember(uint64_t to, size_t n, const Event *e) {
+    if (!writers) return;
+    Writer now = { header->next - 1, e->head };
+    if (n <= PIECE) { for (uint64_t a = to & ~3ULL; a < to + n; a += 4) *writer_of(a) = now; return; }
+    Range *r = 0;
+    for (int i = 0; i < 64 && !r; i++) if (ranges[i].from == to && ranges[i].to == to + n) r = &ranges[i];
+    if (!r) r = &ranges[__atomic_fetch_add(&next_range, 1, __ATOMIC_RELAXED) % 64];
+    *r = (Range){ to, to + n, now };
 }
 static void copied(const void *to, const void *from, size_t n, uint64_t pc) {
-    if (RECORDING && n) { finish_write(); add(FROM, 0, pc, (uint64_t)from, n); }
-    wrote(to, n, pc);
+    if (!RECORDING || !n) return;
+    finish_write();
+    Event *e = 0;
+    for (size_t done = 0, piece; done < n && !off; done += piece) {
+        piece = n - done < PIECE ? n - done : PIECE;
+        if (from) add(FROM, 0, pc, (uint64_t)from + done, piece);
+        uint64_t at = save_data((const char *)to + done, piece);
+        e = add(COPY, 0, pc, (uint64_t)to + done, at << 20 | piece);
+    }
+    if (e) remember((uint64_t)to, n, e);
+}
+static void wrote(const void *to, size_t n, uint64_t pc) { copied(to, 0, n, pc); }
+// The same byte everywhere, for example memset(). The mark is "log2(size) = 1", and the value holds byte:8 | length:56
+static void filled(const void *to, int byte, size_t n, uint64_t pc) {
+    if (!RECORDING || !n) return;
+    finish_write();
+    remember((uint64_t)to, n, add(COPY, 1, pc, (uint64_t)to, (uint64_t)(byte & 255) << 56 | n));
 }
 
 // Before a function that may wait. If the program is stopped while it waits, then we still know the line.
@@ -189,8 +227,83 @@ static void waits(uint64_t pc) { if (RECORDING) { finish_write(); add(WAIT, 0, p
 #define COPYFN(ret, name, params, args, to, from, len) \
     ret __real_##name params; \
     ret __wrap_##name params { uint64_t pc = PC; ret r = __real_##name args; copied(to, from, len, pc); return r; }
+#define WAITS(ret, name, params, args) \
+    ret __real_##name params; \
+    ret __wrap_##name params { waits(PC); return __real_##name args; }
+#define ENDS(name)
 #define SPECIAL(name)
 #include "library.def"
+
+void *__real___asan_memset(void *, int, size_t);
+void *__wrap___asan_memset(void *d, int c, size_t n) { uint64_t pc = PC; void *r = __real___asan_memset(d, c, n); filled(d, c, n, pc); return r; }
+
+void __real_exit(int) __attribute__((noreturn));
+void __real__exit(int) __attribute__((noreturn));
+void __real_abort(void) __attribute__((noreturn));
+__attribute__((noreturn)) void __wrap_exit(int c) { waits(PC); __real_exit(c); }
+__attribute__((noreturn)) void __wrap__exit(int c) { waits(PC); __real__exit(c); }
+__attribute__((noreturn)) void __wrap_abort(void) { waits(PC); __real_abort(); }
+
+// strtol(text, &end, 10) writes "end". New compilers call it by another name
+#undef ENDS
+#define ENDS(ret, name, params, args) \
+    ret __real_##name params; \
+    ret __wrap_##name params { uint64_t pc = PC; ret r = __real_##name args; if (end) wrote(end, sizeof *end, pc); return r; } \
+    ret __wrap___isoc23_##name params { uint64_t pc = PC; ret r = __real_##name args; if (end) wrote(end, sizeof *end, pc); return r; }
+ENDS(long, strtol, (const char *s, char **end, int base), (s, end, base))
+ENDS(unsigned long, strtoul, (const char *s, char **end, int base), (s, end, base))
+ENDS(long long, strtoll, (const char *s, char **end, int base), (s, end, base))
+ENDS(unsigned long long, strtoull, (const char *s, char **end, int base), (s, end, base))
+ENDS(double, strtod, (const char *s, char **end), (s, end))
+ENDS(float, strtof, (const char *s, char **end), (s, end))
+
+// strtok() cuts the text: it writes the end mark of a word into it
+char *__real_strtok(char *, const char *);
+char *__wrap_strtok(char *s, const char *cut) { uint64_t pc = PC; char *r = __real_strtok(s, cut); if (r) wrote(r + strlen(r), 1, pc); return r; }
+char *__real_strtok_r(char *, const char *, char **);
+char *__wrap_strtok_r(char *s, const char *cut, char **keep) {
+    uint64_t pc = PC;
+    char *r = __real_strtok_r(s, cut, keep);
+    if (r) wrote(r + strlen(r), 1, pc);
+    wrote(keep, sizeof *keep, pc);
+    return r;
+}
+
+ssize_t __real_getline(char **, size_t *, FILE *);
+ssize_t __wrap_getline(char **line, size_t *n, FILE *f) {
+    uint64_t pc = PC;
+    waits(pc);
+    ssize_t r = __real_getline(line, n, f);
+    wrote(line, sizeof *line, pc);
+    wrote(n, sizeof *n, pc);
+    if (r > 0) wrote(*line, r + 1, pc);
+    return r;
+}
+int __real_vasprintf(char **, const char *, va_list);
+static int as_text(char **to, const char *format, va_list ap, uint64_t pc) {
+    int r = __real_vasprintf(to, format, ap);
+    if (r >= 0) { wrote(to, sizeof *to, pc); wrote(*to, r + 1, pc); }
+    return r;
+}
+int __wrap_vasprintf(char **to, const char *format, va_list ap) { return as_text(to, format, ap, PC); }
+int __wrap_asprintf(char **to, const char *format, ...) {
+    uint64_t pc = PC;
+    va_list ap;
+    va_start(ap, format);
+    int r = as_text(to, format, ap, pc);
+    va_end(ap);
+    return r;
+}
+
+int __real_select(int, fd_set *, fd_set *, fd_set *, struct timeval *);
+int __wrap_select(int n, fd_set *a, fd_set *b, fd_set *c, struct timeval *t) {
+    uint64_t pc = PC;
+    waits(pc);
+    int r = __real_select(n, a, b, c, t);
+    fd_set *all[] = { a, b, c };
+    for (int i = 0; i < 3; i++) if (all[i] && r >= 0) wrote(all[i], sizeof(fd_set), pc);
+    return r;
+}
 
 void *__real_malloc(size_t);
 void *__wrap_malloc(size_t n) { last_pc = PC; return __real_malloc(n); }
@@ -199,7 +312,7 @@ void *__real_calloc(size_t, size_t);
 void *__wrap_calloc(size_t n, size_t size) {
     uint64_t pc = last_pc = PC;
     void *r = __real_calloc(n, size);
-    if (r) wrote(r, n * size, pc);
+    if (r) filled(r, 0, n * size, pc);
     return r;
 }
 
@@ -226,7 +339,7 @@ int __wrap_snprintf(char *to, size_t n, const char *format, ...) {
     uint64_t pc = PC;
     va_list ap;
     va_start(ap, format);
-    int r = vsnprintf(to, n, format, ap);                      // the version with v, because the other one is this function
+    int r = __real_vsnprintf(to, n, format, ap);
     va_end(ap);
     if (n) wrote(to, strlen(to) + 1, pc);
     return r;
@@ -235,7 +348,7 @@ int __wrap_sprintf(char *to, const char *format, ...) {
     uint64_t pc = PC;
     va_list ap;
     va_start(ap, format);
-    int r = vsprintf(to, format, ap);
+    int r = __real_vsprintf(to, format, ap);
     va_end(ap);
     if (r >= 0) wrote(to, r + 1, pc);
     return r;
@@ -243,20 +356,23 @@ int __wrap_sprintf(char *to, const char *format, ...) {
 
 // scanf: the format says which kind of value went into each place
 static void scanned(const char *f, va_list ap, int got, uint64_t pc) {
-    for (; *f && got > 0; f++) {
+    for (; *f; f++) {
         if (*f != '%') continue;
         if (*++f == '%') continue;
-        int skip = *f == '*', width = 0, longs = 0, shorts = 0;
+        int skip = *f == '*', width = 0, longs = 0, shorts = 0, own = 0, big = 0;
         f += skip;
         while (*f >= '0' && *f <= '9') width = width * 10 + *f++ - '0';
-        for (; *f && strchr("hlLqjzt", *f); f++) { if (*f == 'h') shorts++; else longs++; }
-        int text = *f == 's' || *f == '[';
-        size_t n = *f == 'c' ? (width ? width : 1) : strchr("fegaEGA", *f) ? (longs ? 8 : 4) : *f == 'p' || longs ? 8 : shorts == 1 ? 2 : shorts ? 1 : 4;
-        if (*f == '[') { f++; if (*f == '^') f++; if (*f == ']') f++; while (*f && *f != ']') f++; }
+        for (; *f && strchr("hlLqjztm", *f); f++) { if (*f == 'h') shorts++; else if (*f == 'm') own = 1; else longs++; if (*f == 'L') big = 1; }
+        if (!*f || (got <= 0 && *f != 'n')) return;
+        int text = *f == 's' || *f == '[', wide = longs && (text || *f == 'c'), how = *f;
+        size_t n = how == 'c' ? (width ? width : 1) : strchr("fegaEGA", how) ? (big ? 16 : longs ? 8 : 4) : how == 'p' || longs ? 8 : shorts == 1 ? 2 : shorts ? 1 : 4;
+        if (how == '[') { f++; if (*f == '^') f++; if (*f == ']') f++; while (*f && *f != ']') f++; }
         if (skip) continue;
         void *to = va_arg(ap, void *);
-        wrote(to, text ? strlen(to) + 1 : n, pc);
-        got--;
+        if (own) { wrote(to, sizeof to, pc); to = *(void **)to; }                                 // %ms: scanf makes the memory itself
+        if (wide) n = how == 'c' ? 4 * (width ? width : 1) : 4 * (wcslen(to) + 1); else if (text) n = strlen(to) + 1;
+        wrote(to, n, pc);
+        if (how != 'n') got--;                                                                    // %n is not counted
     }
 }
 #define SCAN(name, real, params, args) \
@@ -309,10 +425,77 @@ static ssize_t printed(void *file, const char *text, size_t n) {        // file:
     if (header && !off) { finish_write(); add(PRINT, file == (void *)2, last_pc, save_data(text, n), n); }
     return write((int)(size_t)file, text, n);
 }
-static FILE *watched(size_t file) {
+static FILE *ours[3], *before[3];                              // our own stdout and stderr, and those of the C library
+static FILE *watched(size_t file, FILE *old) {
     FILE *f = fopencookie((void *)file, "w", (cookie_io_functions_t){ .write = printed });
-    if (f) setvbuf(f, 0, _IONBF, 0);
-    return f;
+    if (!f) return old;
+    setvbuf(f, 0, _IONBF, 0);
+    before[file] = old;
+    return ours[file] = f;
+}
+static int which(FILE *f) { return f && f == ours[1] ? 1 : f && f == ours[2] ? 2 : 0; }
+
+// Our own stdout is not a normal file. Functions that would see the difference get the right answer here.
+int __real_fileno(FILE *);
+int __wrap_fileno(FILE *f) { return which(f) ? which(f) : __real_fileno(f); }
+int __real_fileno_unlocked(FILE *);
+int __wrap_fileno_unlocked(FILE *f) { return which(f) ? which(f) : __real_fileno_unlocked(f); }
+FILE *__real_freopen(const char *, const char *, FILE *);
+FILE *__wrap_freopen(const char *path, const char *mode, FILE *f) {
+    if (path && strpbrk(mode, "wa+") && RECORDING) header->touched = 1;
+    int n = which(f);
+    if (n) { f = before[n]; ours[n] = 0; if (n == 1) stdout = f; else stderr = f; }              // from now on the output goes somewhere else
+    return __real_freopen(path, mode, f);
+}
+// Our stdout only knows normal letters. So a text of wide letters is changed into normal ones first.
+static int put_wide(const wchar_t *text, size_t n, FILE *f) {
+    mbstate_t state = { 0 };
+    char piece[32];
+    for (size_t i = 0; i < n; i++) { size_t k = wcrtomb(piece, text[i], &state); if (k == (size_t)-1) return -1; if (fwrite(piece, 1, k, f) != k) return -1; }
+    return (int)n;
+}
+int __real_vfwprintf(FILE *, const wchar_t *, va_list);
+static int print_wide(FILE *f, const wchar_t *format, va_list ap) {
+    if (!which(f)) return __real_vfwprintf(f, format, ap);
+    for (size_t room = 1024; room < 1u << 26; room *= 4) {
+        wchar_t *text = __real_malloc(room * sizeof *text);
+        va_list again;
+        va_copy(again, ap);
+        int n = text ? vswprintf(text, room, format, again) : -1;
+        va_end(again);
+        if (n >= 0) n = put_wide(text, n, f);
+        __real_free(text);
+        if (n >= 0) return n;
+    }
+    return -1;
+}
+int __wrap_vfwprintf(FILE *f, const wchar_t *format, va_list ap) { last_pc = PC; return print_wide(f, format, ap); }
+int __wrap_vwprintf(const wchar_t *format, va_list ap) { last_pc = PC; return print_wide(stdout, format, ap); }
+int __wrap_fwprintf(FILE *f, const wchar_t *format, ...) { last_pc = PC; va_list ap; va_start(ap, format); int r = print_wide(f, format, ap); va_end(ap); return r; }
+int __wrap_wprintf(const wchar_t *format, ...) { last_pc = PC; va_list ap; va_start(ap, format); int r = print_wide(stdout, format, ap); va_end(ap); return r; }
+wint_t __real_fputwc(wchar_t, FILE *);
+static wint_t put_letter(wchar_t c, FILE *f) { return !which(f) ? __real_fputwc(c, f) : put_wide(&c, 1, f) < 0 ? WEOF : (wint_t)c; }
+wint_t __wrap_fputwc(wchar_t c, FILE *f) { last_pc = PC; return put_letter(c, f); }
+wint_t __wrap_putwc(wchar_t c, FILE *f) { last_pc = PC; return put_letter(c, f); }
+wint_t __wrap_putwchar(wchar_t c) { last_pc = PC; return put_letter(c, stdout); }
+int __real_fputws(const wchar_t *, FILE *);
+int __wrap_fputws(const wchar_t *text, FILE *f) { last_pc = PC; return which(f) ? put_wide(text, wcslen(text), f) : __real_fputws(text, f); }
+
+// ---------------------------------------------------------------- problems that the checks found, but that do not stop the program
+
+void __ubsan_get_current_report_data(const char **, const char **, const char **, unsigned *, unsigned *, char **) __attribute__((weak));
+void __ubsan_on_report(void) {
+    if (!RECORDING || !__ubsan_get_current_report_data) return;
+    const char *kind = 0, *text = 0, *file = 0;
+    char *place = 0, all[1024];
+    unsigned line = 0, column = 0;
+    __ubsan_get_current_report_data(&kind, &text, &file, &line, &column, &place);
+    busy = 1;
+    int n = snprintf(all, sizeof all, "%s:%u:%u: runtime error: %s", file ? file : "", line, column, text ? text : "");
+    busy = 0;
+    if (n >= (int)sizeof all) n = sizeof all - 1;
+    finish_write();
+    add(PROBLEM, 0, last_pc, save_data(all, n), n);
 }
 
 // ---------------------------------------------------------------- the end
@@ -323,6 +506,7 @@ static void save_old_writers(void) {
     if (!header || done || off) return;
     done = 1;
     if (stdin && stdin->_IO_read_base) header->asked = 1;
+    header->ended_by = thread + 1;
     finish_write();
     off = 1;
     uint64_t n = header->next, oldest = n > mask + 1 ? n - mask - 1 : 0;
@@ -333,10 +517,13 @@ static void save_old_writers(void) {
         Event *e = &events[i & mask];
         if ((e->head >> 48 & 15) != LOAD) continue;
         Writer *w = writer_of(e->addr);
-        if (!w->head || w->when >= oldest) continue;
-        uint64_t row[3] = { e->addr, w->head, w->when };
+        if (w->when == ~0ULL) continue;                        // one row for each place is enough
+        Writer last = *w;
+        for (uint32_t k = 0; k < 64 && k < next_range; k++) if (e->addr >= ranges[k].from && e->addr < ranges[k].to && ranges[k].w.when > last.when) last = ranges[k].w;
+        w->when = ~0ULL;
+        if (!last.head || last.when >= oldest) continue;
+        uint64_t row[3] = { e->addr, last.head, last.when };
         fwrite(row, 8, 3, f);
-        w->head = 0;                                           // one row for each place is enough
     }
     fclose(f);
 }
@@ -357,7 +544,6 @@ __attribute__((constructor(101))) static void begin(int argc, char **argv) {
     while (file >= 0 && (got = __real_read(file, maps + n, sizeof maps - 1 - n)) > 0) n += got;
     if (file >= 0) close(file);
     if (readlink("/proc/self/exe", program, sizeof program - 1) < 0) program[0] = 0;
-    busy = 0;
     size_t length = strlen(program);
     char *state;
     for (char *line = strtok_r(maps, "\n", &state); line && length; line = strtok_r(0, "\n", &state)) {
@@ -365,12 +551,18 @@ __attribute__((constructor(101))) static void begin(int argc, char **argv) {
         uint64_t from = strtoull(line, &p, 16), to = strtoull(p + 1, &p, 16);
         size_t l = strlen(line);
         int readable = p[1] == 'r', code = p[3] == 'x', ours = l > length && !strcmp(line + l - length, program);
-        if (ours && readable && !code) for (; from < to; from += MAX_COPY) wrote((void *)from, to - from, 0);
+        busy = 0;
+        if (ours && readable && !code) wrote((void *)from, to - from, 0);
+        busy = 1;
     }
+    busy = 0;
 
-    FILE *out = watched(1), *err = watched(2);
-    if (out) stdout = out;
-    if (err) stderr = err;
+    // Our build uses more room for every call than the normal one. So a healthy deep recursion gets more room too.
+    struct rlimit room;
+    if (!getrlimit(RLIMIT_STACK, &room) && room.rlim_cur != RLIM_INFINITY && room.rlim_cur < 64u << 20) { rlim_t most = 64u << 20; room.rlim_cur = room.rlim_max < most ? room.rlim_max : most; setrlimit(RLIMIT_STACK, &room); }
+
+    stdout = watched(1, stdout);
+    stderr = watched(2, stderr);
     if (__sanitizer_set_death_callback) __sanitizer_set_death_callback(save_old_writers);
     atexit(save_old_writers);
     int ends[] = { SIGABRT, SIGINT, SIGTERM };                 // the program can still set its own handlers later

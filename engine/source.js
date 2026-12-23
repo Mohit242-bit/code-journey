@@ -8,11 +8,13 @@ const split = new WeakMap();
 const real = file => (other && file.startsWith(other.root + '/') ? other.folder + file.slice(other.root.length) : file);
 function lines(file) {
   let t = cache.get(file);
-  if (!t) { try { t = fs.readFileSync(real(file), 'utf8').split('\n'); } catch { t = []; } cache.set(file, t); }
+  if (!t) { try { t = fs.readFileSync(real(file), 'utf8').replace(/\r$/gm, '').split('\n'); } catch { t = []; } cache.set(file, t); }
   return t;
 }
 const has = file => cache.has(file) || fs.existsSync(real(file));
 const line = (file, n) => lines(file)[n - 1] || '';
+/** The compiler counts bytes. A letter like "ü" has more than one byte. This gives the place in the text. */
+function column(file, n, bytes) { const t = line(file, n); return bytes < 2 || /^[\x00-\x7f]*$/.test(t) ? bytes : Buffer.from(t).subarray(0, bytes - 1).toString().length + 1; }
 /** Read the files from the disk again. instead: the files of the folder `root` are now in `folder` (an older version of the project). */
 function forget(instead = null) { cache = new Map(); texts = null; other = instead; }
 /** Use these texts, not the files on the disk. It is quick to go from one version to another and back. */
@@ -64,12 +66,13 @@ function callAt(file, n, col) {
   return m ? { name: m[1], args: args(m[2]) } : null;
 }
 
-// Which argument does a library function fill? The k-th one for scanf.
+// Which argument does a library function fill? The k-th one for scanf. Most functions fill the first one. An empty text: it can be more than one.
+const SECOND = /^(read|recv|recvfrom|pread|fstat|stat|lstat|clock_gettime|accept|epoll_wait|waitpid|pthread_join|readlink|frexp|modf|gmtime_r|localtime_r|strto(l|ll|ul|ull|d|f)|realpath)$/;
 function filledArgument(file, n, col, k) {
   const c = callAt(file, n, col);
   if (!c) return nameAt(file, n, col);
-  if (/^(malloc|calloc|realloc|strn?dup)$/.test(c.name)) return '';
-  const i = /^(read|recv|pread|fstat|stat|clock_gettime)$/.test(c.name) ? 1 : c.name === 'scanf' ? k + 1 : /^[sf]scanf$/.test(c.name) ? k + 2 : 0;
+  if (/^(malloc|calloc|realloc|strn?dup|strtok(_r)?|getline|select)$/.test(c.name)) return '';
+  const i = SECOND.test(c.name) ? 1 : c.name === 'socketpair' ? 3 : c.name === 'scanf' ? k + 1 : /^[sf]scanf$/.test(c.name) ? k + 2 : 0;
   return (c.args[i] || '').replace(/^&\s*/, '');
 }
 
@@ -80,4 +83,4 @@ function rightSide(file, n, col) {
 }
 const indent = t => t.length - t.trimStart().length;
 
-module.exports = { lines, line, has, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };
+module.exports = { lines, line, column, has, forget, remember, nameAt, args, callAt, filledArgument, rightSide, indent, PATH };

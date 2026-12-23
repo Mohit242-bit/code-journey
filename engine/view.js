@@ -87,7 +87,7 @@ class View {
   lineOfLoop(l) { const s = this.story.statementOf(l); return s && s.kind === 'do' ? require('./syntax').lineOf(l.file, s.from) : l.line; }
 
   // The calls from main() down to this one. A very deep one is cut in the middle: null stands for the gap.
-  way(id) { const out = []; for (let c = id; c >= 0; c = this.j.calls[c].parent) out.unshift(c); return out.length > 70 ? [...out.slice(0, 8), null, ...out.slice(-50)] : out; }
+  way(id) { const out = []; for (let c = id; c >= 0; c = this.j.calls[c].parent) out.push(c); out.reverse(); return out.length > 70 ? [...out.slice(0, 8), null, ...out.slice(-50)] : out; }
 
   // One step on, but without the inside of the functions that this line calls.
   over(n, d) {
@@ -217,7 +217,8 @@ class View {
   history({ addr, size, n }) {
     n = this.step_(n); addr = Number(addr); size = Math.max(1, Math.min(4096, Number(size) || 1));
     const { j, story } = this, r = j.rec, end = j.endOf(n), open = [], out = [];
-    for (let c = j.steps[n].call; c >= 0; c = j.calls[c].parent) open.unshift(j.calls[c]);
+    for (let c = j.steps[n].call; c >= 0; c = j.calls[c].parent) open.push(j.calls[c]);
+    open.reverse();
     const v = j.variableAt(addr, open), b = v ? null : j.blockAt(addr, end + 1), from = v && v.call ? v.call.at : b ? b.at : 0, to = v && v.call && v.call.end >= 0 ? v.call.end : b && b.freed >= 0 ? b.freed : r.n - 1;
     let type = v ? inside(v.type, addr - v.addr, size) : null;
     for (let e = from; e <= to; e++) {

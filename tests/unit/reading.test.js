@@ -67,7 +67,7 @@ test('how is a project built?', () => {
   const plain = write({ 'bill.c': 'int main(void) {}', 'list.c': 'int f;', 'other.c': 'int main(void) {}' });
   assert.deepEqual(detect(['./bill'], plain).files.map(f => path.basename(f)), ['bill.c', 'list.c']);
   assert.throws(() => detect(['x.py'], plain), /only.*C/);
-  assert.throws(() => detect(['./nothing'], write({ 'a.txt': '' })), /do not know how to build/);
+  assert.throws(() => detect(['./nothing'], write({ 'a.txt': '' })), /There is no program ..nothing/);
 });
 
 test('the memory of every step can be rebuilt', async () => {

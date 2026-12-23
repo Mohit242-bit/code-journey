@@ -27,7 +27,7 @@ class Side {
     this.j.steps.forEach((s, n) => put(this.steps, s.call, n));
     for (const c of this.j.calls) put(this.kids, c.parent, c.id);
     const r = this.j.rec;
-    this.isPlace = (hi, lo) => (hi >= 0x5000 && hi < 0x8000) || (hi * 4294967296 + lo >= r.base && hi * 4294967296 + lo < r.base + this.j.elf.end);
+    this.isPlace = (hi, lo) => (hi >= 0x5000 && hi < 0x8000) || (hi * 4294967296 + lo >= r.low && hi * 4294967296 + lo < r.high);
   }
   read() { source.remember(this.run.sources); return this; }
   events(n) { const { kind, codes, where } = this.j.rec; return this.j.eventsOf(n).filter(e => (kind[e] === LOAD || kind[e] === STORE || kind[e] === COPY) && codes[where[e]]); }
@@ -58,7 +58,10 @@ function sameValue(A, e, B, f) {
   const a = A.j.rec, b = B.j.rec;
   if (a.kind[e] === COPY || b.kind[f] === COPY) {
     if (a.kind[e] !== b.kind[f]) return true;
+    if (a.length(e) !== b.length(f) || a.isFill(e) !== b.isFill(f)) return false;
+    if (a.isFill(e)) return a.hi[e] === b.hi[f];
     const x = a.bytes(e), y = b.bytes(f);
+    if (!x || !y) return true;                                 // not kept: we cannot say that they are different
     if (x.equals(y)) return true;
     if (x.length !== y.length) return false;
     for (let q = 0; q < x.length; q += 8) {
@@ -148,7 +151,8 @@ function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
   };
 
   const root = frame(-1, -1), stack = [root];
-  root.open = (A.kids.get(-1) || []).slice(0, (B.kids.get(-1) || []).length).map((c, i) => [c, B.kids.get(-1)[i]]).reverse();
+  const left = (B.kids.get(-1) || []).slice();                 // main(), and the first function of every thread. Threads can start in another order
+  root.open = (A.kids.get(-1) || []).map(c => { const q = left.findIndex(x => B.j.calls[x].fn === A.j.calls[c].fn); return q < 0 ? null : [c, left.splice(q, 1)[0]]; }).filter(Boolean).reverse();
   for (let go = true; go && stack.length;) {
     const f = stack[stack.length - 1];
     if (f.open.length) { const [x, y] = f.open.pop(), g = frame(x, y); g.n = f.n; g.m = f.m; callsOf(g, -1, -1); stack.push(g); continue; }
@@ -203,7 +207,9 @@ function valueOf(view, n, e) {
   let name = j.nameOf(e), type;
   if (!name || !j.places[r.where[e]].col) { const v = call && call.die && variables(call.die).find(x => x.local && call.frame + x.die.frame === a); if (v) { name = v.name; type = v.type; } }
   if (r.kind[e] === COPY) {
-    const text = r.bytes(e).toString('utf8').replace(/\0[\s\S]*$/, '');
+    const bytes = r.length(e) > 1 << 16 ? null : r.bytes(e);
+    if (!bytes) return { name: source.filledArgument(j.at(e).file, j.at(e).line, j.places[r.where[e]].col, 0) || name, text: null };
+    const text = bytes.toString('utf8').replace(/\0[\s\S]*$/, '');
     name = source.filledArgument(j.at(e).file, j.at(e).line, j.places[r.where[e]].col, 0) || name;
     return { name, text: isSecret(name, text) ? 'hidden' : /^[\t\n\r -~]+$/.test(text) ? JSON.stringify(text.slice(0, 80)) : null };
   }

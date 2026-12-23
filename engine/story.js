@@ -79,7 +79,7 @@ class Story {
     if (call.die && call.frame) {
       const all = variables(call.die).filter(v => v.parameter && v.local), found = new Map();
       for (let e = call.at + 1, n = 0; e < r.n && n < 4 * all.length + 12 && found.size < all.length; e++, n++) {
-        if (r.thread[e]) { n--; if (e > call.at + 5000) break; continue; }
+        if (r.thread[e] !== call.thread) { n--; if (e > call.at + 5000) break; continue; }
         if (r.kind[e] === ENTER || r.kind[e] === LEAVE || (r.kind[e] === LOAD && j.places[r.where[e]].line)) break;
         if (r.kind[e] === STORE) { const v = all.find(x => call.frame + x.die.frame === r.addr[e]); if (v && !found.has(v.name)) found.set(v.name, e); }
       }
@@ -113,7 +113,7 @@ class Story {
       if (NAME.test(expr)) { const e = events.filter(x => r.kind[x] === LOAD && j.nameOf(x).replace(/\s/g, '') === expr.replace(/\s/g, '')).pop(); if (e !== undefined && Math.min(8, r.size[e]) === sizeOf(type)) { const x = this.value(e, picture, type, expr); if (x) return x; } }
     }
     for (let e = call.end + 1; e < Math.min(r.n, call.end + 40); e++) {                     // x = f(...): the next write of the caller holds the result
-      if (r.thread[e] || r.kind[e] === BLOCK) continue;
+      if (r.thread[e] !== call.thread || r.kind[e] === BLOCK || r.kind[e] === KIND.LINE) continue;
       if (r.kind[e] !== STORE || j.callOf[e] !== call.parent) { if (r.kind[e] === LOAD && j.callOf[e] === call.parent) continue; break; }
       const p = j.places[r.where[e]], right = source.rightSide(p.file, p.line, p.col).trim();
       if (new RegExp(`^${call.fn}\\s*\\([^()]*(\\([^()]*\\)[^()]*)*\\)$`).test(right) && Math.min(8, r.size[e]) === sizeOf(type)) return this.value(e, picture, type, j.nameOf(e));
@@ -294,6 +294,9 @@ class Story {
     void picture;
     if (card.status === 'crash') say(['bad', 'The program stops here'], `: ${card.why}.`);
     else if (card.status === 'never_ends') say(['bad', 'This loop never ends.']);
+    else if (card.status === 'still_waits') say(['bad', 'The program still waits here'], '.');
+    else if (card.status === 'too_much_memory') say(['bad', 'The program was stopped here'], `: ${card.why.replace(', so I stopped it', '')}.`);
+    else if (card.status === 'too_big') say(['bad', 'A number is out of range here'], `: ${card.why}. The program goes on with a wrong number.`);
     else if (card.status === 'wrong_output') say(['bad', 'The wrong result comes out here'], `: ${card.why}.`);
     else if (card.status === 'used_before_set') say(['bad', 'A value is used that was never set'], '.');
     else say(['bad', 'The program stops itself here'], '.');
@@ -318,7 +321,7 @@ class Story {
     if (!c.die || !variables(c.die).some(v => v.name === name && v.die.line === s.line)) return false;
     return !this.loopsAt(n).some(l => l.line === s.line && l.rounds[0] < n);
   }
-  allocIn(n) { const { j } = this; for (let e = j.steps[n].event, end = j.endOf(n); e <= end; e++) if (j.rec.kind[e] === ALLOC && !j.rec.thread[e]) return { addr: j.rec.addr[e], size: j.rec.number(e) }; return null; }
+  allocIn(n) { const { j } = this, { thread, kind } = j.rec; for (let e = j.steps[n].event, t = thread[e], end = j.endOf(n); e <= end; e++) if (kind[e] === ALLOC && thread[e] === t) return { addr: j.rec.addr[e], size: j.rec.number(e) }; return null; }
 
   tellCheck(say, c, n, picture) {
     const { j } = this, text = textOf(c.s, c.s.cond), f = this.filled(text, n, picture), shown = short(text, 90);

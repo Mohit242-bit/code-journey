@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 
-const WRAPPER = path.resolve(__dirname, '../recorder/cj-cc');
+const WRAPPER = path.resolve(__dirname, '../recorder/cj-cc'), RECORDER = ['recorder.c', 'library.def'].map(f => path.join(path.dirname(WRAPPER), f));
 const LEAVE_OUT = new Set(['.git', '.journey', 'node_modules', '.svn', '.hg', '.vscode']);
 const MADE_BY_A_BUILD = /\.(o|obj|lo|la|a|so|d|gcno|gcda|gch|pch)$/;
 
@@ -35,28 +35,48 @@ function findClang() {
   if (findClang.found !== undefined) return findClang.found;
   for (const name of [process.env.CJ_CLANG, 'clang', ...[21, 20, 19, 18, 17, 16, 15, 14].map(n => 'clang-' + n)]) {
     const m = name && /clang version (\d+)([.\d]*)/.exec(String(spawnSync(name, ['--version']).stdout || ''));
-    if (m && Number(m[1]) >= 14) return findClang.found = { name, version: m[1] + m[2] };
+    if (m && Number(m[1]) >= 14) return findClang.found = { name: fullPath(name), version: m[1] + m[2] };
   }
   return findClang.found = null;
+}
+
+function fullPath(name) { return name.includes('/') ? path.resolve(name) : (process.env.PATH || '').split(':').map(d => path.join(d || '.', name)).find(exists) || name; }
+
+// Many build files do not use $(CC), they say "gcc". So we put a folder in front of the PATH, in which every name of a compiler is ours.
+const COMPILERS = ['cc', 'gcc', 'clang', 'c99', 'c++', 'g++', 'clang++'];
+function compilerFolder(key) {
+  const folder = path.join(key, 'compilers');
+  fs.mkdirSync(folder, { recursive: true });
+  for (const n of COMPILERS) if (!exists(path.join(folder, n))) { fs.rmSync(path.join(folder, n), { force: true }); fs.symlinkSync(WRAPPER, path.join(folder, n)); }
+  return folder;
 }
 
 // The folder for our own files. It ignores itself in git, so we do not have to change the .gitignore of the user.
 function ownFolder(root) {
   const f = path.join(root, '.journey');
-  if (!exists(path.join(f, '.gitignore'))) { fs.mkdirSync(f, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(f, '.gitignore'), '*\n'); }
+  try {
+    if (!exists(path.join(f, '.gitignore'))) { fs.mkdirSync(f, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(f, '.gitignore'), '*\n'); }
+    fs.accessSync(f, fs.constants.W_OK);
+  } catch (e) {
+    if (e.code === 'ENOSPC') throw new BuildError('The disk is full. I need room for the recording.');
+    throw new BuildError(`I may not write in ${root}. I need a folder there for my own files (.journey). Copy the project to a folder of your own and try again.`);
+  }
   return f;
 }
 
 /** How is this project built? Only looks, changes nothing.
- *  @param {string[]} targets  "./bill" or one or more .c files */
+ *  @param {string[]} targets  "./bill", or one or more .c files and options for the compiler, for example -lcurl */
 function detect(targets, cwd = process.cwd()) {
   const files = targets.filter(t => /\.c$/.test(t)).map(t => path.resolve(cwd, t));
   if (targets.some(t => /\.(cpp|cc|cxx|py|js|java|rs|go)$/.test(t))) throw new BuildError('This version can only follow programs written in C.');
   if (files.length) {
-    for (const f of files) if (!exists(f)) throw new BuildError(`There is no file ${f}`);
+    for (const f of files) if (!exists(f)) throw new BuildError(`There is no file ${path.relative(cwd, f)}${near(f)}`);
     const root = path.dirname(files[0]);
-    return { kind: 'files', root, files, program: path.join(root, path.basename(files[0], '.c')), commands: [`cc ${files.map(f => path.relative(root, f)).join(' ')}`] };
+    // Places in options are meant from the folder in which the user is: -Iinclude
+    const flags = targets.filter(t => !/\.c$/.test(t)).map((t, i, all) => { const m = /^(-[IL])(.+)$/.exec(t); return m ? m[1] + path.resolve(cwd, m[2]) : exists(path.resolve(cwd, t)) && (!i || /^-[IL]$|^-include$|^-isystem$/.test(all[i - 1]) || /\.(a|o|so)$/.test(t)) ? path.resolve(cwd, t) : t; });
+    return { kind: 'files', root, files, flags, program: path.join(root, path.basename(files[0], '.c')), commands: [`cc ${[...files.map(f => path.relative(root, f)), ...flags].join(' ')}`] };
   }
+  if (targets[0] && isFolder(path.resolve(cwd, targets[0]))) throw new BuildError(`${targets[0]} is a folder. Give me the program or the .c file${proposal(path.resolve(cwd, targets[0]), cwd)}`);
   const program = targets[0] ? path.resolve(cwd, targets[0]) : null, start = program && exists(path.dirname(program)) ? path.dirname(program) : cwd;
 
   const own = upwards(start, d => exists(path.join(d, 'journey.json')) && d);
@@ -81,9 +101,31 @@ function detect(targets, cwd = process.cwd()) {
   // No build file: take the .c file with the same name, and all files beside it that have no main() of their own.
   const beside = fs.readdirSync(start).filter(f => f.endsWith('.c')), mine = path.basename(program) + '.c', hasMain = f => /\bmain\s*\(/.test(fs.readFileSync(path.join(start, f), 'utf8'));
   const main = beside.includes(mine) ? mine : beside.filter(hasMain).length === 1 ? beside.find(hasMain) : null;
+  if (!exists(program) && main !== mine) throw new BuildError(`There is no program ${targets[0]}${near(program) || proposal(start, cwd)}`);
   if (!main) throw new BuildError(`I do not know how to build ${path.basename(program)}. Give me the .c file (cj run bill.c), or write a journey.json with "build" and "run".`);
   const all = [main, ...beside.filter(f => f !== main && !hasMain(f))].map(f => path.join(start, f));
   return { kind: 'files', root: start, files: all, program, commands: [`cc ${all.map(f => path.basename(f)).join(' ')}`] };
+}
+const isFolder = f => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
+const hasMainIn = f => { try { return /\bmain\s*\(/.test(fs.readFileSync(f, 'utf8')); } catch { return false; } };
+function proposal(folder, cwd) {                               // what could the user mean?
+  const all = fs.readdirSync(folder).filter(f => f.endsWith('.c') && hasMainIn(path.join(folder, f)));
+  return all.length ? `. For example: cj run ${path.relative(cwd, path.join(folder, all[0]))}` : '.';
+}
+function near(file) {                                          // a name that is almost the same
+  const mine = path.basename(file).toLowerCase(), folder = path.dirname(file), close = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, k = 0; while (i < a.length && a[i] === b[i]) i++; while (k < Math.min(a.length, b.length) - i && a.at(-1 - k) === b.at(-1 - k)) k++; return Math.max(a.length, b.length) - i - k <= 2; };
+  const found = isFolder(folder) ? fs.readdirSync(folder).find(f => f !== path.basename(file) && close(f.toLowerCase(), mine) && (!mine.endsWith('.c') || f.endsWith('.c'))) : null;
+  return found ? `. Did you mean ${found}?` : '';
+}
+// The program calls a function that is not in the given files. Does a file beside them have it?
+function whoHas(names, files) {
+  const folder = path.dirname(files[0]), out = [];
+  for (const f of fs.readdirSync(folder).filter(x => x.endsWith('.c')).map(x => path.join(folder, x))) {
+    if (files.includes(f) || hasMainIn(f)) continue;
+    const text = fs.readFileSync(f, 'utf8').replace(/\/\*[^]*?\*\/|\/\/.*|"(?:\\.|[^"\\\n])*"/g, ' '), has = names.filter(n => new RegExp(`^[\\w\\s*]*\\b${n}\\s*(?:\\([^;{}]*\\)\\s*{|(?:\\[[^\\]]*\\]\\s*)*(?:=|;))`, 'm').test(text) && !new RegExp(`^\\s*extern\\b[^;]*\\b${n}\\b`, 'm').test(text));
+    if (has.length) out.push({ file: f, name: has[0] });
+  }
+  return out;
 }
 // A Makefile may use files outside its own folder, for example ../include. Then we also need the folder above: the whole git project.
 function baseOf(root) {
@@ -170,18 +212,24 @@ async function build(project, o = {}) {
   if (!clang) throw new BuildError('This tool needs the C compiler "clang", version 14 or newer. On Ubuntu or Debian: sudo apt install clang');
   const checks = o.checks || '', home = ownFolder(project.root), key = path.join(home, 'build', (o.folder || 'now') + (checks && '-' + checks)), base = o.source ? project.top || project.root : project.base || project.root, source = o.source || base, inner = path.relative(base, project.root);
   fs.mkdirSync(key, { recursive: true });
-  const version = execFileSync('cksum', [WRAPPER]).toString().split(' ')[0], stamp = path.join(key, 'made-by');
+  const version = execFileSync('cksum', [WRAPPER, ...RECORDER]).toString().replace(/ .*/gm, '').trim() + ' ' + clang.version, stamp = path.join(key, 'made-by');
   if (!exists(stamp) || fs.readFileSync(stamp, 'utf8') !== version) { for (const f of fs.readdirSync(key)) fs.rmSync(path.join(key, f), { recursive: true, force: true }); fs.writeFileSync(stamp, version); }
 
   return locked(key, async () => {
-    const tree = path.join(key, 'tree'), env = { ...process.env, CJ_CHECKS: checks, CJ_CLANG: clang.name, ASAN_OPTIONS: 'detect_leaks=0', MSAN_OPTIONS: 'exitcode=0', DEBUGINFOD_URLS: '' }, jobs = String(Math.max(1, Math.ceil(os.cpus().length / 2)));
+    const tree = path.join(key, 'tree'), env = { ...process.env, CJ_CHECKS: checks, CJ_CLANG: clang.name, ASAN_OPTIONS: 'detect_leaks=0', MSAN_OPTIONS: 'exitcode=0', DEBUGINFOD_URLS: '', PATH: compilerFolder(key) + ':' + process.env.PATH }, jobs = String(Math.max(1, Math.ceil(os.cpus().length / 2)));
     delete env.CJ_FILE; delete env.MAKEFLAGS;
     let program, result;
     if (project.kind === 'files') {
       const files = project.files.map(f => path.join(source, path.relative(base, f))).filter((f, i) => !i || exists(f));
       program = path.join(key, path.basename(project.program));
       if (o.source) env.CJ_MAP = `${source}=${base}`;
-      result = await command(WRAPPER, ['-o', program, ...files, '-lm'], { cwd: path.join(source, inner), env }, o.onLine);
+      const flags = (project.flags || []).map(f => (o.source ? f.split(base).join(source) : f));
+      for (let more; ;) {
+        result = await command(WRAPPER, ['-o', program, ...files, ...flags, '-lm'], { cwd: path.join(source, inner), env }, o.onLine);
+        const missing = result.code ? [...new Set([...result.output.matchAll(/undefined (?:reference to|symbol:?) [`'"]?(\w+)/g)].map(m => m[1]))] : [];
+        if (!missing.length || !(more = whoHas(missing, files)).length) break;
+        for (const m of more) { files.push(m.file); const added = project.added || (project.added = []), f = path.basename(m.file); if (!added.some(a => a.file === f)) added.push({ file: f, name: m.name }); }
+      }
     } else if (project.kind === 'cmake') {
       if (o.source) env.CJ_MAP = `${source}=${base}`;
       result = exists(path.join(tree, 'CMakeCache.txt')) ? { code: 0, output: '' } : await command('cmake', ['-S', path.join(source, inner), '-B', tree, `-DCMAKE_C_COMPILER=${WRAPPER}`, '-DCMAKE_BUILD_TYPE=Debug'], { env }, o.onLine);
@@ -198,6 +246,7 @@ async function build(project, o = {}) {
         if (!result.code && !exists(program)) result = await command('make', ['-j', jobs, `CC=${wrapperForMake()}`, path.relative(place, program)], { cwd: place, env }, o.onLine);
       }
     }
+    project.libraries = project.kind === 'files' ? [] : [...new Set(find(tree, /\.so(\.\d+)*$/).map(f => path.dirname(f)))];
     const output = result.output.split(tree).join(base).split(source).join(base);
     if (result.code) throw new BuildError('The program could not be built.', output, failedCard(output, project.root));
     if (!program || !exists(program)) throw new BuildError(`The build worked, but it did not make ${path.basename(project.program)}.`, output);
@@ -208,7 +257,7 @@ function find(folder, name) {
   const out = [];
   for (const e of exists(folder) ? fs.readdirSync(folder, { withFileTypes: true }) : []) {
     if (e.name === 'CMakeFiles') continue;
-    if (e.isDirectory()) out.push(...find(path.join(folder, e.name), name)); else if (e.name === name) out.push(path.join(folder, name));
+    if (e.isDirectory()) out.push(...find(path.join(folder, e.name), name)); else if (typeof name === 'string' ? e.name === name : name.test(e.name)) out.push(path.join(folder, e.name));
   }
   return out;
 }
