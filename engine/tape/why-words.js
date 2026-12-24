@@ -37,8 +37,10 @@ function talk(q) {
   else if (q.here) out.title = 'Why did the program come to this line?';
   else if (q.placed) out.title = `${q.lib}() made this order`;
   else if (q.ran) out.title = q.ran === 1 ? 'This line ran, one time' : `This line ran, ${q.ran} times. This is the last time`;
+  else if (q.given && q.value) out.title = `${cut(`${q.name ? q.name + ' = ' : ''}${q.value}`, 90)} was given here by ${q.lib ? `${q.lib}()` : 'a library'}`;
   else if (q.value) out.title = `This line made ${cut(q.name && q.name !== 'return' && q.name[0] !== '[' ? `${q.name} = ${q.value}` : q.value, 110)}`;
-  else out.title = 'This line was the last one';
+  else out.title = q.stopped ? `It stopped here: ${cut(q.stopped, 150)}` : 'This line was the last one';
+  if (q.begin) out.notes.push(`The check ${q.begin.check} was not true. We begin at ${q.begin.name} = ${q.begin.value}.`);
   if (q.check && q.check.filled) out.notes.push(`With the values: ${q.check.filled}`);
   if (q.why) out.notes.push(q.why + '.');
   if (round) out.notes.push(`Round ${round.round} of the loop in line ${round.line}.`);

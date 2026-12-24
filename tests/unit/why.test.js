@@ -189,6 +189,19 @@ public class Bill {
   assert.equal(line(click(v, { text: '5' }, RIGHT)), 8);
   assert.equal(v.ask('why', { name: 'Bill.java', line: 17 }).title.startsWith('This line ran'), true);
 });
+test('Python: the value of a check. A function that gave its input back unchanged is worth a question', { skip: skip('python') }, async () => {
+  const v = await run('half.py', `def discount(total):
+    if total > 100:
+        return total * 0.9
+    return total
+
+
+assert discount(100) == 90
+`), q = v.ask('why', {});
+  assert.equal(line(q), 4); assert.equal(q.title, 'This line made 100'); assert.match(q.notes.join(' '), /We begin at discount\(100\) = 100/);
+  assert.equal(line(click(v, {}, /return total \* 0\.9/)), 2); const end = click(v, {}, /return total \* 0\.9/, RIGHT); assert.ok(end.done); assert.equal(line(end), 2);
+  assert.equal(line(click(v, {}, /^total \| 100/)), 7);
+});
 test('C has no such questions yet, and says nothing wrong', async () => {
   const v = viewOf(openRun((await tryC('#include <stdio.h>\nint main(void) { printf("%d\\n", 3); return 0; }\n')).folder));
   assert.ok(!v.ask('start').why); assert.throws(() => v.ask('why', {}), /unknown question/);

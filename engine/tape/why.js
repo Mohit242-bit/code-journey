@@ -142,6 +142,9 @@ class Why {
       field = this.fieldAt(now) || field;
       const raw = now.object !== undefined ? this.fieldRaw(now) : now.name !== undefined ? this.varRaw(now) : r.valueOf(now.site, now.e, now.call), x = raw && d.objectOf(raw);
       const stops = now.object !== undefined ? r.follow({ object: now.object, key: now.key, e: now.e }) : now.name !== undefined ? r.follow({ call: now.call, name: now.name, e: now.e }) : r.ofSite(now.site, now.e, now.call), last = stops[stops.length - 1], until = now.e;
+      // discount(100) gave back 100: a function gave back what it got, and a check there said no to another return line. That is worth a question
+      const same = this.unchanged(stops);
+      if (same) { way.push(...stops.slice(0, stops.indexOf(same)).filter(q => q.step >= 0)); return { stop: { ...same, until }, used: [{ name: short(this.s.text(s.get(same.site)), 80), raw: same.val, site: same.site, event: same.event, call: same.call }], way, raw: same.val, field }; }
       way.push(...stops.filter(q => q.step >= 0));
       // the wrong text is inside of one thing of this list
       if (this.piece && x && x.kind !== 'other') { const inner = this.inner(x, now.e); if (inner) { const by = this.sortedBy(x, now.e); if (by && !this.been.has('p' + x.id)) { this.been.add('p' + x.id); return this.askPlace(by, { name: this.r.nameOf(x, inner.key), raw: this.fieldRaw(inner), event: now.e, now: inner }, until, way); } now = inner; continue; } }
@@ -163,6 +166,17 @@ class Why {
       return { stop, used, way, raw, field };
     }
     return { lost: true, way };
+  }
+  /** The "return x" of a function that got x from outside and did not change it, if there are other return lines whose check said no */
+  unchanged(stops) {
+    const { p, s } = this;
+    for (const [i, q] of stops.entries()) {
+      const c = q.name === 'return' && q.site && q.step >= 0 ? p.calls[q.call] : null;
+      if (!c || this.been.has('r' + q.step) || !stops.slice(i + 1).some(y => /^(given|library_called)$/.test(y.kind) && y.call === c.parent && y.fn === c.fn)) continue;
+      this.been.add('r' + q.step);
+      if (this.skipped(s.list.filter(w => w && w.kind === 'line' && w.name === 'return' && s.functionOf(w.id).id === c.site && !s.inside(q.site, w.id)), c.at, p.endOf(q.step) + 1, c.id).length) return q;
+    }
+    return null;
   }
   /** A sorted list: is this thing wrong, or only its place? The comparisons decided the place */
   askPlace(by, thing, until, way) { const stop = { ...by, kind: 'placed', until }; return { stop, used: [{ ...thing, piece: this.piece }, ...this.calledBack(stop)], way, raw: null, placed: true }; }
@@ -323,7 +337,11 @@ class Why {
     let first = b.step; while (this.p.steps[first].how === 'back' && this.p.prev[first] >= 0) first = this.p.prev[first];
     const seen = at >= 0 ? this.seenBefore(this.p.steps[first].event, b.event, []) : null;
     if (seen && !seen.lost) return this.show(seen);
-    return this.show({ stop: { step: b.step, event: b.event, call: this.p.steps[b.step].call }, used: this.tops(b.step), way: [], raw: null });
+    // where the program stopped. Of a check, the values in it are more interesting than its answer
+    const { card } = this.v, own = this.tops(b.step), used = own.flatMap(u => (['compare', 'not', 'and', 'or'].includes(this.s.get(u.site).kind) ? this.r.parts({ parts: [u.site], event: b.event, call: u.call }).map(x => ({ name: x.text, raw: x.val, site: x.site, event: x.event, call: x.call })) : [u]));
+    const stopped = at < 0 && card.stopped && card.stopped.step === b.step, check = stopped && card.why && /\bthe check .* was not true/.test(card.why);
+    if (check && used.length === 1) { const g = this.go({ site: used[0].site, e: used[0].event + 1, call: used[0].call }); if (!g.lost) return { ...this.show(g), begin: { check: short(card.why.replace(/^.*?\bthe check (.*?) was not true.*$/s, '$1'), 90), name: used[0].name, value: this.d.text(used[0].raw, used[0].event, used[0].name, 60) } }; }
+    return { ...this.show({ stop: { step: b.step, event: b.event, call: this.p.steps[b.step].call }, used, way: [], raw: null }), stopped: stopped ? card.why : '' };
   }
   after(q, answer) {
     const [, kind, n] = /^([a-z]+?)(\d*)$/.exec(answer) || [], i = Number(n);
@@ -379,7 +397,7 @@ class Why {
     if (stop.until && stop.step >= 0 && stop.event >= 0 && !g.placed) { const end = this.loopEnd(stop); if (end && !skipped.some(x => x.event === end.event)) skipped.push(end); }
     if (g.list) things = d.fields(g.list, g.event, 60).map(f => ({ key: f.key, name: this.r.nameOf(g.list, f.key), raw: p.raw(f.val), event: g.event }));
     const checks = this.around(n).slice(0, 2), used = g.used || [];
-    return { ...place, placed: !!g.placed, value: g.raw ? short(d.text(g.raw, stop.until || stop.event, stop.name || '', 240), 240) : '', name: stop.name || '', why: stop.why || '', lib: stop.lib || '', way,
+    return { ...place, placed: !!g.placed, value: g.raw ? short(d.text(g.raw, stop.until || stop.event, stop.name || '', 240), 240) : '', name: stop.name || '', why: stop.why || '', given: stop.kind === 'library_called', lib: stop.lib || '', way,
       used: used.map(u => this.words(u)), checks: checks.map(c => this.checkWords(c)), skipped: skipped.map(c => this.checkWords(c)), things: things.map(x => this.words(x)), go: { used, checks, skipped, things, list: g.list, event: g.event } };
   }
   wayOf(way) { const out = []; for (const q of way) { if (q.step === undefined || q.step < 0 || !q.line) continue; const file = this.v.short(q.file), l = out[out.length - 1]; if (!l || l.line !== q.line || l.file !== file) out.push({ step: q.step, file, line: q.line, text: (this.v.lines(q.file)[q.line - 1] || '').trim(), same: !!q.same, value: q.val ? short(this.d.text(q.val, q.event || this.p.endOf(q.step), '', 80), 80) : '' }); } return out.length > 12 ? [...out.slice(0, 4), { more: out.length - 11 }, ...out.slice(-7)] : out; }
