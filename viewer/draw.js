@@ -101,8 +101,8 @@ function drawCard(box, info, act) {
 // Two runs were compared: the first difference, with both sides
 function sideWords(d, x) {                                     // what this side does at this difference
   if (!x) return 'this side does not come here';
-  if (d.kind === 'value') return [d.given ? `calls ${d.given} with ` : null, d.moved ? `writes to ${x.place} of ${x.name}` : x.value === null ? `${x.name || 'the data'} has other content` : [h('span', { class: 'mono' }, `${x.name || 'value'} ${/^(→|NULL)/.test(x.value) ? '' : '= '}${x.value}`)]];
-  return x.stops ? 'the program stops here' : x.next ? [`then line ${x.next.line}: `, h('span', { class: 'mono' }, cut(x.next.text, 60))] : 'then this function ends';
+  if (d.kind === 'value') return [d.given ? `calls ${d.given} with ` : null, d.moved ? `writes to ${x.place} of ${x.name}` : x.value === null ? `${x.name || 'the data'} has other content` : [h('span', { class: 'mono' }, `${x.name || 'value'} ${x.says || /^(→|NULL)/.test(x.value) ? '' : '= '}${x.value}`)]];
+  return x.stops ? 'the program stops here' : x.next ? [`then line ${x.next.line}: `, h('span', { class: 'mono' }, cut(x.next.text, 60))] : x.left ? 'then an error leaves this function' : 'then this function ends';
 }
 const noteOf = d => (d.changed ? 'this line was changed' : d.added ? 'this line is new' : d.removed ? 'this line was taken away' : '');
 function drawCompare(box, info, act) {

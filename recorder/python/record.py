@@ -363,18 +363,17 @@ def h_g(k, call):                                             # a line in a func
 
 def back_to(call):
     global cur
-    call.back = awake()
+    call.back = awake(getframe(2).f_back)                     # 0 is this function, 1 is h_g or h_z, 2 is the one that wakes up: who is above it?
     if call.back is call:
         call.back = call.up or top
     cur = call
     add('r%d\t%d\n' % (call.id, call.back.id))
 
 
-def awake():
-    """Which function of ours really runs now? One that waits (await) goes to sleep without telling us."""
+def awake(f):
+    """Which function of ours really runs now? One that waits (await) goes to sleep without telling us. f: here we begin to look, and go up"""
     if not cur.sleepy:
         return cur
-    f = getframe(2)
     while f is not None:
         if f.f_code.co_filename in codes and f.f_code.co_name[0] != '<':
             for name in f.f_code.co_varnames + f.f_code.co_cellvars:
@@ -415,6 +414,12 @@ def fresh(x):                                                 # nobody else has 
     if type(x) in PLAIN and (id(x) in known or id(x) in older) and sys.getrefcount(x) <= FEW:
         known.pop(id(x), None)
         older.pop(id(x), None)
+
+
+def h_new(x):                                                 # *args and **kwargs: Python makes them new for every call
+    known.pop(id(x), None)
+    older.pop(id(x), None)
+    return x
 
 
 def h_n(k, x):                                                # a new list, dictionary, …
@@ -655,7 +660,7 @@ def h_in(k, values, outer=None):                              # a function start
         switch()
     call_count += 1
     if cur.sleepy:
-        real = awake()
+        real = awake(getframe(1).f_back)
         if real is not cur:
             cur = real
             add('r%d\n' % cur.id)
@@ -1234,7 +1239,8 @@ class Change:
         return [x.arg for x in a.posonlyargs + a.args] + (['*' + a.vararg.arg] if a.vararg else []) + [x.arg for x in a.kwonlyargs] + (['**' + a.kwarg.arg] if a.kwarg else [])
 
     def values(self, a):
-        return ast.Tuple(elts=[ast.Name(id=p.lstrip('*'), ctx=ast.Load()) for p in self.params(a)], ctx=ast.Load())
+        name = lambda p: ast.Name(id=p.lstrip('*'), ctx=ast.Load())
+        return ast.Tuple(elts=[self.call('new', a.kwarg if p[1] == '*' else a.vararg, name(p)) if p[0] == '*' else name(p) for p in self.params(a)], ctx=ast.Load())
 
     def defaults(self, a, k):                                 # they are calculated once, when Python reads the def line
         both = [self.expr(d) for d in a.defaults], [self.expr(d) if d is not None else (None, 0) for d in a.kw_defaults]

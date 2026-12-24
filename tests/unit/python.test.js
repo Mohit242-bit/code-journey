@@ -134,3 +134,10 @@ test('the page colours Python: words, comments, and texts over many lines', () =
   assert.equal(cut('a.py', '""" + größe', '"""'), 's:""" id:größe'); assert.equal(cut('a.c', '#include <a.h> // x'), 'c:#include id:a id:h c:// x');
   assert.equal(cut('a.js', 'x = /a"b/.test(`c`)'), 'id:x s:/a"b/ f:test s:`c`'); assert.equal(cut('a.js', 'a / b / c'), 'id:a id:b id:c');
 });
+
+test('a generator that is used by another generator: every call hangs on the function that really called it', async () => {
+  const cwd = write({ 'g.py': "def clean(word):\n    return word.strip()\n\n\ndef words(text):\n    for w in text.split(','):\n        yield clean(w)\n\n\ndef pairs(source):\n    for w in source:\n        yield w, len(w)\n\n\ndef longest(text):\n    source = words(text)\n    best = ('', 0)\n    for w, n in pairs(source):\n        if n > best[1]:\n            best = (clean(w), n)\n    return best\n\n\nprint(longest('tea , bread, gum'))\n" });
+  const { journey: j } = await follow({ targets: ['g.py'], args: [], cwd, input: '', deep: false }), up = c => (j.calls[c.parent] || {}).fn;
+  assert.deepEqual(j.calls.filter(c => c.fn === 'clean').map(up), ['words', 'longest', 'words', 'longest', 'words']);
+  assert.equal(j.calls.filter(c => c.parent >= 0 && j.calls[c.parent].end >= 0 && j.calls[c.parent].end < c.at).length, 0);
+});

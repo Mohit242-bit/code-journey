@@ -15,6 +15,7 @@ const { secondCheck } = require('./second-check');
 const source = require('./source');
 const words = require('./words');
 const { useNames } = require('./secrets');
+const { LANGUAGES } = require('./tape/languages');
 const { explain, warnings, WARN } = require('./advice');
 
 const KEEP_RUNS = 10, KEEP_DAYS = 7, KEEP_BYTES = 2 ** 30;
@@ -124,9 +125,10 @@ async function work(o, made) {
 // Python and other languages with objects: they have a recorder of their own, see engine/tape
 async function tape(o, project, cwd, made) {
   const { followTape, textsOf } = require('./tape/session');
-  if (o.version) throw new BuildError(`I cannot compare two versions of a ${project.name} program yet. This works for C and C++.`);
-  const home = ownFolder(project.root), folder = made.folder = newFolder(home), args = o.args && o.args.length ? o.args : project.args || [];
-  const about = { version: 1, name: project.shown, args, cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), hide: project.settings && project.settings.hide, expected: o.expected };
+  const old = o.version ? o.version(project) : null;            // an older version: the same program, from our copy in .journey/before
+  if (old) project = moved(project, old);
+  const home = ownFolder(old ? project.home : project.root), folder = made.folder = newFolder(home), args = o.args && o.args.length ? o.args : project.args || [];
+  const about = { version: 1, name: project.shown, args, cwd: project.cwd || cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), hide: project.settings && project.settings.hide, expected: o.expected, code: old ? old.name : undefined };
   const r = await followTape(o, project, about, folder);
   if (!r.card) throw new BuildError(`The program could not start.`, r.result.stderr);
   if (r.output) fs.writeFileSync(path.join(folder, 'build.txt'), r.output, { mode: 0o600 });
@@ -134,6 +136,13 @@ async function tape(o, project, cwd, made) {
   write(folder, about, r.card, r.journey ? textsOf(r.journey) : file ? { [file]: source.lines(file).join('\n') } : {});
   forgetOld(home);
   return { ...r, folder, project, about };
+}
+
+/** The same project in the folder of an older version. It keeps its own Python, Node.js or Java. */
+function moved(project, old) {
+  const { older } = LANGUAGES[project.language], to = f => (path.isAbsolute(f) && inside(old.top, f) ? path.join(old.source, path.relative(old.top, f)) : f), files = project.files.map(to);
+  if (files.some(f => !fs.existsSync(f))) throw new BuildError(`The older version has no file ${path.relative(project.root, project.files.find(f => !fs.existsSync(to(f))))}.`);
+  return { ...project, home: project.root, root: to(project.root), files, program: files[0], target: project.target.map(to), env: older ? older(project, old.top, old.source) : {}, cwd: project.target[0] === '-m' ? to(project.root) : undefined };
 }
 
 // The libraries of the project that the program used: we keep them too, because the next build changes them.

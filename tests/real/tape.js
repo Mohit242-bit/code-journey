@@ -8,6 +8,7 @@ const { execFile } = require('child_process');
 const { PROGRAMS, cases } = require('./tape-cases');
 const { inParallel } = require('../bugs');
 const { follow } = require('../../engine/session');
+const { compareRuns } = require('../../engine/compare');
 const { LANGUAGES } = require('../../engine/tape/languages');
 
 const STARTER = { python: () => LANGUAGES.python.find().program, javascript: () => LANGUAGES.javascript.find().program };
@@ -33,7 +34,7 @@ function plant(c, folder) {
   return { file, line: now.slice(0, at + inside).split('\n').length };
 }
 
-async function real({ names = [], quiet = true } = {}) {
+async function real({ names = [], quiet = true, compare = false } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-real-tape-')), healthy = {}, results = [];
   const wanted = cases.filter(c => home(PROGRAMS[c.program]) && LANGUAGES[PROGRAMS[c.program].language].find('/') && (!names.length || names.includes(c.name) || names.includes(c.set) || names.includes(c.program)));
   const jobs = Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2);
@@ -45,7 +46,19 @@ async function real({ names = [], quiet = true } = {}) {
       healthy[name] = plain;
       results.push({ name, program: name, result: r.card && r.card.status === 'ok' && r.result.stdout === plain ? 'clean' : 'FALSE ALARM', card: r.card, ms: Date.now() - t, steps: r.journey ? r.journey.steps.length : 0 });
     });
-    if (!names.includes('healthy')) await inParallel(wanted, jobs, async c => {
+    const good = {};                                           // the healthy program, two times: what is different then is different in every run
+    if (compare) await inParallel(wanted, jobs, async c => {   // "it worked before my change": does the first difference show the right line?
+      try {
+        const p = PROGRAMS[c.program], cwd = lay(c.program, path.join(base, c.name)), right = plant(c, cwd), go = async at => { const r = await follow({ targets: [p.main], args: [], cwd: at, seconds: 40, input: '', first: true, steady: true, deep: false }); return { ...r, sources: JSON.parse(fs.readFileSync(path.join(r.folder, 'sources.json'), 'utf8')), stdout: r.result.stdout }; };
+        if (!right) return results.push({ ...c, result: 'other version' });
+        const at0 = path.join(base, c.program), [a, again] = await (good[c.program] = good[c.program] || go(at0).then(async x => [x, await go(at0)])), b = await go(cwd), t = Date.now(), r = compareRuns(a, b, { labels: ['before', 'now'], mode: 'before', again }), ms = Date.now() - t, d = r.list[r.first];
+        const at = x => (x && c.file.endsWith(x.file) ? x.line : 0), lines = x => [at(x.b), at(x.b && x.b.next), x.at.old ? 0 : at(x.at)].filter(Boolean), first = d ? lines(d) : [];
+        const say = { ...c, line: right.line, d, ms, result: !d ? 'no difference' : first.includes(right.line) ? 'first' : first.some(l => Math.abs(l - right.line) <= 3) ? 'on card' : r.list.some(x => lines(x).includes(right.line)) ? 'further' : 'missed' };
+        results.push(say);
+        if (!quiet) console.log(`${c.set} ${c.name.padEnd(15)} ${say.result.padEnd(13)} right ${path.basename(c.file)}:${right.line}, first difference ${d ? path.basename(d.at.file) + ':' + d.at.line : '-'}  ${d && d.a && d.a.value !== undefined ? `${d.a.name}: ${d.a.value} / ${d.b && d.b.value}` : ''}  (${ms} ms)`.slice(0, 260));
+      } catch (e) { results.push({ ...c, result: 'FAILED', error: e.stack }); if (!quiet) console.log(c.name, 'FAILED', e.stack.split('\n').slice(0, 3).join(' ')); }
+    });
+    else if (!names.includes('healthy')) await inParallel(wanted, jobs, async c => {
       try {
         const p = PROGRAMS[c.program], cwd = lay(c.program, path.join(base, c.name)), right = plant(c, cwd);
         if (!right) return results.push({ ...c, result: 'other version' });
@@ -62,7 +75,7 @@ async function real({ names = [], quiet = true } = {}) {
 }
 module.exports = { real, lay, plant, home };
 
-if (require.main === module) real({ names: process.argv.slice(2).filter(a => !a.startsWith('--')), quiet: false }).then(all => {
+if (require.main === module) real({ names: process.argv.slice(2).filter(a => !a.startsWith('--')), quiet: false, compare: process.argv.includes('--compare') }).then(all => {
   for (const x of all.filter(x => !x.set)) console.log(`healthy ${x.program.padEnd(12)} ${x.result}  ${x.steps} steps, ${x.ms} ms${x.result === 'clean' ? '' : '  ' + (x.card ? x.card.status + ': ' + x.card.why : '')}`);
   if (process.argv.includes('--card')) for (const x of all.filter(x => x.set && x.card)) console.log(`\n${x.name} (right: ${x.file}:${x.line}) ${require('../helpers/show')(x.card)}`);
   const list = all.filter(x => x.set), n = (w, l) => l.filter(x => x.result === w).length;

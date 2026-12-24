@@ -41,7 +41,7 @@ const cases = [
   ['hbs-last', 'a', 'handlebars', HB + 'helpers/each.js', 'i === context.length - 1', 'i === context.length'],
   ['hbs-strip', 'a', 'handlebars', HB + 'compiler/whitespace-control.js', '    if (!strip) {', '    if (strip === null) {'],
   ['java-column', 'a', 'javaparser', JP + 'ast/comments/CommentsParser.java', 'currCol = 1;\n                    break;', 'currCol = 0;\n                    break;'],
-  ['java-before', 'a', 'javaparser', JP + 'Position.java', 'return column < position.column;', 'return line < position.column;'],
+  // One more was planned here (java-before, in Position.java), but it changed nothing of what the program shows. So it is no bug for us.
   ['java-indent', 'a', 'javaparser', JP + 'ast/visitor/DumpVisitor.java', '\t\t\tfor (final Statement s : n.getStmts()) {\n\t\t\t\ts.accept(this, arg);\n\t\t\t\tprinter.printLn();\n\t\t\t}\n\t\t}\n\t\tprinter.unindent();\n\t}\n\n\t@Override\n\tpublic void visit(final BreakStmt', '\t\t\tfor (final Statement s : n.getStmts()) {\n\t\t\t\ts.accept(this, arg);\n\t\t\t\tprinter.printLn();\n\t\t\t}\n\t\t}\n\t\tprinter.indent();\n\t}\n\n\t@Override\n\tpublic void visit(final BreakStmt', 'printer.indent();'],
   ['java-body', 'a', 'javaparser', JP + 'ast/visitor/DumpVisitor.java', '\t\t\t\tif (i.hasNext()) {\n\t\t\t\t\tprinter.print(", ");\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\tif (n.getBody() == null) {', '\t\t\t\tif (i.hasNext()) {\n\t\t\t\t\tprinter.print(", ");\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\tif (n.getType() == null) {', 'if (n.getType() == null) {'],
 

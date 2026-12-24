@@ -25,12 +25,12 @@ async function followTape(o, project, about, folder) {
   about.language = lang.id;
   if (lang.prepare) {                                          // a language that has to be compiled first
     state('build');
-    const bad = await lang.prepare(project, ownFolder(project.root));
+    const bad = await lang.prepare(project, ownFolder(project.home || project.root));
     if (bad && bad.noMain) throw new BuildError(bad.noMain);
     if (bad) return { card: finish(syntaxCard(bad.file, bad.line, lang.words.syntax(bad.message, bad.code, bad.text, textOf(bad.file)), bad.text)), journey: null, output: bad.output, result: { stdout: '', stderr: bad.output, code: 1, signal: 0, left: [] } };
   }
   state('run');
-  const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: how.env };
+  const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: { ...(o.steady ? lang.steady : {}), ...project.env, ...how.env } };
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null;
   const touched = () => fs.existsSync(path.join(folder, 'run.touched'));

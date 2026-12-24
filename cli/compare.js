@@ -19,8 +19,8 @@ function printCompare(r, { cwd, root }) {
     out.push(`  ${big ? c.yellow('★') : ' '} ${c.blue(place(s))}${s.old ? c.dim(' (old code)') : ''}  ${cut(clean(s.text), 70)}${notes ? c.yellow('   ← ' + notes) : ''}`);
     [d.a, d.b].forEach((x, k) => {
       if (!x) return;
-      const next = x.stops ? c.bold('the program stops here') : x.next ? `then line ${x.next.line}: ${cut(clean(x.next.text), 50)}` : 'then this function ends';
-      const what = d.kind === 'value' ? (d.given ? `calls ${clean(d.given)} with ` : '') + (d.moved ? `writes to ${x.place} of ${clean(x.name.replace(/\[[^[\]]*\]$/, ''))}` : x.value === null ? `${clean(x.name || 'the data')} has other content` : `${clean(x.name || 'value')} ${/^(→|NULL)/.test(x.value) ? 'is' : '='} ${clean(x.value)}`) : next;
+      const next = x.stops ? c.bold('the program stops here') : x.next ? `then line ${x.next.line}: ${cut(clean(x.next.text), 50)}` : x.left ? 'then an error leaves this function' : 'then this function ends';
+      const what = d.kind === 'value' ? (d.given ? `calls ${clean(d.given)} with ` : '') + (d.moved ? `writes to ${x.place} of ${clean(x.name.replace(/\[[^[\]]*\]$/, ''))}` : x.value === null ? `${clean(x.name || 'the data')} has other content` : `${clean(x.name || 'value')} ${x.says ? '' : /^(→|NULL)/.test(x.value) ? 'is ' : '= '}${clean(x.value)}`) : next;
       out.push(`      ${label(k)}  ${what}`);
       if (big && d.kind !== 'value') out.push(`      ${' '.repeat(wide)}  ${c.dim(cut(said(x.say), 110))}`);
     });

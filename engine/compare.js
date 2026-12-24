@@ -7,6 +7,7 @@ const source = require('./source');
 const { KIND } = require('./recording');
 const { variables, sizeOf } = require('./dwarf');
 const { matchLines } = require('./lines');
+const { Side: Pair, walkTwo, placeToLook } = require('./walk');
 const { findVersion, takeOut } = require('./git');
 const { follow, openRun } = require('./session');
 const { BuildError } = require('./build');
@@ -16,16 +17,12 @@ const { isSecret } = require('./secrets');
 const { LOAD, STORE, COPY } = KIND;
 
 const MOST = 40;                                               // more differences do not help anybody
-const TOGETHER = 3, NEAR = 400, FAR = 50000;                   // after another way: 3 equal steps, and we say "they are together again"
 
 // ---------------------------------------------------------------- one side
 
-class Side {
+class Side extends Pair {
   constructor(run) {
-    this.run = run; this.j = run.journey; this.steps = new Map(); this.kids = new Map();
-    const put = (map, key, x) => { const l = map.get(key); if (l) l.push(x); else map.set(key, [x]); };
-    this.j.steps.forEach((s, n) => put(this.steps, s.call, n));
-    for (const c of this.j.calls) put(this.kids, c.parent, c.id);
+    super(run);
     const r = this.j.rec;
     this.isPlace = (hi, lo) => (hi >= 0x5000 && hi < 0x8000) || (hi * 4294967296 + lo >= r.low && hi * 4294967296 + lo < r.high);
   }
@@ -43,8 +40,6 @@ class Side {
     }
     return null;
   }
-  stopped(call) { const c = this.j.calls[call]; return !!c && c.end < 0; }
-  get last() { return this.j.steps.length - 1; }
 }
 
 // Both sides use the same array (or block), but not the same place in it
@@ -83,20 +78,11 @@ function sameValue(A, e, B, f) {
  * @returns {{list: {kind: 'value'|'way'|'end', a: number, b: number, nextA: number, nextB: number, ea: number, eb: number, key: string}[], short: boolean, lines: any}}
  */
 function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
-  const A = new Side(a), B = new Side(b), texts = new Map(), list = [], told = new Set();
+  const A = new Side(a), B = new Side(b), texts = new Map();
   const match = file => { let m = texts.get(file); if (!m) texts.set(file, m = file in b.sources ? matchLines((a.sources[file] || '').split('\n'), b.sources[file].split('\n')) : { to: [], changed: new Set() }); return m; };
   const lineIn = n => { const s = A.j.steps[n]; return match(s.file).to[s.line] || 0; };                     // the line of an old step in the new text
   const together = (n, m) => { const s = A.j.steps[n], t = B.j.steps[m]; return s.file === t.file && lineIn(n) === t.line; };
   const newLine = m => { const t = B.j.steps[m]; return match(t.file).changed.has(t.line); };
-  let short = false;
-
-  const add = (kind, n, m, more = {}) => {
-    const s = A.j.steps[Math.max(0, n)], key = `${kind === 'value' ? 'v' : 'w'}:${s.file}:${s.line}`;
-    if (told.has(key)) return list.length < most;              // every line only once: the first time is the one that counts
-    told.add(key);
-    if (!ignore.has(key)) list.push({ kind, a: n, b: m, nextA: -1, nextB: -1, ea: -1, eb: -1, ...more, key });
-    return list.length < most;
-  };
 
   // strcmp() and memcmp() only promise "smaller, equal, bigger". The number itself can be another one in every run.
   const pairs = new Set(), sign = v => (v >> 31) - (-v >> 31);
@@ -108,7 +94,7 @@ function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
   };
 
   // Two steps on the same line: are the values the same?
-  const values = (n, m) => {
+  const values = (n, m, add) => {
     const changed = newLine(m), x = A.events(n), y = B.events(m), isWrite = side => e => side.j.rec.kind[e] !== LOAD;
     let u = x, v = y;
     if (changed || x.length !== y.length || x.some((e, i) => A.j.rec.kind[e] !== B.j.rec.kind[y[i]])) { u = x.filter(isWrite(A)); v = y.filter(isWrite(B)); if (u.length !== v.length) { u = u.slice(-1); v = v.slice(-1); } }
@@ -129,61 +115,14 @@ function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
     return first < 0 || add('value', n, m, { ea: u[first], eb: v[first] });
   };
 
-  const again = (sa, i, sb, j) => {
-    for (let k = 0; k < TOGETHER; k++) { const x = i + k < sa.length, y = j + k < sb.length; if (!x && !y) return k > 0; if (!x || !y || !together(sa[i + k], sb[j + k])) return false; }
-    return true;
-  };
-  const meet = (sa, i, sb, j) => {                             // where do both sides come together again?
-    for (let d = 1; d <= NEAR; d++) for (let p = 0; p <= d; p++) if (i + p < sa.length && j + d - p < sb.length && again(sa, i + p, sb, j + d - p)) return [i + p, j + d - p];
-    for (let d = NEAR; d < FAR; d++) { if (i + d < sa.length && again(sa, i + d, sb, j)) return [i + d, j]; if (j + d < sb.length && again(sa, i, sb, j + d)) return [i, j + d]; if (i + d >= sa.length && j + d >= sb.length) break; }
-    return null;
-  };
-  const frame = (ca, cb) => ({ ca, cb, sa: A.steps.get(ca) || [], sb: B.steps.get(cb) || [], ka: A.kids.get(ca) || [], kb: B.kids.get(cb) || [], i: 0, j: 0, p: 0, q: 0, open: [], n: -1, m: -1 });
-  // The calls that step n made, against the calls that step m made
-  const callsOf = (f, n, m) => {
-    const x = [], y = [];
-    while (f.p < f.ka.length && A.j.calls[f.ka[f.p]].by <= n) { if (A.j.calls[f.ka[f.p]].by === n) x.push(f.ka[f.p]); f.p++; }
-    while (f.q < f.kb.length && B.j.calls[f.kb[f.q]].by <= m) { if (B.j.calls[f.kb[f.q]].by === m) y.push(f.kb[f.q]); f.q++; }
-    let k = 0;
-    while (k < x.length && k < y.length && A.j.calls[x[k]].fn === B.j.calls[y[k]].fn) k++;
-    f.open = x.slice(0, k).map((c, i) => [c, y[i]]).reverse();
-    if (k < x.length || k < y.length) f.later = [k < x.length ? A.j.calls[x[k]].first : -1, k < y.length ? B.j.calls[y[k]].first : -1];
-  };
-
-  const root = frame(-1, -1), stack = [root];
-  const left = (B.kids.get(-1) || []).slice();                 // main(), and the first function of every thread. Threads can start in another order
-  root.open = (A.kids.get(-1) || []).map(c => { const q = left.findIndex(x => B.j.calls[x].fn === A.j.calls[c].fn); return q < 0 ? null : [c, left.splice(q, 1)[0]]; }).filter(Boolean).reverse();
-  for (let go = true; go && stack.length;) {
-    const f = stack[stack.length - 1];
-    if (f.open.length) { const [x, y] = f.open.pop(), g = frame(x, y); g.n = f.n; g.m = f.m; callsOf(g, -1, -1); stack.push(g); continue; }
-    if (f.later) { const [x, y] = f.later; f.later = null; go = add('way', f.n, f.m, { nextA: x, nextB: y }); continue; }
-    const doneA = f.i >= f.sa.length, doneB = f.j >= f.sb.length;
-    if (doneA || doneB) {
-      const endA = doneA && f.ca >= 0 && A.stopped(f.ca), endB = doneB && f.cb >= 0 && B.stopped(f.cb);
-      if (endA || endB) {
-        if ((endA && a.journey.rec.short) || (endB && b.journey.rec.short)) short = true;
-        else if (endA !== endB) add('end', endA ? A.last : f.n, endB ? B.last : f.m, { nextA: endA ? -1 : doneA ? after(A, f.ca) : f.sa[f.i], nextB: endB ? -1 : doneB ? after(B, f.cb) : f.sb[f.j], endA, endB });
-        break;
-      }
-      if (doneA !== doneB) go = add('way', f.n, f.m, { nextA: doneA ? -1 : f.sa[f.i], nextB: doneB ? -1 : f.sb[f.j] });
-      stack.pop();
-      continue;
-    }
-    const n = f.sa[f.i], m = f.sb[f.j];
-    if (together(n, m)) { f.n = n; f.m = m; f.i++; f.j++; go = values(n, m); if (go) callsOf(f, n, m); continue; }
-    go = add('way', f.n, f.m, { nextA: n, nextB: m });
-    const at = go && meet(f.sa, f.i, f.sb, f.j);
-    if (at) [f.i, f.j] = at; else { f.i = f.sa.length; f.j = f.sb.length; if (go && !A.stopped(f.ca) && !B.stopped(f.cb)) stack.pop(); }
-  }
-  return { list, short, match, A, B };
+  const keyOf = n => { const s = A.j.steps[n]; return `${s.file}:${s.line}`; };
+  return { ...walkTwo(A, B, { together, values, keyOf, ignore, most }), match, A, B };
 }
-// The step that comes after this call
-function after(side, call) { const c = side.j.calls[call]; return c.end < 0 ? -1 : side.j.steps.findIndex(s => s.event > c.end); }
 
 // ---------------------------------------------------------------- what people see
 
 /** Makes plain data for the terminal and the screen. */
-function describe(w, labels) {
+function describe(w) {
   const { A, B, match } = w, views = [A, B].map(s => s.read() && new View(s.run));
   const one = (k, n, next, e, end) => {
     const side = [A, B][k].read(), view = views[k], { j } = side;
@@ -195,11 +134,9 @@ function describe(w, labels) {
   };
   return w.list.map(d => {
     const x = one(0, d.a, d.nextA, d.ea, d.endA), y = one(1, d.b, d.nextB, d.eb, d.endB), s = d.b >= 0 && B.j.steps[d.b], next = d.nextB >= 0 && B.j.steps[d.nextB], old = d.nextA >= 0 && A.j.steps[d.nextA];
-    const isNew = p => !!p && match(p.file).changed.has(p.line);
-    const added = d.kind !== 'value' && isNew(next), removed = d.kind !== 'value' && !!old && !match(old.file).to[old.line];
-    const at = d.kind === 'way' && !isNew(s) && (added ? y && y.next : removed ? x && x.next : null) || y || x;            // the place to look at: a new line, or a line that is gone, or the last common one
+    const isNew = p => !!p && match(p.file).changed.has(p.line), look = placeToLook(d, x, y, { isNew: w => isNew(w === 'next' ? next : s), gone: !!old && !match(old.file).to[old.line] });
     if (d.moved) for (const [q, side, e] of [[x, A, d.ea], [y, B, d.eb]]) { const p = side.spot(side.j.rec.addr[e], e), size = Math.min(8, side.j.rec.size[e]); q.place = p.off % size ? `byte ${p.off}` : `place ${p.off / size}`; }
-    return { kind: d.kind, a: x, b: y, at: { step: at.step, file: at.file, line: at.line, text: at.text, old: removed && !added && !isNew(s) }, given: d.given, moved: !!d.moved, changed: isNew(s), added, removed };
+    return { kind: d.kind, a: x, b: y, given: d.given, moved: !!d.moved, ...look };
   }).filter(d => d.a || d.b);
 }
 function valueOf(view, n, e) {
@@ -224,22 +161,24 @@ function outputs(a, b) {
   return { same: false, line: n + 1, a: a && n < x.length ? x[n].slice(0, 200) : null, b: b && n < y.length ? y[n].slice(0, 200) : null };
 }
 
+const touched = r => !!r.journey.rec.touched || (!!r.folder && fs.existsSync(path.join(r.folder, 'run.touched')));
+/** C and C++ show memory, the other languages write a diary. Both have a walk() and a describe() */
+const wayOf = run => (run.about.language ? require('./tape/compare') : { walk, describe });
+
 /** Compares two opened runs. again: one more run of the first side, to find values that change in every run. */
 function compareRuns(a, b, { labels, mode, again = null }) {
-  const ignore = new Set();
+  const ignore = new Set(), { walk, describe } = wayOf(a);
   if (again) for (const d of walk(a, again, { most: 500 }).list) ignore.add(d.key);
-  const w = walk(a, b, { ignore }), list = describe(w, labels);
+  const w = walk(a, b, { ignore }), list = describe(w);
   let first = 0;
   if (mode === 'inputs') {                                     // the inputs are different, so of course some values are. The first other way says more
-    const isEmpty = d => d.kind === 'value' && d.a.value !== d.b.value && (d.a.value === 'NULL' || d.b.value === 'NULL');
+    const isEmpty = d => d.kind === 'value' && d.a.value !== d.b.value && [d.a.value, d.b.value].some(v => /^(NULL|None|null|undefined)$/.test(v));
     first = Math.max(0, list.findIndex(d => d.kind !== 'value' || isEmpty(d)));
   }
-  return { version: 1, mode, labels, first, list, output: outputs(a.stdout, b.stdout), short: w.short, noise: ignore.size, steps: [a.journey.steps.length, b.journey.steps.length], touched: a.journey.rec.touched || b.journey.rec.touched };
+  return { version: 1, mode, labels, first, list, output: outputs(a.stdout, b.stdout), short: w.short, noise: ignore.size, steps: [a.journey.steps.length, b.journey.steps.length], touched: touched(a) || touched(b) };
 }
 
 // ---------------------------------------------------------------- the three ways to compare
-
-function onlyC(language) { if (language) throw new BuildError(`I cannot compare two runs of a ${require('./tape/languages').LANGUAGES[language].name} program yet. This works for C and C++.`); }
 
 /**
  * @param {object} o   like follow(), and:
@@ -250,9 +189,8 @@ function onlyC(language) { if (language) throw new BuildError(`I cannot compare 
  * @param {string} [o.run]       the folder of a saved run
  */
 async function compare(o) {
-  if (o.mode !== 'run') onlyC(require('./build').detect(o.targets, o.cwd || process.cwd()).language);
   const state = o.onState || (() => {}), go = async (what, more) => {
-    const r = await follow({ ...o, onState: s => state(s, what), first: true, deep: false, onOutput: undefined, onBuild: undefined, ...more });
+    const r = await follow({ ...o, onState: s => state(s, what), first: true, deep: false, steady: true, onOutput: undefined, onBuild: undefined, ...more });
     if (r.card.status === 'build_failed') throw Object.assign(new BuildError(`${what === 'before' ? 'The older version' : 'The program'} could not be built: ${r.card.why}`), { output: r.output });
     return { ...r, sources: JSON.parse(fs.readFileSync(path.join(r.folder, 'sources.json'), 'utf8')), stdout: r.result.stdout, id: path.basename(r.folder) };
   };
@@ -272,7 +210,7 @@ async function compare(o) {
     a = await go('before', twice); b = await go('now', { args, input });
     labels = [`before (${name})`, 'now'];
   } else {
-    a = openRun(o.run); a.id = path.basename(o.run); onlyC(a.about.language);
+    a = openRun(o.run); a.id = path.basename(o.run);
     if (!a.journey) throw new BuildError('That run has no recording.');
     if (a.journey.rec.lost) throw new BuildError('The beginning of that run was not kept, because it was very long. So it cannot be compared.');
     const file = path.join(o.run, 'input.txt');
@@ -286,7 +224,7 @@ async function compare(o) {
   if (twice && result.list.length && !result.touched) {
     const again = await go('again', twice);
     state('compare');
-    if (walk(a, again, { most: 500 }).list.length) result = compareRuns(a, b, { labels, mode: o.mode, again });
+    if (wayOf(a).walk(a, again, { most: 500 }).list.length) result = compareRuns(a, b, { labels, mode: o.mode, again });
     fs.rmSync(again.folder, { recursive: true, force: true });
   }
   result.runs = [a.id, b.id]; result.cards = [a, b].map(r => ({ status: r.card.status, why: r.card.why || '', seconds: r.about.seconds }));

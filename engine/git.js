@@ -18,6 +18,22 @@ function findVersion(root, name) {
   return { top, id, title: git(root, 'log', '-1', '--format=%s', id).stdout.toString().trim() };
 }
 
+const PACKAGES = ['.journey', 'node_modules', '.git', '__pycache__', '.venv', '.tox', '.mypy_cache', '.pytest_cache', '.gradle'];      // nothing of these is copied
+
+/** The packages of other people stay where they are: the older version gets links to them. A package that is a part of this project (npm workspaces) must be the older one too. */
+function linkPackages(from, to, top, old) {
+  if (fs.existsSync(to)) return;
+  fs.mkdirSync(to, { recursive: true });
+  for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+    const a = path.join(from, e.name), b = path.join(to, e.name);
+    if (e.name[0] === '@' && e.isDirectory()) { linkPackages(a, b, top, old); continue; }
+    let real = a;
+    if (e.isSymbolicLink()) try { real = fs.realpathSync(a); } catch { continue; }
+    const mine = path.relative(top, real), own = !mine.startsWith('..') && !/(^|\/)node_modules(\/|$)/.test(mine);
+    if (!own || fs.existsSync(path.join(old, mine))) fs.symlinkSync(own ? path.join(old, mine) : real, b);
+  }
+}
+
 /** Puts the files of this version into our folder. Gives back the folder. */
 async function takeOut(root, version) {
   const home = path.join(ownFolder(root), 'before'), to = path.join(home, version.id.slice(0, 16)), done = to + '.done';
@@ -31,13 +47,15 @@ async function takeOut(root, version) {
     tar.stdin.on('error', () => {}); from.stdout.pipe(tar.stdin);
   });
   // Files that git ignores can be needed too, for example a config.h that was made by ./configure
-  for (const f of git(version.top, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard').stdout.toString().split('\0')) {
+  const others = new Map(), ofOthers = f => { const d = path.dirname(f); if (d === '.') return false; if (!others.has(d)) others.set(d, ofOthers(d) || fs.existsSync(path.join(version.top, d, 'pyvenv.cfg'))); return others.get(d); };       // a folder with a whole Python in it
+  for (const f of git(version.top, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', '.', ...PACKAGES.map(d => `:(exclude,glob)**/${d}/**`)).stdout.toString().split('\0')) {
     const a = path.join(version.top, f), b = path.join(to, f);
-    if (!f || /(^|\/)(\.journey|node_modules|\.git)(\/|$)/.test(f) || MADE_BY_A_BUILD.test(f) || fs.existsSync(b)) continue;
+    if (!f || ofOthers(f) || MADE_BY_A_BUILD.test(f) || fs.existsSync(b)) continue;
     const s = fs.lstatSync(a, { throwIfNoEntry: false });
     if (!s || !s.isFile() || s.size > 1 << 24 || isProgram(a)) continue;
     fs.mkdirSync(path.dirname(b), { recursive: true }); fs.copyFileSync(a, b);
   }
+  for (const d of git(version.top, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory').stdout.toString().split('\0')) if (/(^|\/)node_modules\/$/.test(d) && !d.includes('.journey/')) linkPackages(path.join(version.top, d), path.join(to, d), version.top, to);
   fs.writeFileSync(done, version.title + '\n');
   for (const f of fs.readdirSync(home).filter(f => f.endsWith('.done')).map(f => path.join(home, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs).slice(3)) { fs.rmSync(f, { force: true }); fs.rmSync(f.slice(0, -5), { recursive: true, force: true }); }      // our own copies: keep three
   return to;

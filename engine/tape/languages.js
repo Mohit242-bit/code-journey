@@ -19,9 +19,18 @@ function rootOf(file, signs) {
 
 const LANGUAGES = {
   python: {
-    id: 'python', name: 'Python', files: /\.pyw?$/, starters: /^python(3(\.\d+)?)?$/,
+    id: 'python', name: 'Python', steady: { PYTHONHASHSEED: process.env.PYTHONHASHSEED || '0' },       // else the order in a set is another one in every run
+    files: /\.pyw?$/, starters: /^python(3(\.\d+)?)?$/,
     get words() { return require('./python').python; },
     signs: ['pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'Pipfile', 'manage.py', '.git'],
+    /** An older version of the project (in our folder `source`). "pip install -e ." puts a link to the new code into this Python: then we name the older folder first */
+    older(project, top, source) {
+      const list = f => { try { return fs.readdirSync(f); } catch { return []; } }, lib = path.join(path.dirname(path.dirname(project.tool.program)), 'lib'), out = new Set();
+      for (const site of list(lib).filter(f => /^python3/.test(f)).map(f => path.join(lib, f, 'site-packages'))) for (const f of list(site).filter(f => /\.pth$|^__editable__.*\.py$/.test(f))) {
+        for (const m of fs.readFileSync(path.join(site, f), 'utf8').matchAll(/\/[^'"\n:]+/g)) if (m[0] === top || m[0].startsWith(top + '/')) { const d = path.join(source, path.relative(top, m[0].trim())); out.add(f.endsWith('.py') ? path.dirname(d) : d); }
+      }
+      return out.size ? { PYTHONPATH: [...out, process.env.PYTHONPATH].filter(Boolean).join(':') } : {};
+    },
     /** The Python of the project (its own folder .venv) comes first, then the one of the computer */
     find(root) {
       const own = [process.env.CJ_PYTHON, root && path.join(root, '.venv/bin/python'), root && path.join(root, 'venv/bin/python'), process.env.VIRTUAL_ENV && path.join(process.env.VIRTUAL_ENV, 'bin/python'), onPath('python3'), onPath('python')].filter(p => p && exists(p));
