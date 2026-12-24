@@ -173,3 +173,20 @@ outer()
 ` });
   assert.ok(card.chain.some(x => x.line === 6), JSON.stringify(card.chain.map(x => [x.line, x.why])));
 });
+
+test('fields of objects in many files keep their names, with changed code that is new and with kept code', async () => {
+  // Every file counts its places from 1. The files begin at different places, so in some of them a wrong name would stand at the place of a right one
+  const files = { 'main.py': '' }, right = [];
+  for (let n = 0; n < 6; n++) {
+    const lines = Array.from({ length: 24 }, (_, i) => [i % 3 ? 'left' : 'right', n * 100 + i]);
+    files[`m${n}.py`] = `${'x = 0\n'.repeat(n)}class A:\n    def go(self):\n${lines.map(([name, v]) => `        self.${name} = ${v}\n`).join('')}`;
+    files['main.py'] = `import m${n}\n${files['main.py']}m${n}.A().go()\n`;
+  }
+  for (let n = 0; n < 6; n++) for (let i = 0; i < 24; i++) right.push(`${i % 3 ? 'left' : 'right'}=i${n * 100 + i}`);
+  const cwd = write(files);
+  for (const time of ['new', 'kept']) {
+    const r = await follow({ targets: ['main.py'], cwd }), t = r.journey.tape, got = [];
+    for (let e = 0; e < t.n; e++) if (t.op[e] === 14) got.push(`${t.keyAt(e)}=${t.valueAt(e)}`);
+    assert.deepEqual(got, right, time);
+  }
+});

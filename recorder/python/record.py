@@ -922,7 +922,7 @@ def sleeps(node):
 class Change:
     def __init__(self, source, file, name):
         self.lines, self.file, self.name = source.split('\n'), file, name
-        self.sites = []
+        self.sites, self.fields = [], {}                      # fields: place of "obj.name = …" -> name
         self.scope = None
         self.comps = []                                       # names of the comprehensions around us
         self.wide = [not l.isascii() for l in self.lines]
@@ -1299,7 +1299,7 @@ class Change:
             k = self.site(t, 'attr', t.attr, **{'from': source, 'set': 1})
             t.value, o = self.under(k, self.expr, t.value)
             self.more(k, of=o)
-            names[k] = self.mangled(t.attr)
+            self.fields[int(k)] = self.mangled(t.attr)
             t.value = self.call('o', t.value, t.value)
             after.insert(0, self.do(t, 'q', self.num2(k, 0)))
         elif isinstance(t, ast.Subscript):
@@ -1641,14 +1641,16 @@ def change(data, file):
         name = os.path.splitext(os.path.basename(file))[0]
         c = Change(source.replace('\r\n', '\n').replace('\r', '\n').replace('\f', ' '), 0, name)
         tree, _ = c.module(tree)
-        found = compile(tree, file, 'exec', dont_inherit=True), source, len(c.sites), ''.join(text(for_diary(s[:9]) + [{k: for_diary(v) for k, v in s[9].items()}]) + '\n' for s in c.sites)
+        found = compile(tree, file, 'exec', dont_inherit=True), source, len(c.sites), ''.join(text(for_diary(s[:9]) + [{k: for_diary(v) for k, v in s[9].items()}]) + '\n' for s in c.sites), c.fields
         keep_it(kept, found)
-    code, source, many, sites = found
+    code, source, many, sites, fields = found
     if file not in files:
         files[file] = len(files)
         codes.add(file)
     base = site_count
     site_count += many
+    for k, name in fields.items():
+        names[base + k] = name
     diary.sites.write(text(['F', files[file], file, source, base]) + '\n' + sites)
     diary.sites.flush()
     return ready(code, base, many), base + 1
