@@ -406,6 +406,7 @@ function h_in(k, values, outer, mark) {                        // a function sta
 function h_b(k, x) { add(`q${k}\t${isObject(x) ? see(x) : val(x)}\n`); return x; }       // return x
 function h_bo(k, me, x) { h_b(k, x); h_out(me); return x; }
 function h_out(me) {                                           // the function is over
+  if (me.seen.length) me.seen = [];
   if (cur !== me) {
     let c = cur;
     while (c !== me && c !== top && c.id) c = c.back === c ? top : c.back;

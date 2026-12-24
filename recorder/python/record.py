@@ -392,7 +392,7 @@ def h_v(k, x):                                                # the value of a n
     if ident() != last_thread:
         switch()
     w = val(x)
-    if w[0] == 'o':
+    if w[0] == 'o' and known[id(x)][1] != 'other':
         cur.seen.append(x)
         e = known.get(id(x))
         if e is not None and e[1] != 'other' and (e[4] != epoch or (e[1] in ('list', 'dict') and len(x) != e[3])):
@@ -465,7 +465,7 @@ def h_a(k, name, x):                                          # obj.name was rea
     e = known.get(id(obj))
     if e is not None and e[1] in ('object', 'error') and name in e[2] and e[2][name] != w:
         scan(obj, e)
-    if w[0] == 'o':
+    if w[0] == 'o' and known[id(x)][1] != 'other':
         cur.seen.append(x)
         f = known.get(id(x))
         if f is not None and f[1] != 'other' and (f[4] != epoch or (f[1] in ('list', 'dict') and len(x) != f[3])):
@@ -491,7 +491,7 @@ def h_i(k, x):                                                # obj[key] was rea
             add('o%s\t%s\t%s\n' % (r[1:], q, w))
             if len(e[2]) < 4096:
                 e[2][q] = w
-    if w[0] == 'o':
+    if w[0] == 'o' and known[id(x)][1] != 'other':
         cur.seen.append(x)
         look(x)
     add('a%d\t%s\t%s\t%s\n' % (k, r, q, w))
@@ -603,7 +603,8 @@ def h_c(k, f):                                                # a function will 
     obj = None
     if k & 1:
         obj = cur.things.pop() if cur.things else None        # obj.method(…)
-        if type(obj) in (list, dict, set) or known.get(id(obj)) is not None:
+        e = known.get(id(obj))
+        if type(obj) in (list, dict, set) or (e is not None and e[1] != 'other'):       # a generator is not looked at, and we may not keep it alive
             cur.seen.append(obj)
     own = is_own(f)
     pure = type(f) in (type, types.BuiltinFunctionType) and (f in PURE or type(obj) in (str, int, float, bytes, tuple) or (type(obj) in PLAIN and f.__name__ in QUIET))
@@ -626,7 +627,7 @@ def h_r(k, x):                                                # … and gave thi
                 look(y, '')
         fresh(x)
     w = val(x)
-    if w[0] == 'o':
+    if w[0] == 'o' and known[id(x)][1] != 'other':
         cur.seen.append(x)
         look(x)
     add('v%d\t%s\n' % (k, w))
@@ -703,6 +704,7 @@ def h_out(call=None):                                         # the function is 
         if e is not None and not isinstance(e, GeneratorExit):
             thrown(e)
     add('l%d\t%d\n' % (c.id, c.done))
+    del c.seen[:]                                             # a list of ours may not keep things alive: a generator closes when nobody holds it
     if cur is c:                                              # a sleeping function can also be thrown away while others work
         cur = c.back or top
 
@@ -710,6 +712,7 @@ def h_out(call=None):                                         # the function is 
 def h_y(k, call, x):                                          # yield x: the function sleeps
     global cur
     add('y%d\t%s\n' % (k, val(x)))
+    del call.seen[:]
     cur = call.back or top
     return x
 
