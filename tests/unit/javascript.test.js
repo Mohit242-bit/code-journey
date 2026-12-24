@@ -158,3 +158,23 @@ test('the command: node main.js with words, and --expect', () => {
   assert.equal(JSON.parse(one.stdout).status, 'ok', one.stderr); assert.deepEqual(JSON.parse(one.stdout).input, ['2']);
   const card = JSON.parse(two.stdout); assert.equal(card.status, 'wrong_output'); assert.deepEqual(at(card.born), ['calc.js', 2]);
 });
+
+test('a list is changed by push(), and the new value comes from a function of ours. And: arguments[0] is what the caller gave', async () => {
+  const a = await js(`function name(n) {
+  const list = [undefined, 'Ann'];
+  return list[n];
+}
+const names = [];
+names.push(name(0));
+console.log(names[0].length);
+`);
+  assert.equal(a.card.chain.some(x => /cannot see/.test(x.why)), false, JSON.stringify(a.card.chain));
+  assert.ok(a.card.chain.some(x => x.line === 2 || x.line === 3), JSON.stringify(a.card.chain.map(x => [x.line, x.why])));
+  const b = await js(`function first() {
+  return arguments[0].length;
+}
+const word = undefined;
+first(word, 2);
+`);
+  assert.deepEqual(b.card.chain.map(x => x.line).slice(0, 2), [5, 4]);
+});

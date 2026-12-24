@@ -75,17 +75,16 @@ getframe = sys._getframe
 
 
 class Call:
-    __slots__ = ('id', 'up', 'site', 'back', 'done', 'things', 'thread', 'sleepy')
+    __slots__ = ('id', 'up', 'site', 'back', 'done', 'things', 'thread', 'sleepy', 'seen')      # seen: the lists and objects that this line read. A library function could change them
 
     def __init__(self, id, up, site):
-        self.id, self.up, self.site, self.back, self.done, self.things, self.thread, self.sleepy = id, up, site, up, False, [], last_thread, False
+        self.id, self.up, self.site, self.back, self.done, self.things, self.thread, self.sleepy, self.seen = id, up, site, up, False, [], last_thread, False, []
 
 
 top = Call(0, None, 0)                                        # nothing of ours is running
 cur = top
 currents = {}                                                 # thread -> its call, while another thread runs
 call_count = 0
-seen = []                                                     # the lists and objects that this line read. A library function could change them
 
 
 def add(line):
@@ -347,7 +346,7 @@ def h_s(k):                                                   # a line begins
         switch()
     if cur.things:
         del cur.things[:]
-    del seen[:]
+    del cur.seen[:]
     add('s%d\n' % k)
 
 
@@ -394,7 +393,7 @@ def h_v(k, x):                                                # the value of a n
         switch()
     w = val(x)
     if w[0] == 'o':
-        seen.append(x)
+        cur.seen.append(x)
         e = known.get(id(x))
         if e is not None and e[1] != 'other' and (e[4] != epoch or (e[1] in ('list', 'dict') and len(x) != e[3])):
             scan(x, e)
@@ -427,7 +426,7 @@ def h_n(k, x):                                                # a new list, dict
         switch()
     known.pop(id(x), None)
     older.pop(id(x), None)
-    seen.append(x)
+    cur.seen.append(x)
     add('v%d\t%s\n' % (k, val(x)))
     return x
 
@@ -467,7 +466,7 @@ def h_a(k, name, x):                                          # obj.name was rea
     if e is not None and e[1] in ('object', 'error') and name in e[2] and e[2][name] != w:
         scan(obj, e)
     if w[0] == 'o':
-        seen.append(x)
+        cur.seen.append(x)
         f = known.get(id(x))
         if f is not None and f[1] != 'other' and (f[4] != epoch or (f[1] in ('list', 'dict') and len(x) != f[3])):
             scan(x, f)
@@ -493,7 +492,7 @@ def h_i(k, x):                                                # obj[key] was rea
             if len(e[2]) < 4096:
                 e[2][q] = w
     if w[0] == 'o':
-        seen.append(x)
+        cur.seen.append(x)
         look(x)
     add('a%d\t%s\t%s\t%s\n' % (k, r, q, w))
     return x
@@ -605,7 +604,7 @@ def h_c(k, f):                                                # a function will 
     if k & 1:
         obj = cur.things.pop() if cur.things else None        # obj.method(…)
         if type(obj) in (list, dict, set) or known.get(id(obj)) is not None:
-            seen.append(obj)
+            cur.seen.append(obj)
     own = is_own(f)
     pure = type(f) in (type, types.BuiltinFunctionType) and (f in PURE or type(obj) in (str, int, float, bytes, tuple) or (type(obj) in PLAIN and f.__name__ in QUIET))
     cur.things.append((f, own, pure))
@@ -623,12 +622,12 @@ def h_r(k, x):                                                # … and gave thi
     if not own:
         if not pure:
             epoch += 1
-            for y in seen[-12:]:
+            for y in cur.seen[-12:]:
                 look(y, '')
         fresh(x)
     w = val(x)
     if w[0] == 'o':
-        seen.append(x)
+        cur.seen.append(x)
         look(x)
     add('v%d\t%s\n' % (k, w))
     return x
@@ -675,7 +674,7 @@ def h_in(k, values, outer=None):                              # a function start
                 scan(x, e)
                 w = val(x)
         add('p%d\t%s\n' % (i, w))
-    del seen[:]
+    del cur.seen[:]
     return c
 
 

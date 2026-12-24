@@ -13,7 +13,8 @@ const CALLS_BACK = /^(map|forEach|filter|find|findIndex|findLast|findLastIndex|s
 const MOST = 60;
 
 class Trail {
-  constructor(play, data) { this.p = play; this.d = data; this.t = play.tape; this.s = play.sites; }
+  /** plain: stop at every line that made something new, and do not choose one of its parts */
+  constructor(play, data, plain = false) { this.p = play; this.d = data; this.t = play.tape; this.s = play.sites; this.plain = plain; }
 
   /** The way of the value that is at this place after event e. The newest stop first: [{kind, event, call, site, line, file, name, val, made, parts}] */
   who(addr, e) {
@@ -69,7 +70,7 @@ class Trail {
       this.add(out, { kind: 'made', event: w.event, call, site: s.id, name, val: raw, made: !x });
       return x && x.vars.has(s.what) && p.raw((p.varAt(x, s.what, w.event) || { val: -1 }).val) === raw ? { call: x.id, name: s.what, e: w.event } : null;
     }
-    return this.assigned(s, w.event, call, name, raw, out);
+    return this.assigned(s, w.event, op === OP.w ? p.callAt(w.event) : call, name, raw, out);      // perhaps an inner function changed a variable of the outer one
   }
   moduleOf(name, s) { const { lang } = this.d; for (const [f, id] of this.p.modules) { const x = this.s.files[f]; if (x && lang.isModule ? lang.isModule(x.path, name, this.s.pathOf(s)) : x && x.path.replace(/(\/__init__)?\.py$/, '').endsWith('/' + name.replace(/^\.+/, '').replace(/\./g, '/'))) return { call: id }; } return null; }
 
@@ -189,6 +190,7 @@ class Trail {
     const before = LISTS.has(x.kind) ? this.d.fields(x, w.cause, 2000).filter(f => p.raw(f.val) === raw) : [];
     const odd = before.length && this.d.lang.moved ? this.d.lang.moved(this, s, x, w) : null;
     if (odd) { stop.kind = 'setting'; stop.why = odd; stop.made = true; return null; }
+    if (before.length === 1 && this.plain) { stop.kind = 'placed'; stop.made = true; stop.parts = s.method ? [s.of] : s.args.map(a => a[1]); return null; }
     if (before.length === 1) { stop.kind = 'moved'; return { object: x.id, key: before[0].key, e: w.cause }; }
     stop.made = true; stop.parts = s.args.map(a => a[1]);
     return null;
@@ -197,6 +199,16 @@ class Trail {
   // The object was made with this content: [1, x, 3], {"a": x}, Point(1, 2), text.split()
   born(x, key, w, base, out, soft) {
     const { p } = this, b = this.bornIn(x), raw = p.raw(w.val), s = b.site;
+    if (x.type === 'Arguments' && /^\d+$/.test(this.t.words[key])) {       // JavaScript: arguments[1] is what the caller gave
+      const c = p.calls[p.callAt(x.born)], up = c && c.via >= 0 ? this.s.get(this.t.a[c.via]) : null, k = +this.t.words[key];
+      if (up && up.args && up.args.every(a => a[0] === '')) {
+        const stop = this.add(out, { ...base, name: `arguments[${k}]`, kind: 'given', call: c.parent, site: up.id, fn: c.fn, step: c.by, event: c.at, file: c.by >= 0 ? p.steps[c.by].file : c.file, line: up.line });
+        const list = up.name === 'apply' && up.method && up.args[1] ? this.d.objectOf(this.valueOf(up.args[1][1], c.at, c.parent) || 'u') : null, f = list && this.d.field(list, String(k), c.at), a = up.args[up.name === 'call' && up.method ? k + 1 : k];
+        if (list && f && p.raw(f.val) === raw) return { object: list.id, key: f.key, e: c.at };
+        if (!list && a && this.valueOf(a[1], c.at, c.parent) === raw) return this.source(a[1], c.at, c.parent, out, stop, true);
+        stop.made = true; return null;
+      }
+    }
     if (!s) { this.add(out, { ...base, kind: 'made', made: true }); return null; }
     const call = b.call, k = this.t.words[key];
     if (s.kind === 'build') {
@@ -219,7 +231,7 @@ class Trail {
       const stop = this.add(out, { ...base, name: '', kind: 'library_gave', lib: s.name, call, site: s.id, event: b.event, made: true, parts: s.args.map(q => q[1]) });
       if (a && this.valueOf(a, b.event, call) === raw) { stop.kind = 'given'; stop.fn = s.name; stop.made = false; return this.source(a, b.event, call, out, stop, true); }
       // sorted(x), list(x), x.copy(): the same value was in the other list
-      for (const q of [...(s.method ? [s.of] : []), ...s.args.map(z => z[1])]) { const o = this.d.objectOf(this.valueOf(q, b.event, call) || 'u'), same = o && this.d.fields(o, b.event, 2000).filter(f => p.raw(f.val) === raw && (o.kind !== 'dict' || f.key === key)); if (same && same.length === 1) { stop.kind = 'moved'; stop.made = false; return { object: o.id, key: same[0].key, e: b.event }; } }
+      for (const q of [...(s.method ? [s.of] : []), ...s.args.map(z => z[1])]) { const o = this.d.objectOf(this.valueOf(q, b.event, call) || 'u'), same = o && this.d.fields(o, b.event, 2000).filter(f => p.raw(f.val) === raw && (o.kind !== 'dict' || f.key === key)); if (same && same.length === 1 && this.plain && LISTS.has(o.kind) && same[0].key !== key) { stop.kind = 'placed'; stop.parts = [...(s.method ? [s.of] : []), ...s.args.map(z => z[1])]; return null; } if (same && same.length === 1) { stop.kind = 'moved'; stop.made = false; return { object: o.id, key: same[0].key, e: b.event }; } }
       return this.turned(s, stop, out);
     }
     const from = s.kind === 'comp' ? this.partOfComp(x, k, raw, b, s) : null;
@@ -264,7 +276,7 @@ class Trail {
   }
   // text.split(","), int(text): where does the text come from?
   turned(s, stop, out) {
-    if (!TURNS.test(s.name)) return null;
+    if (!TURNS.test(s.name) || this.plain) return null;
     const input = s.method && !(BY_VALUE.test(s.name) && s.args.length) ? s.of : s.args[0] && s.args[0][1], q = input && this.s.get(input), length = out.length;
     if (!q || q.kind === 'const') return null;
     const kind = stop.kind, next = this.source(input, stop.event + 1, stop.call, out, { kind: 'copied' }, true);
@@ -425,7 +437,7 @@ class Trail {
         const odd = at >= 0 && this.d.lang.odd ? this.d.lang.odd(this, s, raw, at, call) : null;
         if (odd) return made('setting', { ...odd, name: '' });
         made('made', { parts: (s.parts || (s.lists ? s.lists.map(l => l[0]) : [])).filter(Boolean) });
-        const blame = at >= 0 && this.d.lang.blame ? this.d.lang.blame(this, s, raw, at, call) : 0, mine = passed ? out[out.length - 1] : stop, length = out.length;
+        const blame = at >= 0 && this.d.lang.blame && !this.plain ? this.d.lang.blame(this, s, raw, at, call) : 0, mine = passed ? out[out.length - 1] : stop, length = out.length;
         if (!blame) return null;
         mine.made = false; mine.again = true;
         const next = this.source(blame, at, call, out, {}, true);

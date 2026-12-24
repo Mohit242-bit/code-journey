@@ -51,11 +51,11 @@ function stopped() {                                           // the tool stops
 
 // ---------------------------------------------------------------- calls
 
-class Call { constructor(id, up, site, outer, mark) { this.id = id; this.up = up; this.back = up; this.site = site; this.outer = outer; this.mark = mark; this.things = []; this.bad = false; this.broke = 0; this.lets = null; this.values = null; this.part = part; this.passes = false; this.at = 0; } }
+// seen: the lists and objects that this line read. A library function could change them
+class Call { constructor(id, up, site, outer, mark) { this.id = id; this.up = up; this.back = up; this.site = site; this.outer = outer; this.mark = mark; this.things = []; this.seen = []; this.bad = false; this.broke = 0; this.lets = null; this.values = null; this.part = part; this.passes = false; this.at = 0; } }
 const top = new Call(0, null, 0, null, 0);                     // nothing of ours is running
 top.back = top;
 let cur = top, calls = 0, marks = 0, epoch = 0, number = 0;    // epoch goes up when a library function could have changed something
-let seen = [];                                                 // the lists and objects that this line read
 const info = [];                                               // number of a place -> what we need to know about it while the program runs
 const modules = new Map();                                     // own file -> its call
 const files = new Map(), texts = [], origins = [];             // own file -> number;  number -> { source, text };  function -> where its text was
@@ -197,7 +197,7 @@ function look(x, mark) {
 }
 /** The word of a value, and if it is an object we look into it too */
 function see(x) {
-  if (isObject(x)) { if (seen.length > 40) seen = seen.slice(-12); seen.push(x); look(x); }
+  if (isObject(x)) { if (cur.seen.length > 40) cur.seen = cur.seen.slice(-12); cur.seen.push(x); look(x); }
   return val(x);
 }
 /** The value of a property, without running anything of the program. UNSURE: only the program itself could say it */
@@ -216,7 +216,7 @@ let quiet = 0;
 function h_s(k) {                                              // a line begins
   if (full) restart();
   if (cur.things.length) cur.things.length = 0;
-  if (seen.length) seen.length = 0;
+  if (cur.seen.length) cur.seen.length = 0;
   cur.at = k;
   add(`s${k}\n`);
 }
@@ -229,7 +229,7 @@ function backTo(me) {
 }
 function h_v(k, x) { add(`v${k}\t${isObject(x) ? see(x) : val(x)}\n`); return x; }      // the value of a name
 function h_e(k, x) { add(`v${k}\t${val(x)}\n`); return x; }    // the result of a calculation
-function h_n(k, x) { if (seen.length > 40) seen = seen.slice(-12); seen.push(x); add(`v${k}\t${val(x)}\n`); return x; }      // a new list, a new object
+function h_n(k, x) { if (cur.seen.length > 40) cur.seen = cur.seen.slice(-12); cur.seen.push(x); add(`v${k}\t${val(x)}\n`); return x; }      // a new list, a new object
 function h_un(k) { add(`v${k}\tU\n`); return undefined; }      // a?.b, and a is nothing
 function h_o(x) { cur.things.push(x); return x; }              // the thing before a point or a bracket
 function h_x(key) { cur.things.push(key); return key; }        // the thing between the brackets
@@ -344,7 +344,7 @@ const stopWith = (k, what) => { const f = () => { const e = new NativeTypeError(
 
 function called(k, f, obj, method) {
   const mine = typeof f === 'function' && isOwn(f), quiet = !mine && typeof f === 'function' && pure.has(f);
-  if (method && isObject(obj)) seen.push(obj);
+  if (method && isObject(obj)) cur.seen.push(obj);
   if (typeof f === 'function') { if (changing.has(f)) touch(); if (!mine && !quick.has(f)) flush(); } else if (!method && info[k] && info[k].of) add(`v${info[k].of}\t${val(f)}\n`);        // a library function can take very long. What we know until here must be in the file then
   cur.things.push([mine, quiet, f]);
   add(`c${k}\t${mine ? 1 : 0}\t${method ? val(obj) : '-'}\n`);
@@ -377,7 +377,7 @@ function h_cs(k, site) { const c = classAt.get(site), f = c && getPrototypeOf(c)
 function h_r(k, x) {                                           // … and gave this back
   const t = cur.things.pop();
   if (isArray(t) && !t[0]) {
-    if (!t[1]) { epoch++; for (const y of seen.length > 12 ? seen.slice(-12) : seen.slice()) look(y, ''); }
+    if (!t[1]) { epoch++; for (const y of cur.seen.length > 12 ? cur.seen.slice(-12) : cur.seen.slice()) look(y, ''); }
   }
   add(`v${k}\t${isObject(x) ? see(x) : val(x)}\n`);
   return x;
@@ -385,7 +385,7 @@ function h_r(k, x) {                                           // … and gave t
 
 // ---- checks and loops
 function h_t(k, x) { add(`t${k}\t${x ? 1 : 0}\n`); return x; }
-function h_f(k) { if (full) restart(); if (cur.things.length) cur.things.length = 0; seen.length = 0; cur.at = k; add(`f${k}\n`); }        // a new round of a loop
+function h_f(k) { if (full) restart(); if (cur.things.length) cur.things.length = 0; cur.seen.length = 0; cur.at = k; add(`f${k}\n`); }        // a new round of a loop
 function h_br(k) { cur.broke = k; }
 function h_l(k) { if (cur.broke === k) { cur.broke = 0; return; } add(`F${k}\n`); }       // the loop has nothing left
 function h_case(k) { add(`t${k}\t1\n`); }
@@ -400,7 +400,7 @@ function h_in(k, values, outer, mark) {                        // a function sta
   if (info[k].kind === 'module') modules.set(info[k].file, me);
   add(t);
   for (let i = 0; i < values.length; i++) { const x = values[i]; t = `p${i}\t${isObject(x) ? see(x) : val(x)}\n`; add(t); }
-  if (seen.length) seen.length = 0;
+  if (cur.seen.length) cur.seen.length = 0;
   return me;
 }
 function h_b(k, x) { add(`q${k}\t${isObject(x) ? see(x) : val(x)}\n`); return x; }       // return x

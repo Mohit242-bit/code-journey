@@ -141,3 +141,35 @@ test('a generator that is used by another generator: every call hangs on the fun
   assert.deepEqual(j.calls.filter(c => c.fn === 'clean').map(up), ['words', 'longest', 'words', 'longest', 'words']);
   assert.equal(j.calls.filter(c => c.parent >= 0 && j.calls[c.parent].end >= 0 && j.calls[c.parent].end < c.at).length, 0);
 });
+
+test('a list is changed by append(), and the new value comes from a function of ours: append() did it, nobody else', async () => {
+  const { card } = await tell({ 'main.py': `def price(n):
+    m = n * 2
+    return m
+
+
+prices = []
+for n in [3, 0]:
+    prices.append(100 + price(n) - 100)
+print(5 / prices[1])
+` });
+  assert.equal(card.chain.some(x => /cannot see/.test(x.why)), false, JSON.stringify(card.chain));
+  assert.deepEqual(card.chain.map(x => x.line).slice(0, 1), [8]);
+});
+test('a value that an inner function wrote is followed into this inner function', async () => {
+  const { card } = await tell({ 'main.py': `def outer():
+    rest = 5
+
+    def use(n):
+        nonlocal rest
+        left = rest - n
+        rest = left
+
+    use(5)
+    return 10 / rest
+
+
+outer()
+` });
+  assert.ok(card.chain.some(x => x.line === 6), JSON.stringify(card.chain.map(x => [x.line, x.why])));
+});
