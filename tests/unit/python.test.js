@@ -8,6 +8,7 @@ const { spawnSync } = require('child_process');
 const { tell } = require('../helpers/tape');
 const { write } = require('../helpers/try');
 const { follow } = require('../../engine/session');
+const { Data } = require('../../engine/tape/data');
 
 const SHOP = `import math
 class Shop:
@@ -189,4 +190,24 @@ test('fields of objects in many files keep their names, with changed code that i
     for (let e = 0; e < t.n; e++) if (t.op[e] === 14) got.push(`${t.keyAt(e)}=${t.valueAt(e)}`);
     assert.deepEqual(got, right, time);
   }
+});
+
+test('a new dictionary at the place of an old one: the old content is not shown, also not inside another dictionary', async () => {
+  // Python gives new things the memory of old ones. show() is called by code that has no file, so we see its dictionaries only when they arrive
+  const cwd = write({ 'main.py': `def show(**more):
+    return len(more)
+
+def old(n):
+    d = {"row": n, "size": 2}
+    return len(d)
+
+template = compile("show(inner={}, pair={'new': 1})", "template", "exec")
+for i in range(30):
+    old(i)
+    exec(template)
+` });
+  const r = await follow({ targets: ['main.py'], cwd }), p = r.journey, d = new Data(p, p.lang);
+  const seen = p.calls.filter(c => c.fn === 'show').map(c => { const more = p.varAt(c, 'more', p.n); return d.text(p.raw(more.val), p.stepOf.indexOf(c.last + 1), '', 200); });       // at the end of the call
+  assert.equal(seen.length, 30);
+  assert.deepEqual([...new Set(seen)], ['{"inner": {}, "pair": {"new": 1}}']);
 });

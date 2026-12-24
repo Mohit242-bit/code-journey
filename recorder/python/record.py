@@ -300,14 +300,14 @@ def content(x, box):
     return len(out_), out_
 
 
-def scan(x, e, mark='U\n'):
+def scan(x, e, mark='U\n', deep=0):
     """Compares the content with what we know, and writes down the differences. U: nobody of us saw how it changed."""
     try:
         n, items = content(x, e[1])
     except Exception:                                         # it was changed by another thread in this moment
         return
     e[4] = epoch
-    old, new, who = e[2], {}, e[0]
+    old, new, who, inside = e[2], {}, e[0], []
     if e[3] is None:                                          # we see it for the first time
         mark, e[3] = '', 0
     names = e[1] in ('dict', 'set')
@@ -323,6 +323,8 @@ def scan(x, e, mark='U\n'):
                 add(mark)
                 mark = ''
             add('o%d\t%s\t%s\n' % (who, key, w))
+            if w[0] == 'o' and type(v) in PLAIN:
+                inside.append(v)
     if (names or e[1] in ('object', 'error', 'class')) and not (names and n > WINDOW):              # of a list, the new length says enough
         for k in old:
             if k not in new:
@@ -335,6 +337,11 @@ def scan(x, e, mark='U\n'):
             add(mark)
         add('z%d\t%d\n' % (who, n))
     e[2], e[3] = new, n
+    if deep < 8:
+        for v in inside[:16]:                                 # it came to this place just now. A list or a dictionary can lie where an old one was, and then we know only the old content
+            f = known.get(id(v))
+            if f is not None and f[5] is type(v) and f[3] is not None and (f[4] != epoch or len(v) != f[3]):
+                scan(v, f, 'U\n', deep + 1)
 
 
 def look(x, mark='U\n'):
