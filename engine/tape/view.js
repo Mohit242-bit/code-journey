@@ -8,8 +8,11 @@ const { Trail } = require('./trail');
 const { Story } = require('./story');
 const words = require('./words');
 const { LANGUAGES } = require('./languages');
+const { Why, printed } = require('./why');
+const { idle } = require('./not-run');
+const { talk } = require('./why-words');
 
-const QUESTIONS = ['start', 'step', 'kids', 'labels', 'file', 'rounds', 'who', 'history', 'find', 'time', 'nearest'];
+const QUESTIONS = ['start', 'step', 'kids', 'labels', 'file', 'rounds', 'who', 'history', 'find', 'time', 'nearest', 'why'];
 
 class TapeView {
   /** @param {{about: any, card: any, journey: import('./play').Play | null, stdout: string, folder: string, build?: string, sources: any}} run */
@@ -40,7 +43,7 @@ class TapeView {
     };
     if (!p || !p.steps.length) return { ...out, steps: 0, files: card.stopped ? [{ name: this.short(card.stopped.file), lines: this.lines(card.stopped.file).length, steps: 0 }] : [], text: card.stopped ? this.lines(card.stopped.file) : [] };
     const stop = card.stopped ? card.stopped.step : -1;
-    return { ...out, steps: p.steps.length, calls: p.calls.length, loops: p.loops.length, lost: p.rec.lost > 0, threads: p.rec.threads > 1, first: stop >= 0 ? stop : 0, stop, born: this.born, files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: this.lines(f).length, steps: this.stepsIn.get(f) })) };
+    return { ...out, why: true, steps: p.steps.length, calls: p.calls.length, loops: p.loops.length, lost: p.rec.lost > 0, threads: p.rec.threads > 1, first: stop >= 0 ? stop : 0, stop, born: this.born, files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: this.lines(f).length, steps: this.stepsIn.get(f) })) };
   }
   stepOfPlace(x) {
     if (!x || !this.p) return -1;
@@ -100,7 +103,7 @@ class TapeView {
 
   // ---------------------------------------------------------------- code
 
-  file({ name }) { const f = this.fileOf.get(name); if (!f) throw new Error('this file does not belong to the run'); return { name, lines: this.lines(f), counts: Object.fromEntries(this.counts.get(f) || []) }; }
+  file({ name }) { const f = this.fileOf.get(name); if (!f) throw new Error('this file does not belong to the run'); return { name, lines: this.lines(f), counts: Object.fromEntries(this.counts.get(f) || []), idle: idle(this.p.sites, f, this.counts.get(f) || new Map()) }; }
   nearest({ name, line, n }) {
     const f = this.fileOf.get(name), { steps } = this.p;
     for (let i = n + 1; i < steps.length; i++) if (steps[i].line === line && steps[i].file === f) return { n: i };
@@ -174,6 +177,27 @@ class TapeView {
     for (const e of p.prints) { if (prints.length >= 20) break; const x = JSON.parse(t.valueAt(e)); if (x.toLowerCase().includes(low)) { const s = p.steps[p.stepOf[e]]; prints.push({ step: p.stepOf[e], text: short(quote(x), 80), note: 'printed', place: s ? `${this.short(s.file)}:${s.line}` : '' }); } }
     if (prints.length) groups.push({ title: 'Printed', items: prints });
     return groups;
+  }
+
+  // ---------------------------------------------------------------- this is wrong. Why?
+
+  /** Where does it begin? at, size: a wrong part of the output. text: the same, as text. step: a line. addr and n: a value on the screen. name and line: a line that did not run. Nothing: the end of the program, or the first wrong word.
+   *  answers: what the person said until now, see why.js */
+  why(q) {
+    this.why_ = this.why_ || new Why(this);
+    const from = this.whyFrom(q), { answers = [] } = q;
+    return from.none ? { title: from.none, notes: from.notes || [], groups: [], way: [], place: null, done: true, lost: false, asked: 0 } : { ...talk(this.why_.ask({ ...from, answers: answers.map(String) })), from };
+  }
+  whyFrom({ at = -1, size = 1, step = -1, text = '', addr, n = -1, name = '', line = 0 }) {
+    const { p, card, run } = this, number = (x, d) => (Number.isFinite(Number(x)) ? Math.floor(Number(x)) : d);
+    if (name) { const f = p.sites.files.find(x => x && this.short(x.path) === name); if (!f) return { none: 'This file does not belong to the run' }; return { file: f.path, line: number(line, 0), n: n >= 0 ? this.step_(n) : -1 }; }
+    if (addr !== undefined) return { addr: Number(addr), n: this.step_(n) };
+    if (text) { const all = printed(this).text, k = number(at, -1) >= 0 && all.startsWith(String(text), number(at, -1)) ? number(at, -1) : all.lastIndexOf(String(text)); return k < 0 ? { none: 'The program did not print this text' } : { at: k, size: String(text).length }; }
+    if (number(at, -1) >= 0) return { at: number(at, -1), size: Math.max(1, number(size, 1)) };
+    if (number(step, -1) >= 0) return { step: this.step_(step) };
+    if (card.status === 'wrong_output') { const a = printed(this).text, b = String(run.card.expected || ''); let k = 0; while (k < a.length && a[k] === b[k]) k++; if (k < a.length) return { at: k, size: 1 }; }
+    if (card.stopped && card.stopped.step >= 0) return { step: card.stopped.step };
+    return { none: 'What is wrong?', notes: ['This program ended without an error. Mark the wrong part of the output, or a wrong value.'] };
   }
 
   // ---------------------------------------------------------------- the time line

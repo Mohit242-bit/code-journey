@@ -242,6 +242,15 @@ class Play {
     for (let e = 0; e < n; e++) if (use(t.op[e])) this.atSite[at[t.a[e]]++] = e;
   }
   /** The last event of this place before e, in this call: the value of `x + 1` that was just calculated. */
+  /** The first event of this place between two others, in any call. -1: there is none */
+  /** The first event at this place after `after` (and with this value, if one is given) */
+  firstAt(site, after, before, kinds, value) {
+    let lo = this.from[site], hi = this.from[site + 1];
+    const end = hi;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.atSite[m] <= after) lo = m + 1; else hi = m; }
+    for (let i = lo; i < end && i < lo + 2000 && this.atSite[i] < before; i++) if ((!kinds || kinds.includes(this.tape.op[this.atSite[i]])) && (value === undefined || this.tape.valueAt(this.atSite[i]) === value)) return this.atSite[i];
+    return -1;
+  }
   lastAt(site, before, call, kinds) {
     if (!site) return -1;
     let lo = this.from[site], hi = this.from[site + 1];

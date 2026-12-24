@@ -1,0 +1,71 @@
+'use strict';
+// Makes simple sentences and buttons out of a question of why.js. The terminal, the browser and VS Code show the same ones.
+const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+const at = (q, x) => (x.file === undefined || x.file === q.file ? `line ${x.line}` : `${x.file} line ${x.line}`);
+const checkText = c => (c.filled ? `${c.text}   (${c.filled})` : c.text);
+
+/** @returns {{ title: string, place: any, notes: string[], groups: {title: string, more?: boolean, list: {answer: string, text: string, value?: string, note?: string, place?: any}[]}[], done: boolean, lost: boolean, asked: number }} */
+function talk(q) {
+  const place = q.line ? { step: q.step === undefined ? -1 : q.step, file: q.file, line: q.line, text: q.text || '' } : null, out = { title: '', place, notes: [], groups: [], way: (q.way || []).filter(w => !w.more), done: false, lost: false, asked: q.asked || 0 };
+  const group = (title, list, more) => { if (list.length) out.groups.push({ title, list, more: !!more }); };
+  const { missing } = q;
+  if (missing) out.missing = missing;
+  if (missing && q.cut) out.notes.push('This run was long. I only have its last part, and this is what I see there.');
+  if (q.found) {
+    out.done = true; out.title = 'This line is wrong';
+    out.notes.push(q.was && q.was.check ? (q.was.check.loop ? 'You said that the values are right. Then this loop does not do what it should.' : `You said that the values are right. Then this check should not say ${q.was.check.yes ? 'yes' : 'no'}.`) : 'You said that everything that went into this line is right. Then the mistake is here.');
+    return out;
+  }
+  if (q.nothing) { out.done = true; out.title = `Line ${missing.line} has nothing to run`; out.notes.push('It is empty, a comment, or only a part of another line.'); return out; }
+  if (q.lost) { out.lost = true; out.title = 'I lost the trail here'; out.notes.push('This came from a place that I cannot see, for example from inside a library.'); return out; }
+  if (q.never !== undefined) {
+    out.title = `Line ${missing.line} did not run, because nobody called ${q.never || 'this function'}()`;
+    if (!q.places.length) out.notes.push('I found no line that calls it by its name.');
+    group('These lines call it. Which one should have run?', q.places.map((x, i) => ({ answer: `g${i}`, text: x.text, note: `${x.file} line ${x.line}${x.ran ? ', this line ran' : ', did not run'}` })));
+    return out;
+  }
+  if (q.noError) { out.title = `Line ${missing.line} did not run, because no error came`; out.notes.push('It only runs when a line in the try part fails. The last line of it was:'); out.done = true; return out; }
+
+  const round = (q.loops || []).filter(l => l.round && l.line !== q.line)[0];
+  if (missing) {
+    if (q.left) out.title = `Line ${missing.line} did not run. ${q.how === 'error' ? 'An error came before' : q.how === 'stopped' ? 'The program ended before' : 'The program left before'}, in line ${q.line}`;
+    else out.title = q.check && q.check.loop ? `Line ${missing.line} did not run, because the loop had nothing to go through` : `Line ${missing.line} did not run, because this check said ${q.check && q.check.yes ? 'yes' : 'no'}`;
+    if (q.times > 1) out.notes.push(`It said ${q.check.yes ? 'yes' : 'no'} ${q.times} times${q.always ? `, and never ${q.check.yes ? 'no' : 'yes'}` : ''}. This is the last time.`);
+    if (q.error) out.notes.push(q.error);
+  } else if (q.check) out.title = q.check.loop ? 'This loop had nothing to go through' : `This check said ${q.check.yes ? 'yes' : 'no'}`;
+  else if (q.calls) out.title = `This line called ${q.calls}()`;
+  else if (q.here) out.title = 'Why did the program come to this line?';
+  else if (q.placed) out.title = `${q.lib}() made this order`;
+  else if (q.ran) out.title = q.ran === 1 ? 'This line ran, one time' : `This line ran, ${q.ran} times. This is the last time`;
+  else if (q.value) out.title = `This line made ${cut(q.name && q.name !== 'return' && q.name[0] !== '[' ? `${q.name} = ${q.value}` : q.value, 110)}`;
+  else out.title = 'This line was the last one';
+  if (q.check && q.check.filled) out.notes.push(`With the values: ${q.check.filled}`);
+  if (q.why) out.notes.push(q.why + '.');
+  if (round) out.notes.push(`Round ${round.round} of the loop in line ${round.line}.`);
+
+  const used = (q.used || []).map((u, i) => ({ answer: `u${i}`, text: u.name, value: u.value })), many = 8;
+  if (q.placed) { group('Is the thing itself wrong?', used.slice(0, 1)); group('Or is one of these comparisons wrong? They made the order.', used.slice(1, 1 + 40)); } else {
+    const title = q.calls ? 'Is one of these values wrong? They decide what is called.' : 'Is one of these wrong?';
+    group(title, used.slice(0, many)); group('More values of this line', used.slice(many, 60), true);
+  }
+  group('Is one of these parts wrong?', (q.things || []).slice(0, 12).map((u, i) => ({ answer: `e${i}`, text: u.name, value: u.value })));
+  group('More parts', (q.things || []).slice(12).map((u, i) => ({ answer: `e${i + 12}`, text: u.name, value: u.value })), true);
+  if (q.here) {
+    group(q.checks.length > 1 ? 'It ran because these checks said this. Is one of them wrong?' : 'It ran because of this check. Is the check wrong?', q.checks.map((c, i) => ({ answer: `c${i}`, text: checkText(c), value: c.yes ? 'yes' : 'no', note: at(q, c) })));
+    const l = (q.skipped || []).map((c, i) => ({ answer: `s${i}`, text: c.then ? c.then.text : '', value: '', note: `${at(q, c.then || c)}${c.round ? `, round ${c.round}` : ''}. Its check said ${c.yes ? 'yes' : 'no'}: ${checkText(c)}` }));
+    group('These lines could have left before. Should one of them?', l.slice(0, 5)); group('More lines that could have left before', l.slice(5), true);
+  } else {
+    group('This did not happen. Should it?', (q.skipped || []).map((c, i) => (c.ends ? { answer: `s${i}`, text: `one more round of: ${c.then.text}`, value: '', note: `The loop ended because ${at(q, c)} said ${c.yes ? 'yes' : 'no'}: ${checkText(c)}` } : { answer: `s${i}`, text: c.then ? c.then.text : c.text, value: '', note: c.loop ? `${at(q, c.then || c)}. The loop in ${at(q, c)} had nothing to go through` : `${c.then ? at(q, c.then) : ''}. The check in ${at(q, c)} said ${c.yes ? 'yes' : 'no'}: ${checkText(c)}` })));
+  }
+  const way = out.way.filter(w => w.step !== q.step), came = () => group('The value came through these lines. Should one of them not run?', way.slice(-6).reverse().map(w => ({ answer: `w${w.step}`, text: w.text, value: w.value, note: `${w.file === q.file ? '' : w.file + ' '}line ${w.line}` })), true);
+
+  const last = [];
+  if (q.here) { if (!q.left && !q.placed) last.push({ answer: 'line', text: q.calls ? `No. This line should not call ${q.calls}()` : 'No. The mistake is in this line' }); if (q.caller) last.push({ answer: 'call', text: q.left ? `${q.fn || 'The function'}() should not be called like this` : `No. ${q.caller.fn}() should not be called here`, note: `${at(q, q.caller)}: ${q.caller.text}` }); } else {
+    last.push({ answer: 'line', text: q.check ? (q.check.loop ? 'All of this is right. The loop is wrong' : `The values are right. The check should say ${q.check.yes ? 'no' : 'yes'}`) : q.placed ? 'All of this is right. This line is wrong' : used.length || (q.things || []).length ? 'All of this is right. This line is wrong' : 'This line is wrong' });
+    last.push({ answer: 'way', text: q.check ? 'The program should not come to this check now' : 'This line should not run now' });
+  }
+  group('', last);
+  came();
+  return out;
+}
+module.exports = { talk };

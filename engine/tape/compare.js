@@ -45,7 +45,7 @@ class Side extends Pair {
 }
 
 /** Walks through both runs. The same answer as walk() in ../compare.js */
-function walk(a, b, { ignore = new Set(), most = 40 } = {}) {
+function walk(a, b, { ignore = new Set(), most = 40, pair = null } = {}) {
   const A = new Side(a), B = new Side(b), known = new Map(), toB = new Map(), toA = new Map(), loose = a.about.language === 'python';
   const match = f => { let m = known.get(f); if (!m) known.set(f, m = B.texts.has(f) ? matchLines(A.texts.get(f) || [''], B.texts.get(f)) : { to: [], changed: new Set() }); return m; };
   const lineIn = n => { const s = A.p.steps[n]; return match(A.rel(s.file)).to[s.line] || 0; };
@@ -75,6 +75,7 @@ function walk(a, b, { ignore = new Set(), most = 40 } = {}) {
     return out;
   };
   const values = (n, m, add) => {
+    if (pair) pair(n, m);
     const all = pairs(A.facts(n), B.facts(m)), wrong = all.filter(([f, g]) => !same(f, g));       // look at all of them: that is how we learn which objects belong together
     if (wrong.length) {
       let [f, g] = wrong[0];
@@ -96,7 +97,7 @@ function walk(a, b, { ignore = new Set(), most = 40 } = {}) {
     return k >= 0 && y[k].line > s.line ? y[k].line : 0;
   };
   const keyOf = n => { const s = A.p.steps[n]; return `${A.rel(s.file)}:${s.line}`; };
-  return { ...walkTwo(A, B, { together, values, keyOf, ignore, most }), match, lineInside, A, B };
+  return { ...walkTwo(A, B, { together, values, keyOf, ignore, most }), match, lineInside, toA, A, B };
 }
 
 // ---------------------------------------------------------------- what people see
