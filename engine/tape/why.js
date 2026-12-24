@@ -194,6 +194,7 @@ class Why {
       way.push(...stops.filter(q => q.step >= 0));
       // the wrong text is inside of one thing of this list
       if (this.piece && x && x.kind !== 'other') { const inner = this.inner(x, now.e); if (inner) { const by = this.sortedBy(x, now.e); if (by && !this.been.has('p' + x.id)) { this.been.add('p' + x.id); return this.askPlace(by, { name: this.r.nameOf(x, inner.key), raw: this.fieldRaw(inner), event: now.e, now: inner }, until, way); } this.gap = this.gapOf(x, inner.key, now.e) || this.gap; now = inner; continue; } }
+      if (!last && now.site && (s.get(now.site) || {}).kind === 'choice') { const stop = { kind: 'made', site: now.site, event: now.e - 1, step: p.stepOf[now.e - 1], call: now.call, name: '', until, parts: [] }; if (stop.step >= 0) return { stop, used: this.used(stop), way, raw, field, tests }; }      // "a" if test else "b": the test chose it
       if (!last) return { lost: true, way };
       const stop = { ...last, until };
       // the wrong text is inside of one of the values that the line used
