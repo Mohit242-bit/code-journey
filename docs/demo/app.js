@@ -8,14 +8,14 @@
   const ask = (question, what) => send({ question, run: S.run, with: what }).then(x => { $('gone') && $('gone').remove(); return x; }, e => { if (e instanceof TypeError) lost(); throw e; });
   function lost() { if (!$('gone')) document.body.prepend(h('div', { id: 'gone', class: 'gone-note' }, 'The tool is not running any more. Type "cj open" again, and use the new address.')); }
 
-  const S = { run: '', info: null, n: 0, now: null, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rows: [], rounds: new Map(), roundsFrom: null, watch: [], time: null, playing: 0 };
+  const S = { run: '', info: null, n: 0, now: null, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rows: [], rounds: new Map(), roundsFrom: null, watch: [], time: null, playing: 0, why: null };
   const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('cj.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('cj.' + k, JSON.stringify(v)); } catch { /* no memory allowed: fine */ } } };
 
   // ---------------------------------------------------------------- opening a run
 
   async function openRun(id, first = -1, told = false) {
     stop(); close();
-    Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null });
+    Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null, why: null });
     const info = S.info = await ask('start');
     $('run').textContent = cut([info.name, ...info.args].join(' '), 70);
     document.title = `${[info.name, ...info.args].join(' ')} – Code Journey`;
@@ -24,6 +24,8 @@
     NOTHING = info.nothing || 'NULL';
     if (info.threads && !info.language) $('info').textContent += '. Only the main thread is shown';
     if (info.compare) drawCompare($('card'), info, act); else drawCard($('card'), info, act);
+    $('whytab').hidden = !info.why; document.body.classList.toggle('canwhy', !!info.why); drawWhy($('why'), null, info, act);
+    if (document.body.dataset.tab === 'why') tab('data');
     if (!info.steps) return drawNoRun(info);
     document.body.classList.remove('norun');
     $('range').max = info.steps - 1;
@@ -75,7 +77,7 @@
     drawData($('data'), x.data, act); drawWatch(); drawOutput(); drawTime(); drawLoop();
     await drawPath();
   }
-  async function loadFile(name) { const f = await ask('file', { name }); f.look = lookOf(name); f.dark = comments(f.lines, f.look); S.files.set(name, f); }
+  async function loadFile(name) { const f = await ask('file', { name }); f.look = lookOf(name); f.idle = new Set(f.idle); f.dark = comments(f.lines, f.look); S.files.set(name, f); }
   async function openFile(name, line) { if (!S.files.has(name)) await loadFile(name); S.file = name; drawTabs(); codeRows.set(S.files.get(name).lines.length); codeRows.show((line || S.now.line) - 1, true); }
 
   function play() {
@@ -94,7 +96,7 @@
     const f = S.files.get(S.file), x = S.now;
     if (!f || f.lines[i] === undefined || (i === f.lines.length - 1 && !f.lines[i])) return null;
     const l = i + 1, c = S.info.card, times = f.counts[l], here = x && x.file === S.file, is = p => p && p.file === S.file && p.line === l, now = here && x.line === l, note = here && x.notes[l], loop = here && x.loops.find(q => q.line === l && q.file === S.file);
-    const kind = `ln${times ? ' ran' : ' quiet'}${is(c.stopped) && c.status !== 'ok' ? ' stop' : is(c.born) ? ' born' : ''}${now ? ' now' : ' old'}`, text = [];
+    const kind = `ln${times ? ' ran' : f.idle && f.idle.has(l) ? ' quiet idle' : ' quiet'}${is(c.stopped) && c.status !== 'ok' ? ' stop' : is(c.born) ? ' born' : ''}${now ? ' now' : ' old'}`, text = [];
     if (note) note.forEach((t, k) => text.push(k ? ', ' : '', t.text, t.answer === undefined ? null : h('span', { class: t.answer ? 'yes' : 'no' }, `${t.text ? '  ' : ''}${t.answer ? 'yes' : 'no'}`)));
     const sign = is(c.stopped) && c.status !== 'ok' ? '✕ ' : is(c.born) ? '● ' : '';
     return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.look, f.dark.get(i))),
@@ -171,7 +173,7 @@
   function drawOutput() {
     const p = S.now.printed, whole = S.info.output, done = p.text.slice(0, p.text.length - p.fresh);
     const at = p.more ? -1 : whole.startsWith(p.text) ? p.text.length : -1, later = at >= 0 ? whole.slice(at) : '';
-    $('output').replaceChildren(p.text || later ? h('div', { class: 'printed' }, p.more ? '… ' : '', done, p.fresh ? h('span', { class: 'fresh' }, p.text.slice(-p.fresh)) : '', later ? h('span', { class: 'later' }, later) : '') : h('p', { class: 'sad' }, 'This program printed nothing.'), h('small', { class: 'dim' }, later ? 'The pale part is printed later.' : ''));
+    $('output').replaceChildren(p.text || later ? h('div', { class: 'printed' }, p.more ? '… ' : '', done, p.fresh ? h('span', { class: 'fresh' }, p.text.slice(-p.fresh)) : '', later ? h('span', { class: 'later' }, later) : '') : h('p', { class: 'sad' }, 'This program printed nothing.'), h('small', { class: 'dim' }, later ? 'The pale part is printed later. ' : '', S.info.why && (p.text || later) ? 'Something wrong here? Mark it with the mouse.' : ''));
   }
   const chips = (t, v) => h('div', { class: 'chips' }, t.first ? h('i', {}, `${number(t.first)} before … `) : null, t.list.map((x, i) => [i ? h('i', {}, '→') : null, h('button', { class: i === t.now ? 'on' : i > t.now ? 'later' : '', title: `step ${number(x.step + 1)}`, on: { click: () => { close(); step(x.step); } } }, strip(x.text))]), t.total > t.first + t.list.length ? h('i', {}, ` … ${number(t.total - t.first - t.list.length)} more`) : null, t.list.length ? null : h('i', {}, `${v.name} was never written while we watched.`));
   async function drawWatch() {
@@ -182,6 +184,27 @@
     if ($('watched')) $('watched').remove();
     $('data').prepend(box);
   }
+
+  // ---------------------------------------------------------------- this is wrong. Why?
+
+  /** from: where it begins (see whyFrom in engine/tape/view.js). answers: what was clicked until now. way: the questions before this one */
+  async function why(from, answers = [], way = []) {
+    stop(); close();
+    const run = S.run, q = await ask('why', { ...from, answers });
+    if (run !== S.run) return;
+    S.why = { from, answers, way, q }; if (code) code.postMessage({ asked: { title: q.title, line: q.place ? q.place.line : 0 } }); tab('why'); drawWhy($('why'), S.why, S.info, act); $('why').scrollTop = 0;
+    if (q.place) await place(q.place, q.place.step);
+  }
+  const answer = a => { const w = S.why; return why(w.from, [...w.answers, a], [...w.way, { title: w.q.title, place: w.q.place }]); };
+  const unsay = i => { const w = S.why; if (i >= 0) return why(w.from, w.answers.slice(0, i), w.way.slice(0, i)); S.why = null; drawWhy($('why'), null, S.info, act); };
+  // Mark a part of the output with the mouse: "This is wrong. Why?"
+  $('output').addEventListener('mouseup', () => setTimeout(() => {
+    const sel = getSelection(), box = $('output').querySelector('.printed'), raw = String(sel), text = raw.trim();
+    if (!S.info || !S.info.why || !text || !box || !sel.rangeCount || !box.contains(sel.getRangeAt(0).startContainer)) return;
+    const r = sel.getRangeAt(0), before = document.createRange(); before.selectNodeContents(box); before.setEnd(r.startContainer, r.startOffset);
+    const at = S.now.printed.more ? -1 : String(before).length + raw.indexOf(text);
+    pop([h('button', { class: 'go', on: { click: () => why({ at, text: text.slice(0, 2000), size: text.length }) } }, 'This is wrong. Why?')], r, 'tiny');
+  }));
 
   // ---------------------------------------------------------------- the time line
 
@@ -224,21 +247,26 @@
       h('h4', {}, 'Who set it?'), w.never ? h('p', {}, 'Nobody set this yet.') : w.lost ? h('p', { class: 'dim' }, 'I lost the trail here. I do not know who set this.') : null, h('div', { class: 'stops' }, w.stops.map(row)),
       w.parts.length ? [h('h4', {}, 'It was made from'), h('div', { class: 'stops' }, w.parts.map(row))] : null,
       t.total > 1 ? [h('h4', {}, `All its values (${number(t.total)})`), chips(t, v)] : null,
-      h('div', { class: 'foot' }, w.step >= 0 && w.step !== n ? h('button', { on: { click: () => { close(); step(w.step); } } }, 'Go there') : null, S.watch.some(x => x.addr === v.addr) ? null : h('button', { on: { click: () => { S.watch.push({ ...v, step: n, fn: S.now.fn }); S.watch = S.watch.slice(-5); close(); tab('data'); drawWatch(); $('data').scrollTop = 0; } } }, 'Keep watching it'))], near);
+      h('div', { class: 'foot' }, w.step >= 0 && w.step !== n ? h('button', { on: { click: () => { close(); step(w.step); } } }, 'Go there') : null, S.info.why ? h('button', { on: { click: () => why({ addr: v.addr, n }) } }, 'This value is wrong. Why?') : null, S.watch.some(x => x.addr === v.addr) ? null : h('button', { on: { click: () => { S.watch.push({ ...v, step: n, fn: S.now.fn }); S.watch = S.watch.slice(-5); close(); tab('data'); drawWatch(); $('data').scrollTop = 0; } } }, 'Keep watching it'))], near);
   }
   const place = async (p, n) => { stop(); if (n >= 0) { await go(n); if (S.now.file !== p.file || S.now.line !== p.line) await openFile(p.file, p.line); } else { const x = await ask('nearest', { name: p.file, line: p.line, n: S.n }).catch(() => ({ n: -1 })); if (x.n >= 0) await go(x.n); else await openFile(p.file, p.line).catch(() => {}); } };
   const act = {
-    go: step, place, close, who,
+    go: step, place, close, who, why, answer, unsay, tab: t => tab(t),
     thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : NOTHING, kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
     rounds: from => { S.roundsFrom = from; drawLoop(); },
     whole: near => pop(drawWay(S.info, act), near),
+    before: near => {
+      const { before } = S.info.card, line = h('code', { class: 'mono' }, before.command), copy = h('button', { class: 'go', on: { click: () => navigator.clipboard.writeText(before.command).then(() => { copy.textContent = 'Copied'; }, () => {}) } }, 'Copy');
+      if (code) return code.postMessage({ compare: true });
+      pop([h('h3', {}, `Did it work in ${before.words}?`), h('p', {}, 'Then I can run both versions and show the first line that does something else. For a wrong result this is the fastest way. This page starts no programs, so type this in the terminal:'), h('p', { class: 'command' }, line, copy), h('p', { class: 'dim' }, 'Your files and your git stay as they are: the older version is copied into .journey/before.')], near);
+    },
     differences: near => pop(drawDifferences(S.info, act), near),
     side: (c, k, x) => { const n = x ? x.step : -1; if (k === c.side) return n >= 0 ? step(n) : undefined; if (code) return code.postMessage({ other: { run: c.runs[k], step: n } }); return openRun(c.runs[k], n); },
   };
 
   function help(near) {
     const key = (...k) => h('span', {}, k.flatMap((x, i) => [i ? ' ' : '', h('kbd', {}, x)]));
-    pop([h('h3', {}, 'Keys'), h('div', { class: 'keysheet' }, ...[[key('←', '→'), 'one step back, one step on'], [key('Shift →'), 'one step on, without the inside of called functions'], [key('↑', '↓'), 'one loop round back or on'], [key('Space'), 'play and pause'], [key('Home', 'End'), 'first and last step'], [key('E'), 'go to the error'], [key('B'), 'go to the place where the bad value began'], [key('/'), 'search a function, a value or a text'], [key('Esc'), 'close a box']].flatMap(([k, t]) => [k, h('span', {}, t)])),
+    pop([h('h3', {}, 'Keys'), h('div', { class: 'keysheet' }, ...[[key('←', '→'), 'one step back, one step on'], [key('Shift →'), 'one step on, without the inside of called functions'], [key('↑', '↓'), 'one loop round back or on'], [key('Space'), 'play and pause'], [key('Home', 'End'), 'first and last step'], [key('E'), 'go to the error'], [key('B'), 'go to the place where the bad value began'], [key('W'), 'something is wrong: find the line together'], [key('/'), 'search a function, a value or a text'], [key('Esc'), 'close a box']].flatMap(([k, t]) => [k, h('span', {}, t)])),
       h('h4', {}, 'Signs'), h('div', { class: 'keysheet' }, h('span', { style: { color: 'var(--amber)' } }, '●'), 'where the bad value began', h('span', { style: { color: 'var(--red)' } }, '✕'), 'where the program stopped', h('span', { class: 'mono dim' }, '5×'), 'how often this line ran', h('span', { class: 'mono' }, '→'), 'a pointer: it holds the place of something else')], near);
   }
   function search() {
@@ -278,6 +306,7 @@
     if (!line || String(getSelection())) return;
     const v = e.target.classList.contains('id') && variable(e.target.textContent);
     if (v && S.file === S.now.file) return who(v, e.target);
+    if (line.classList.contains('idle') && S.info.why) return why({ name: S.file, line: +line.dataset.line, n: S.n });
     if (line.classList.contains('ran')) { const x = await ask('nearest', { name: S.file, line: +line.dataset.line, n: S.n }); if (x.n >= 0) step(x.n); }
   });
   const variable = name => { if (S.now) for (const f of S.now.data.frames) if (!f.waiting) { const r = f.rows.find(x => x.name === name); if (r) return r; } return null; };
@@ -288,7 +317,7 @@
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key === 'k')) { e.preventDefault(); return search(); }
     if (e.ctrlKey || e.metaKey || e.altKey || !S.now) return;
-    const does = { ArrowRight: () => step(e.shiftKey ? S.now.over : S.n + 1), ArrowLeft: () => step(e.shiftKey ? S.now.overBack : S.n - 1), ArrowDown: () => round(1), ArrowUp: () => round(-1), Home: () => step(0), End: () => step(S.info.steps - 1), e: () => S.info.stop >= 0 && step(S.info.stop), b: () => S.info.born >= 0 && step(S.info.born), '?': () => help($('help')), ' ': () => play() }[e.key];
+    const does = { ArrowRight: () => step(e.shiftKey ? S.now.over : S.n + 1), ArrowLeft: () => step(e.shiftKey ? S.now.overBack : S.n - 1), ArrowDown: () => round(1), ArrowUp: () => round(-1), Home: () => step(0), End: () => step(S.info.steps - 1), e: () => S.info.stop >= 0 && step(S.info.stop), w: () => S.info.why && (S.why ? tab('why') : S.info.stop >= 0 ? why({}) : tab('why')), b: () => S.info.born >= 0 && step(S.info.born), '?': () => help($('help')), ' ': () => play() }[e.key];
     if (!does || (e.key === ' ' && e.target.tagName === 'BUTTON')) return;
     e.preventDefault(); if (e.key !== '?') close(); does();
   });
@@ -302,7 +331,7 @@
   let sized = 0;
   new ResizeObserver(() => { clearTimeout(sized); sized = setTimeout(() => { codeRows.paint(); pathRows.paint(); pathRows2.paint(); if (S.now) { drawData($('data'), S.now.data, act); drawWatch(); drawTime(); } }, 60); }).observe(document.body);
 
-  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.open) openRun(m.open, m.at, true); else if (m.go !== undefined) { stop(); go(m.go, false, true); } });
+  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.why) why(m.why); else if (m.open) openRun(m.open, m.at, true); else if (m.go !== undefined) { stop(); go(m.go, false, true); } });
   for (const side of ['left', 'right']) { const x = store.get(side); if (x) document.documentElement.style.setProperty('--' + side, x + 'px'); }
   if (code) {                                                  // VS Code tells us its colours with a class on the page
     const follow = () => theme(/vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark');

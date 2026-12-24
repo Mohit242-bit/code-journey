@@ -26,6 +26,12 @@ function answers(folder) {
     const look = x => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(look); if (x.addr && x.size) { const id = `${k}:${x.addr}:${x.size}`; if (!seen.has(id)) { seen.add(id); for (const q of ['who', 'history']) try { put(q, { addr: x.addr, size: x.size, n: k }, v.ask(q, { addr: x.addr, size: x.size, n: k })); } catch { /* the screen does not ask this */ } } } Object.values(x).forEach(look); };
     look(s.data);
   }
+  // "Find it together": the questions from the stop on, five answers deep
+  for (let todo = start.why && start.stop >= 0 ? [[]] : [], asked = 0; todo.length && asked < 400; asked++) {
+    const answers = todo.shift(), q = v.ask('why', { answers });
+    put('why', { answers }, q);
+    if (!q.done && !q.lost && answers.length < 5) for (const g of q.groups) for (const x of g.list) todo.push([...answers, x.answer]);
+  }
   return { all, list, steps: j.steps.map(s => [v.short(s.file), s.line]) };
 }
 

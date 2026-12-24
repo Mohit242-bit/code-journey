@@ -16,6 +16,7 @@ const { walk } = require('../../engine/tape/compare');
 const { OP } = require('../../engine/tape/read');
 const { LANGUAGES } = require('../../engine/tape/languages');
 
+const B_ = person => person.B.p;
 const MOST = 40;                                               // so many answers at most
 
 /** Knows the healthy run A and the wrong run B, and answers the questions of B */
@@ -37,7 +38,9 @@ class Person {
   }
   /** This check said something else in the healthy run (null: it was not there) */
   otherCheck(c) {
-    const { A, B } = this, k = c.loop ? this.twin.get(c.step) : this.sameStep(c.step);
+    if (c.comp) return this.otherTest(c);
+    if (c.rounds) { const l = B_(this).loops.find(x => x.rounds.length === c.rounds && B_(this).endOf(x.last) === c.event), k = l && this.twin.get(l.rounds[0]), z = k === undefined ? null : this.A.p.loops.find(x => x.rounds[0] === k); return z ? z.rounds.length !== c.rounds : null; }
+    const { A, B } = this, k = c.loop ? this.twin.get(c.step) : (this.sameStep(c.step) ?? (c.site.kind === 'while' ? this.twin.get(c.step) : undefined));
     if (k === undefined) return null;
     if (c.loop) return A.p.steps[k].how !== 'end' && A.p.loops.some(l => l.rounds[0] === k);
     // the answer of this check. If it called something, the answer comes in a later piece of the same line
@@ -45,9 +48,19 @@ class Person {
     for (let e = A.p.firstAt(site, from - 1, A.p.n, [OP.t]); e >= 0; e = A.p.firstAt(site, e, A.p.n, [OP.t])) if (A.p.callAt(e) === call) return A.p.tape.valueAt(e) !== B.p.tape.valueAt(c.event);
     return null;
   }
+  /** [x for x in list if test]: the same test in the healthy run, the same time that it was asked */
+  otherTest(c) {
+    const { A, B } = this, n = this.twin.get(c.step), s = c.site, z = A.p.sites.list.find(q => q && q.kind === s.kind && q.line === s.line && q.col === s.col && path.basename(A.p.sites.pathOf(q)) === path.basename(B.p.sites.pathOf(s)));
+    if (n === undefined || !z) return null;
+    const all = (v, site, call, end) => { const out = []; for (let e = v.p.lastAt(site, end, call, [OP.v]); e >= 0; e = v.p.lastAt(site, e, call, [OP.v])) out.unshift(e); return out; };
+    const mine = all(B, c.test, B.p.steps[c.step].call, B.p.n), theirs = all(A, z.id, A.p.steps[n].call, A.p.n), e = theirs[mine.indexOf(c.event)];
+    return e === undefined ? null : !this.same(A.p.raw(A.p.tape.val[e]), e, B.p.raw(B.p.tape.val[c.event]), c.event);
+  }
+  /** The person knows the right output. The text of this question comes there too, but later: something is missing before it */
+  missing() { const { piece } = this.B.why_.state, text = piece ? piece.whole.trim() : ''; return !!text && this.wanted.indexOf(text, 1) > 0; }
   /** The same step in the healthy run. Another round of the loop is not the same step */
   sameStep(n) {
-    const { A, B } = this, rounds = (v, x) => v.story.loopsAt(x).slice(0, 2).map(l => v.story.roundOf(l, x)).join(), k = this.twin.get(n);
+    const { A, B } = this, rounds = (v, x) => v.story.loopsAt(x).filter(l => l.line !== v.p.steps[x].line).slice(0, 2).map(l => v.story.roundOf(l, x)).join(), k = this.twin.get(n);
     if (k !== undefined) return rounds(A, k) === rounds(B, n) ? k : undefined;
     // the walk only pairs steps again after three equal ones. The same line in the same round, between the last pair and the next one, is the same step too
     let q = B.p.prev[n], i = 0;
@@ -74,13 +87,17 @@ class Person {
         const k = twin.get(B.p.calls[u.kid].first), y = k === undefined ? null : A.p.calls[A.p.steps[k].call];
         if (y && y.back && !this.same(A.p.raw(y.back.val), y.back.event, u.raw, u.event)) return i;
       } else {
-        const l = theirs.filter(x => x.name === u.name), z = l[Math.max(0, mine.filter(x => x.name === u.name).findIndex(x => x.event === u.event))] || l[0];
+        const l = theirs.filter(x => x.name === u.name), z = l[Math.max(0, mine.filter(x => x.name === u.name).findIndex(x => x.event === u.event))] || l[0] || (mine.length === theirs.length ? theirs[mine.findIndex(x => x.event === u.event)] : null);      // the names can hold values: f(12)
         if (z && !this.same(z.raw, z.event, u.raw, u.event)) return i;
       }
     }
     return -1;
   }
   answer(q) {
+    if (q.gap) {                                               // which check, or which empty text, was another one in the healthy run?
+      const u = q.go.used.findIndex(x => { const n = this.sameStep(this.B.p.stepOf[x.event]); return n !== undefined && this.wrongValue({ step: this.B.p.stepOf[x.event], go: { used: [x] } }, n) === 0; }), c = q.go.checks.findIndex(x => this.otherCheck(x));
+      return u >= 0 ? 'u' + u : c >= 0 ? 'c' + c : 'none';
+    }
     const { A, B, twin } = this, { go } = q, n = q.check ? (q.check.loop ? twin.get(q.step) : this.nearCheck(q.step)) : this.sameStep(q.step);
     if (q.here) {
       const s = go.skipped.findLastIndex(c => this.otherCheck(c)), c = go.checks.findIndex(x => this.otherCheck(x));
@@ -96,6 +113,9 @@ class Person {
       const o = A.p.objects.get(this.walk.toA.get(go.list.id)), k = twin.get(B.p.stepOf[Math.min(go.event, B.p.n - 1)]), e = k === undefined ? A.p.n - 1 : A.p.endOf(k), all = o ? new Map(A.d.fields(o, e, 2000).map(f => [A.p.tape.words[f.key], f])) : null;
       for (const [i, f] of go.things.entries()) { const z = all && all.get(B.p.tape.words[f.key]); if (all && (!z || !this.same(A.p.raw(z.val), e, f.raw, f.event))) return 'e' + i; }
     }
+    const test = go.checks.findIndex(c => c.comp && this.otherCheck(c));
+    if (test >= 0) return 'c' + test;
+    if (q.miss && this.missing()) return 'miss';
     // everything on this line is right. But perhaps a line on the way, that only passed the value on, should not run at all
     const extra = q.way.findLast(w => w.step !== undefined && w.step !== q.step && this.sameStep(w.step) === undefined);
     return extra ? 'w' + extra.step : 'line';
@@ -124,17 +144,22 @@ function ask({ a, b, homes, right, talk = false }) {
   const person = new Person(a, b, homes), { B } = person, answers = [], words = [];
   let at = 0, slow = 0;
   while (at < b.stdout.length && a.stdout[at] === b.stdout[at]) at++;
-  const more = at < b.stdout.length, step = !more && B.card.stopped ? B.card.stopped.step : -1, next = () => { const t = Date.now(), q = B.ask('why', { at: more ? at : -1, step, answers }) && { ...B.why_.state.q, asked: answers.length }; slow = Math.max(slow, Date.now() - t); return q; };
+  if (a.stdout === b.stdout && !B.card.stopped) return { result: 'NOTHING TO SEE', clicks: 0, slow: 0, words, text: 'the output is the same: there is nothing to ask' };
+  person.wanted = a.stdout.slice(at, at + 400);
+  const more = at < b.stdout.length || (!B.card.stopped && at < a.stdout.length), step = !more && B.card.stopped ? B.card.stopped.step : -1, next = () => { const t = Date.now(), q = B.ask('why', { at: more ? at : -1, step, answers }) && { ...B.why_.state.q, asked: answers.length }; slow = Math.max(slow, Date.now() - t); return q; };
   if (talk) words.push(`wrong at ${more ? JSON.stringify(b.stdout.slice(Math.max(0, at - 30), at + 20)) : 'the stop'}`);
   let q = next();
+  let stood = false;                                           // did one of the questions already stand at the right line?
+  const stands = z => right.file.endsWith(z.file) && z.line <= right.line && (z.to || z.line) >= right.line;
   while (!q.found && !q.lost && answers.length < MOST) {
+    stood = stood || stands(q);
     const x = person.answer(B.why_.state.q);
     if (talk) words.push(say(q, answers.length + 1, x));
     answers.push(x);
     q = next();
   }
   const file = q.found && right.file.endsWith(q.file), to = q.to || q.line, result = q.lost ? 'LOST' : !q.found ? 'NO END' : file && q.line <= right.line && to >= right.line ? 'line' : file && Math.abs(q.line - right.line) <= 3 ? 'beside' : 'other';
-  return { result, clicks: answers.length, slow, q, words, person, from: { at: more ? at : -1, step }, text: `${result.padEnd(7)} after ${String(answers.length).padStart(2)} clicks (${answers.join(' ')}), right ${path.basename(right.file)}:${right.line}, found ${q.found ? path.basename(q.file) + ':' + q.line : '-'}  slowest ${slow} ms` };
+  return { result, stood: stood || result === 'line', clicks: answers.length, slow, q, words, person, from: { at: more ? at : -1, step }, text: `${result.padEnd(7)} after ${String(answers.length).padStart(2)} clicks (${answers.join(' ')}), right ${path.basename(right.file)}:${right.line}, found ${q.found ? path.basename(q.file) + ':' + q.line : '-'}  slowest ${slow} ms` };
 }
 /** One question in one line */
 function say(q, n, x) {
@@ -146,5 +171,5 @@ module.exports = { why, ask };
 
 if (require.main === module) why({ names: process.argv.slice(2).filter(a => !a.startsWith('--')), quiet: false, talk: process.argv.includes('--talk') }).then(all => {
   const n = r => all.filter(x => x.result === r).length, right = all.filter(x => x.result === 'line').map(x => x.clicks).sort((a, b) => a - b);
-  console.log(`${all.length} bugs: ${n('line')} right line, ${n('beside')} beside it, ${n('other')} other line, ${n('LOST')} lost, ${n('NO END')} no end, ${n('FAILED')} failed.  Clicks: ${right.length ? `${right[right.length >> 1]} in the middle, ${right[right.length - 1]} at most` : '-'}`);
+  console.log(`${all.length - n('NOTHING TO SEE')} bugs: ${n('line')} right line, ${n('beside')} beside it, ${n('other')} other line, ${n('LOST')} lost, ${n('NO END')} no end, ${n('FAILED')} failed.  One of the questions stood at the right line: ${all.filter(x => x.stood).length}.  Clicks: ${right.length ? `${right[right.length >> 1]} in the middle, ${right[right.length - 1]} at most` : '-'}`);
 });

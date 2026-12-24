@@ -124,7 +124,7 @@ function drawDifferences(info, act) {
 }
 // "This is wrong. Why?": one question, and buttons with all possible answers
 function drawWhy(box, w, info, act) {
-  const row = x => h('button', { class: `ans${/^(line|way|call)$/.test(x.answer) ? ' last' : ''}`, on: { click: () => act.answer(x.answer) } }, h('span', {}, h('span', { class: /^(line|way|call)$/.test(x.answer) ? '' : 'mono' }, x.text), x.value ? h('b', { class: 'mono' }, x.value) : null), x.note ? h('small', {}, x.note) : null);
+  const row = x => h('button', { class: `ans${/^(line|way|call|miss|none)$/.test(x.answer) ? ' last' : ''}`, on: { click: () => act.answer(x.answer) } }, h('span', {}, h('span', { class: /^(line|way|call|miss|none)$/.test(x.answer) ? '' : 'mono' }, x.text), x.value ? h('b', { class: 'mono' }, x.value) : null), x.note ? h('small', {}, x.note) : null);
   if (!w) return box.replaceChildren(h('div', { class: 'whyhelp' }, h('h3', {}, 'Something is wrong?'), h('p', {}, 'Show me what is wrong. Then I ask back, step by step, until we stand at the wrong line.'),
     info.card.status !== 'ok' && info.stop >= 0 ? h('button', { class: 'go', on: { click: () => act.why({}) } }, info.card.status === 'wrong_output' ? 'Begin at the wrong output' : 'Begin where the program stopped') : null,
     h('ul', {}, h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('output') } }, 'Output'), ': mark the wrong part with the mouse.'), h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('data') } }, 'Data'), ': click on a wrong value.'), h('li', {}, 'Code: click on a line that did not run.'))));

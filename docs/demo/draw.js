@@ -82,27 +82,27 @@ function drawRounds(box, t, round, act) {
 
 // ---------------------------------------------------------------- the card
 
-const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', not_there: 'Something was used that is not there', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
+const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', test_failed: 'A test failed', never_ends: 'The program never ends', not_finished: 'The program did not end', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', not_there: 'Something was used that is not there', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
 /** The small line in a box of the memory picture */
 const small = t => { const rest = t.fields.filter(f => f.name !== t.main); return rest.length ? cut(rest.slice(0, 2).map(f => `${f.name} ${f.kind === 'unset' ? '–' : f.text}`).join(', '), 24) : t.main || t.type; };
 const big = t => (/^\S+ (=|(became|is|was (copied|set|changed|taken|given|made)|points|has|got|gets|holds|stays)\b)/.test(t) && !/^(it|nobody|memory)\b/.test(t) ? t : t.replace(/^./, x => x.toUpperCase()));      // the name of a variable stays as it is
 
 function drawCard(box, info, act) {
   const c = info.card, at = p => `${p.file}:${p.line}`, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line;
-  const notes = (c.leaks ? 1 : 0) + c.notes.length + (c.warnings || []).length + (c.help ? 1 : 0), all = (c.chain.length > 1 || (c.more || []).length || notes) ? h('button', { class: 'all', on: { click: e => act.whole(e.currentTarget) } }, 'All details') : null;
+  const notes = (c.leaks ? 1 : 0) + c.notes.length + (c.warnings || []).length + (c.help ? 1 : 0) + (c.says || []).length, all = (c.chain.length > 1 || (c.more || []).length || notes) ? h('button', { class: 'all', on: { click: e => act.whole(e.currentTarget) } }, 'All details') : null;
   if (c.status === 'ok') return box.replaceChildren(h('div', { class: 'box fine' }, h('b', {}, '✓ ' + TITLES.ok), info.output.trim() ? h('small', {}, 'It printed ', h('span', { class: 'mono' }, cut(info.output.trim().replace(/\s+/g, ' '), 90))) : null, c.leaks ? h('small', {}, `${plural(c.leaks.bytes, 'byte')} of memory were never given back`) : null), h('span', { class: 'grow' }), all || '');
-  const stop = c.stopped, born = c.born && !same(c.born, stop) && !/^(never_ends|still_waits)$/.test(c.status) ? c.born : null, star = born && c.chain.find(x => same(x, born)), hops = born ? c.chain.filter(x => !same(x, born) && !same(x, stop) && !['part', 'check', 'decided', 'could'].includes(x.kind)).slice(0, 2).reverse() : [], bad = c.bad[0], why = born && c.chain.find(x => x.kind === 'decided' && x.file === born.file && !same(x, born));
+  const stop = c.stopped, born = c.born && !same(c.born, stop) && !/^(never_ends|not_finished|still_waits)$/.test(c.status) ? c.born : null, star = born && c.chain.find(x => same(x, born)), hops = born ? c.chain.filter(x => !same(x, born) && !same(x, stop) && !['part', 'check', 'decided', 'could'].includes(x.kind)).slice(0, 2).reverse() : [], bad = c.bad[0], why = born && c.chain.find(x => x.kind === 'decided' && x.file === born.file && !same(x, born));
   box.replaceChildren(...[
     born ? h('button', { class: 'box born', on: { click: () => act.place(born, info.born) } }, h('b', {}, '● ' + (star ? big(star.why) : 'Look here first')), h('span', { class: 'mono' }, born.text), h('small', {}, at(born), why ? `   it ran because of line ${why.line}` : '')) : null,
     born ? h('div', { class: 'hops' }, hops.length ? hops.map(x => h('button', { on: { click: () => act.place(x, x.step) } }, `${x.why} `, h('span', { class: 'mono' }, at(x)))) : h('span', {}, 'and then')) : null,
     stop ? h('button', { class: 'box stop', on: { click: () => act.place(stop, info.stop) } }, h('b', {}, '✕ ' + (c.status === 'crash' || c.status === 'stopped_itself' ? big(c.why) : `${TITLES[c.status]}: ${c.why}`)), h('span', { class: 'mono' }, stop.text), h('small', {}, at(stop), bad && !(star && star.why.startsWith(bad.name)) ? `   ${bad.name} = ${bad.value}${bad.note ? ', ' + bad.note : ''}` : '')) : h('div', { class: 'box stop' }, h('b', {}, '✕ ' + TITLES[c.status]), h('small', {}, c.why || '')),
-    h('span', { class: 'grow' }), all].filter(Boolean));
+    h('span', { class: 'grow' }), c.before && !info.compare ? h('button', { class: 'all ask', title: `I run ${c.before.words} too, and show the first line that does something else`, on: { click: e => act.before(e.currentTarget) } }, 'Did it work before?') : null, info.why && info.stop >= 0 ? h('button', { class: 'all ask', title: 'I ask back, step by step, until we stand at the wrong line (W)', on: { click: () => act.why({}) } }, 'Find it together') : null, all].filter(Boolean));
 }
 // Two runs were compared: the first difference, with both sides
 function sideWords(d, x) {                                     // what this side does at this difference
   if (!x) return 'this side does not come here';
-  if (d.kind === 'value') return [d.given ? `calls ${d.given} with ` : null, d.moved ? `writes to ${x.place} of ${x.name}` : x.value === null ? `${x.name || 'the data'} has other content` : [h('span', { class: 'mono' }, `${x.name || 'value'} ${/^(→|NULL)/.test(x.value) ? '' : '= '}${x.value}`)]];
-  return x.stops ? 'the program stops here' : x.next ? [`then line ${x.next.line}: `, h('span', { class: 'mono' }, cut(x.next.text, 60))] : 'then this function ends';
+  if (d.kind === 'value') return [d.given ? `calls ${d.given} with ` : null, d.moved ? `writes to ${x.place} of ${x.name}` : x.value === null ? `${x.name || 'the data'} has other content` : [h('span', { class: 'mono' }, `${x.name || 'value'} ${x.says || /^(→|NULL)/.test(x.value) ? '' : '= '}${x.value}`)]];
+  return x.stops ? 'the program stops here' : x.next ? [`then line ${x.next.line}: `, h('span', { class: 'mono' }, cut(x.next.text, 60))] : x.left ? 'then an error leaves this function' : 'then this function ends';
 }
 const noteOf = d => (d.changed ? 'this line was changed' : d.added ? 'this line is new' : d.removed ? 'this line was taken away' : '');
 function drawCompare(box, info, act) {
@@ -122,12 +122,30 @@ function drawDifferences(info, act) {
     c.noise ? h('p', { class: 'dim' }, `${plural(c.noise, 'place')} different in every run (time, random numbers) are not counted.`) : null,
     c.touched ? h('p', { class: 'dim' }, 'The program changes files. So the second run may see other files than the first.') : null];
 }
+// "This is wrong. Why?": one question, and buttons with all possible answers
+function drawWhy(box, w, info, act) {
+  const row = x => h('button', { class: `ans${/^(line|way|call)$/.test(x.answer) ? ' last' : ''}`, on: { click: () => act.answer(x.answer) } }, h('span', {}, h('span', { class: /^(line|way|call)$/.test(x.answer) ? '' : 'mono' }, x.text), x.value ? h('b', { class: 'mono' }, x.value) : null), x.note ? h('small', {}, x.note) : null);
+  if (!w) return box.replaceChildren(h('div', { class: 'whyhelp' }, h('h3', {}, 'Something is wrong?'), h('p', {}, 'Show me what is wrong. Then I ask back, step by step, until we stand at the wrong line.'),
+    info.card.status !== 'ok' && info.stop >= 0 ? h('button', { class: 'go', on: { click: () => act.why({}) } }, info.card.status === 'wrong_output' ? 'Begin at the wrong output' : 'Begin where the program stopped') : null,
+    h('ul', {}, h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('output') } }, 'Output'), ': mark the wrong part with the mouse.'), h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('data') } }, 'Data'), ': click on a wrong value.'), h('li', {}, 'Code: click on a line that did not run.'))));
+  const { q } = w, p = q.place, where = x => `${x.file}:${x.line}`;
+  box.replaceChildren(...[
+    h('div', { class: 'whytop' }, w.answers.length ? h('button', { class: 'ghost', on: { click: () => act.unsay(w.answers.length - 1) } }, '‹ Back') : null, h('small', { class: 'dim' }, q.done || q.lost ? '' : `Question ${w.answers.length + 1}`), h('span', { class: 'grow' }), h('button', { class: 'ghost', on: { click: () => act.unsay(-1) } }, 'New question')),
+    w.way.length ? h('div', { class: 'crumbs' }, w.way.map((x, i) => [i ? h('i', {}, '›') : null, h('button', { title: `${x.title}\n${x.place ? x.place.text : ''}`, on: { click: () => act.unsay(i) } }, x.place ? `line ${x.place.line}` : 'begin')])) : null,
+    q.missing && !q.done ? h('p', { class: 'dim' }, h('span', { class: 'mono' }, `${q.missing.line}  ${q.missing.text}`)) : null,
+    h('h3', { class: q.done && p ? 'born' : '' }, q.done && p ? '★ ' : '', q.title),
+    p ? h('button', { class: `where${q.done ? ' born' : ''}`, on: { click: () => act.place(p, p.step) } }, h('span', { class: 'mono' }, p.text), h('small', {}, where(p))) : null,
+    q.notes.map(t => h('p', { class: 'dim' }, t)),
+    q.groups.map(g => (g.more ? h('details', {}, h('summary', {}, `${g.title} (${g.list.length})`), g.list.map(row)) : h('div', { class: 'group' }, g.title ? h('h4', {}, g.title) : null, g.list.map(row)))),
+  ].flat(2).filter(Boolean));
+}
 // The whole way of the bad value, as a list
 function drawWay(info, act) {
   const c = info.card, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line, row = (x, sign, kind) => h('button', { class: kind, on: { click: () => { act.close(); act.place(x, x.step); } } }, h('i', {}, sign), h('span', {}, h('span', { class: 'mono' }, x.text || x.line), h('small', {}, `${x.file}:${x.line}  ${x.why || ''}`)));
   return [h('h3', {}, c.status === 'ok' ? 'Notes' : `${TITLES[c.status]}: ${c.why}`),
     c.stopped ? h('div', { class: 'stops' }, row({ ...c.stopped, why: 'here it stopped' }, '✕', 'end'), c.chain.filter(x => !same(x, c.stopped) || same(x, c.born)).map(x => row(x, same(x, c.born) ? '●' : '·', same(x, c.born) ? 'made' : ''))) : null,
     c.trail === 'lost' ? h('p', { class: 'dim' }, 'I lost the trail here. I do not know where this value came from.') : null,
+    (c.says || []).map(t => h('p', { class: 'dim' }, t)),
     c.help ? [h('h4', {}, 'What this means'), h('p', {}, c.help.means), c.help.check ? h('p', { class: 'dim' }, c.help.check) : null] : null,
     (c.warnings || []).length ? [h('h4', {}, 'The compiler warns about these lines'), h('div', { class: 'stops' }, c.warnings.map(x => row({ ...x, why: x.text, text: x.code, step: -1 }, '!', '')))] : null,
     (c.more || []).length ? [h('h4', {}, 'Further back: lines that had an influence'), h('div', { class: 'stops' }, c.more.map(x => row(x, '·', '')))] : null,

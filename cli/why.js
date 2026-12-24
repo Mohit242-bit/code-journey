@@ -8,12 +8,12 @@ const { c, clean, cut } = require('./print');
 
 /** @param {string[]} words  a wrong text from the output, or file:line of a line that did not run, or nothing */
 async function why(words, root) {
-  const json = words.includes('--json'), given = words.find(w => w.startsWith('--answers=')), rest = words.filter(w => !w.startsWith('--'));
+  const json = words.includes('--json'), given = words.find(w => w.startsWith('--answers=')), end = words.includes('--end'), rest = words.filter(w => !w.startsWith('--'));
   const runs = root ? savedRuns(root) : [];
   if (!runs.length) throw new BuildError('There is no saved run here. First: cj run main.py');
   const view = viewOf(openRun(runs[0])), info = view.ask('start');
   if (!info.why) throw new BuildError(info.steps ? 'cj why works for Python, JavaScript and Java. For C and C++ it is not ready yet: use cj open, or cj compare' : 'The last run has no steps, so there is nothing to ask about');
-  const text = rest.join(' '), place = /^(.+):(\d+)$/.exec(text), file = place && info.files.map(f => f.name).find(f => f === place[1] || f.endsWith('/' + place[1])), from = place && file ? { name: file, line: +place[2] } : text ? { text } : {};
+  const text = rest.join(' '), place = /^(.+):(\d+)$/.exec(text), file = place && info.files.map(f => f.name).find(f => f === place[1] || f.endsWith('/' + place[1])), from = end ? { end } : place && file ? { name: file, line: +place[2] } : text ? { text } : {};
   const answers = given ? given.slice(10).split(/[ ,]+/).filter(Boolean) : [], ask = () => { try { return view.ask('why', { ...from, answers }); } catch (e) { if (/unknown answer/.test(e.message)) throw new BuildError('This answer does not fit to the question. The answers are in the list, for example u0'); throw e; } };
   let q = ask();
   if (json) { console.log(JSON.stringify(q, null, 2)); return 0; }
@@ -39,13 +39,15 @@ function reader() {
   r.on('close', () => { over = true; for (const w of waits.splice(0)) w(null); });
   return { next: q => { process.stdout.write(q); return ready.length ? Promise.resolve(ready.shift()) : over ? Promise.resolve(null) : new Promise(ok => waits.push(ok)); }, close: () => r.close() };
 }
+/** Long sentences go on in the next line */
+const wrap = (t, n) => { const out = ['']; for (const w of t.split(' ')) if ((out[out.length - 1] + w).length < n) out[out.length - 1] += `${w} `; else out.push(cut(w, n) + ' '); return out.map(l => l.trimEnd()).slice(0, 8); };
 /** Prints a question. Gives back the buttons in the order of their numbers */
 function print(q, more) {
   const out = [''], width = Math.max(60, Math.min(process.stdout.columns || 100, 130)), list = [];
   if (q.missing && !q.done) out.push(c.dim(`  line ${q.missing.line}: ${cut(clean(q.missing.text), width - 14)}`));
   out.push(`  ${q.done ? c.yellow('★ ') + c.bold(clean(q.title)) : q.lost ? c.yellow(q.title) : c.bold(clean(q.title))}`);
   if (q.place) out.push(`  ${c.blue(`${q.place.file}:${q.place.line}`)}   ${cut(clean(q.place.text), width - 30)}`);
-  for (const n of q.notes) out.push(c.dim('  ' + cut(clean(n), width - 4)));
+  for (const n of q.notes) for (const l of wrap(clean(n), width - 4)) out.push(c.dim('  ' + l));
   let hidden = 0;
   for (const g of q.groups) {
     if (g.more && !more) { hidden += g.list.length; continue; }

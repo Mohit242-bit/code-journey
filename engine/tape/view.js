@@ -188,16 +188,17 @@ class TapeView {
     const from = this.whyFrom(q), { answers = [] } = q;
     return from.none ? { title: from.none, notes: from.notes || [], groups: [], way: [], place: null, done: true, lost: false, asked: 0 } : { ...talk(this.why_.ask({ ...from, answers: answers.map(String) })), from };
   }
-  whyFrom({ at = -1, size = 1, step = -1, text = '', addr, n = -1, name = '', line = 0 }) {
+  whyFrom({ end = false, at = -1, size = 1, step = -1, text = '', addr, n = -1, name = '', line = 0 }) {
     const { p, card, run } = this, number = (x, d) => (Number.isFinite(Number(x)) ? Math.floor(Number(x)) : d);
     if (name) { const f = p.sites.files.find(x => x && this.short(x.path) === name); if (!f) return { none: 'This file does not belong to the run' }; return { file: f.path, line: number(line, 0), n: n >= 0 ? this.step_(n) : -1 }; }
     if (addr !== undefined) return { addr: Number(addr), n: this.step_(n) };
     if (text) { const all = printed(this).text, k = number(at, -1) >= 0 && all.startsWith(String(text), number(at, -1)) ? number(at, -1) : all.lastIndexOf(String(text)); return k < 0 ? { none: 'The program did not print this text' } : { at: k, size: String(text).length }; }
+    if (end) return { at: printed(this).text.length, size: 1 };
     if (number(at, -1) >= 0) return { at: number(at, -1), size: Math.max(1, number(size, 1)) };
     if (number(step, -1) >= 0) return { step: this.step_(step) };
-    if (card.status === 'wrong_output') { const a = printed(this).text, b = String(run.card.expected || ''); let k = 0; while (k < a.length && a[k] === b[k]) k++; if (k < a.length) return { at: k, size: 1 }; }
+    if (card.status === 'wrong_output') { const a = printed(this).text, b = String(run.card.expected || ''); let k = 0; while (k < a.length && a[k] === b[k]) k++; if (k < b.length || k < a.length) return { at: k, size: 1 }; }
     if (card.stopped && card.stopped.step >= 0) return { step: card.stopped.step };
-    return { none: 'What is wrong?', notes: ['This program ended without an error. Mark the wrong part of the output, or a wrong value.'] };
+    return { none: 'What is wrong?', notes: ['This program ended without an error. Mark the wrong part of the output, or a wrong value. Is something missing at the end of the output? Then ask about its end.'] };
   }
 
   // ---------------------------------------------------------------- the time line

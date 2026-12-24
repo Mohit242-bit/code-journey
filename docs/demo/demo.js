@@ -9,6 +9,7 @@
     if (question === 'rounds') return get('rounds', { id: w.id, from: w.from });
     if (question === 'start' || question === 'time') return get(question, {});
     if (question === 'nearest') { const same = s => s[0] === w.name && s[1] === w.line, later = r.steps.findIndex((s, i) => i > w.n && same(s)); return { n: later >= 0 ? later : r.steps.findIndex(same) }; }
+    if (question === 'why') try { return get('why', w); } catch { return { title: 'This demo does not know this answer', notes: ['With the tool on your own computer you can ask about every value and every line.'], groups: [], way: [], place: null, done: true, lost: false, asked: 0 }; }
     return get(question, w);
   };
   addEventListener('DOMContentLoaded', () => {

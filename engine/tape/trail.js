@@ -106,22 +106,49 @@ class Trail {
 
   // The function got it as an argument: where was it called?
   argument(c, name, w, out) {
-    const { p, t } = this, raw = p.raw(w.val), site = this.s.get(c.site), params = site.params || [], up = c.via >= 0 ? this.s.get(t.a[c.via]) : null, k = params.findIndex(x => nameOf(x) === name);
+    const { p, t } = this, raw = p.raw(w.val), site = this.s.get(c.site), params = site.params || [], late = c.via < 0 ? this.lazy(c) : null, up = late || (c.via >= 0 ? this.s.get(t.a[c.via]) : null), k = params.findIndex(x => nameOf(x) === name), own = c.own_ || !!late;
     const stop = this.add(out, { kind: 'given', event: w.event, call: c.parent, site: up ? up.id : 0, fn: c.fn, name, val: raw, step: c.by, file: c.by >= 0 ? p.steps[c.by].file : c.file, line: up ? up.line : c.by >= 0 ? p.steps[c.by].line : c.line });
-    if (up && !c.own_ && up.args) { const next = this.calledBack(c, up, site, k, raw, out, stop); if (next !== undefined) return next; }
+    if (up && !own && up.args) { const next = this.calledBack(c, up, site, k, raw, out, stop); if (next !== undefined) return next; }
     if (!up && c.parent < 0 && c.fn === 'main' && k === 0 && site.kind === 'function' && this.d.lang.id === 'java') {       // main(String[] args)
       const x = this.d.objectOf(raw), many = x ? this.d.size(x, w.event) : 0;
       stop.kind = 'setting'; stop.why = many ? `${name} holds the ${many === 1 ? 'word' : `${many} words`} that you typed behind the name of the program` : `${name} is empty, because the program was started without words behind its name`; stop.made = true; return null;
     }
     if (!up && c.parent < 0 && c.first >= 0 && (this.s.get(site.up) || {}).kind !== 'call') Object.assign(stop, { step: c.first, file: c.file, line: c.line });      // nobody of ours called it: the line before has nothing to do with it
-    if (!up || !c.own_) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(a => a[1])].filter(Boolean); return null; }
+    if (!up || !own) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(a => a[1])].filter(Boolean); return null; }
     const from = this.argumentOf(c, up, params, k);
     if (from === 'default' && raw === 'U' && !(site.normal && site.normal[k])) { stop.kind = 'missing'; stop.why = `${c.fn}() is called without ${name} here, so ${name} is undefined`; stop.made = true; return null; }       // JavaScript does not mind
     if (from === 'self') { if (!up.method || this.d.lang.maker.test(c.fn)) { stop.kind = 'new'; stop.made = true; return null; } return this.source(this.s.get(up.of).id, c.at, c.parent, out, {}); }
     if (from === 'default') { stop.kind = 'default'; stop.made = true; stop.file = c.file; stop.line = c.line; return null; }
-    if (!from) { stop.made = true; return null; }
+    if (!from) { const f = this.fromStar(c, up, params, k, raw); if (f) return f; stop.made = true; return null; }
     if (site.ways && site.ways[k]) return this.path(this.valueOf(from, c.at, c.parent), site.ways[k], w.event, raw, null) || (stop.made = true, stop.parts = [from], null);
     return this.source(from, c.at, c.parent, out, stop, true);
+  }
+  /** for x in numbers(3): the generator begins to run when the loop asks for the first thing. The line of the loop has the call */
+  lazy(c) {
+    const st = c.by >= 0 && c.parent >= 0 ? this.s.get(this.p.steps[c.by].site) : null, all = st && c.fn ? this.s.list.filter(q => q && q.kind === 'call' && q.name === c.fn && this.s.inside(q.id, st.id)) : [];
+    return all.length === 1 ? all[0] : null;
+  }
+  /** f(*args, **more): the thing in args or in more that this parameter got */
+  fromStar(c, up, params, k, raw) {
+    const { p, d } = this, site = this.s.get(c.site), list = q => d.objectOf(this.valueOf(q[1], c.at, c.parent) || 'u'), name = nameOf(params[k]);
+    for (const q of up.args.filter(a => a[0] === '**')) { const o = list(q), f = o && d.fields(o, c.at, 400).find(y => d.keyText(this.t.words[y.key], c.at).replace(/^"|"$/g, '') === name); if (f && p.raw(f.val) === raw) return { object: o.id, key: f.key, e: c.at }; }
+    const plain = up.args.filter(a => a[0] === '' || a[0] === '*'), star = plain.findIndex(a => a[0] === '*'), bound = params[0] === 'this' || (!!site.class_ && d.lang.self !== 'this' && this.isBound(c, up, params));
+    if (star < 0 || plain.filter(a => a[0] === '*').length > 1) return null;
+    const o = list(plain[star]), i = (site.places ? site.places[k] : k - (bound ? 1 : 0)) - star, f = o && i >= 0 ? d.field(o, String(i), c.at) : null;
+    return f && p.raw(f.val) === raw ? { object: o.id, key: f.key, e: c.at } : null;
+  }
+  /** def f(first, *rest): rest was made by the call. Which argument is thing number k of it? */
+  restOf(x, k, raw, base, out) {
+    const { p, t } = this, c = p.calls[p.callAt(x.born)] || null, site = c && this.s.get(c.site), a = c && c.args.find(y => p.raw(y.val) === 'o' + x.id), params = (site && site.params) || [], at = a ? params.findIndex(y => /^(\*|\.\.\.)/.test(y) && nameOf(y) === nameOf(a.name)) : -1;
+    if (at < 0) return undefined;
+    const up = c.via >= 0 ? this.s.get(t.a[c.via]) : null, stop = this.add(out, { ...base, kind: 'given', event: c.at, call: c.parent, site: up ? up.id : 0, fn: c.fn, step: c.by, file: c.by >= 0 ? p.steps[c.by].file : c.file, line: up ? up.line : c.by >= 0 ? p.steps[c.by].line : c.line });
+    if (!up || !c.own_ || !up.args) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(y => y[1])].filter(Boolean); return null; }
+    if (/^\*\*/.test(params[at])) { const from = up.args.find(y => y[0] === this.d.keyText(k, c.at).replace(/^"|"$/g, '')); if (from) return this.source(from[1], c.at, c.parent, out, stop, true); return this.fromStar(c, up, params.map((y, i) => (i === at ? this.d.keyText(k, c.at).replace(/^"|"$/g, '') : y)), at, raw) || (stop.made = true, null); }
+    const bound = params[0] === 'this' || (!!site.class_ && this.d.lang.self !== 'this' && this.isBound(c, up, params)), plain = up.args.filter(y => y[0] === '' || y[0] === '*'), i = at - (bound ? 1 : 0) + Number(k), star = plain.findIndex(y => y[0] === '*');
+    if (plain[i] && (star < 0 || star > i)) return this.source(plain[i][1], c.at, c.parent, out, stop, true);
+    if (star >= 0 && plain.length === star + 1) { const o = this.d.objectOf(this.valueOf(plain[star][1], c.at, c.parent) || 'u'), f = o && this.d.field(o, String(i - star), c.at); if (f && p.raw(f.val) === raw) return { object: o.id, key: f.key, e: c.at }; }
+    stop.made = true;
+    return null;
   }
   /** Which argument of the call fills parameter number k? The number of its place, 'self', 'default', or 0 if we do not know. */
   argumentOf(c, up, params, k) {
@@ -168,6 +195,7 @@ class Trail {
     const { p, t } = this, x = p.objects.get(object), w = x && p.fieldAt(x, key, e);
     if (!w || w.val < 0) return null;
     const raw = p.raw(w.val), name = this.nameOf(x, key), base = { event: w.event, name, val: raw };
+    if (x.kind === 'object') this.lastField = { name: t.words[key], since: w.event, until: e };
     if (w.cause === x.born) return this.born(x, key, w, base, out, soft);
     if (w.cause < 0) { this.add(out, { ...base, kind: 'unseen', made: true, lost: true }); return null; }
     if (t.op[w.cause] === OP.W) return this.assigned(this.s.get(t.a[w.cause]), w.cause, p.callAt(w.cause), this.s.text(this.s.get(t.a[w.cause])) || name, raw, out);
@@ -210,6 +238,8 @@ class Trail {
         stop.made = true; return null;
       }
     }
+    const rest = this.restOf(x, this.t.words[key], raw, base, out);
+    if (rest !== undefined) return rest;
     if (!s) { this.add(out, { ...base, kind: 'made', made: true }); return null; }
     const call = b.call, k = this.t.words[key];
     if (s.kind === 'build') {
@@ -402,13 +432,15 @@ class Trail {
         if (s.kind === 'attr' && /^(length|size)$/.test(s.name)) return made('library_gave', { lib: s.name, field: true, parts: [s.of] });
         return made('made', { parts: [s.of, s.key].filter(Boolean) });
       }
-      case 'and': case 'or': { for (let i = s.parts.length - 1; i >= 0; i--) { const q = this.s.get(s.parts[i]), when = q.kind === 'const' ? -1 : p.lastAt(q.id, at, call, [OP.v, OP.a]); if ((q.kind === 'const' && q.value === raw) || (when >= 0 && p.raw(t.val[when]) === raw && p.stepOf[when] >= p.stepOf[at] - 50)) return this.source(q.id, at, call, out, stop, passed); } return made('made', { parts: s.parts }); }
+      case 'and': case 'or': { if (this.plain && /^[TF]$/.test(raw || '')) return made('made', { parts: s.parts });      // yes or no out of two parts: the person looks at both
+        for (let i = s.parts.length - 1; i >= 0; i--) { const q = this.s.get(s.parts[i]), when = q.kind === 'const' ? -1 : p.lastAt(q.id, at, call, [OP.v, OP.a]); if ((q.kind === 'const' && q.value === raw) || (when >= 0 && p.raw(t.val[when]) === raw && p.stepOf[when] >= p.stepOf[at] - 50)) return this.source(q.id, at, call, out, stop, passed); } return made('made', { parts: s.parts }); }
       case 'choice': { if (s.name === 'switch') { const k = this.ofSwitch(s, at < 0 ? e : at + 1, call); return k ? this.source(k, at < 0 ? e : at + 1, call, out, stop, passed) : made('made', { parts: [s.test] }); } const y = p.lastAt(s.test, at + 1, call, [OP.t]); return this.source(s.parts[y >= 0 && t.valueAt(y) === '1' ? 0 : 1], at < 0 ? e : at + 1, call, out, stop, passed); }
       case 'walrus': return this.source(s.parts[0], e, call, out, stop, passed);
       case 'call': {
         const later = raw && this.d.objectOf(raw);
         if (later && later.type === 'Promise') return made('setting', { why: `${s.name}() gives only a promise here. The value comes later, and only "await" or .then() gets it` });
-        const c = p.lastAt(site, e, call, [OP.c]), ids = c >= 0 ? p.vias.get(c) : undefined, id = ids && ids[0], own = c >= 0 && t.keyAt(c) === '1', y = id === undefined ? null : p.calls[id];
+        const c = p.lastAt(site, e, call, [OP.c]), ids = c >= 0 ? p.vias.get(c) : undefined, own = c >= 0 && t.keyAt(c) === '1', id = ids && ids[own ? ids.length - 1 : 0],      // f(a.size): the property size ran first, f after it
+          y = id === undefined ? null : p.calls[id];
         const get = at >= 0 && !y && this.d.lang.getter ? this.d.lang.getter(this, s, raw, at, call) : null;
         if (get && get.through) return this.source(get.through, at, call, out, stop, passed);
         if (get && get.site) { const q = this.s.get(get.site), next = this.add(out, { kind: 'chosen', lib: q.name, event: at, call, site: q.id, name: '', val: this.valueOf(q.id, at, call) }); if (stop) stop.made = false; return this.source(q.id, at, call, out, next); }

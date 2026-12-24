@@ -206,3 +206,124 @@ test('C has no such questions yet, and says nothing wrong', async () => {
   const v = viewOf(openRun((await tryC('#include <stdio.h>\nint main(void) { printf("%d\\n", 3); return 0; }\n')).folder));
   assert.ok(!v.ask('start').why); assert.throws(() => v.ask('why', {}), /unknown question/);
 });
+
+const MORE = `class Rule:
+    def __init__(self, low, high):
+        self.low = low
+        self.high = high
+
+    @property
+    def size(self):
+        return self.high - self.low
+
+    def __contains__(self, n):
+        return n >= self.low and n <= self.high + 1
+
+
+def log(f):
+    def inner(*args, **more):
+        return f(*args, **more)
+    return inner
+
+
+@log
+def join(parts, sep="-"):
+    return sep.join(map(str, parts))
+
+
+def groups(items, n):
+    out = []
+    for x in items:
+        if len(out) == n + 1:
+            yield out
+            out = []
+        out.append(x)
+    if out:
+        yield out
+
+
+def wide(rule, size):
+    return size > 3
+
+
+rule = Rule(3, 6)
+print("good", [n for n in range(1, 10) if n in rule])
+for g in groups("abcde", 2):
+    print(join(g, sep="/"))
+print("all small:", all(n < 4 for n in [1, 2, 4]))
+print("strong" if wide(rule, rule.size) else "weak")
+for n in [5, 6]:
+    if n > 6:
+        print("big", n)
+print("end")
+`;
+const at = text => MORE.split('\n').findIndex(l => l.includes(text)) + 1;      // the line with this text
+test('Python: a list with if, an own "in", all(), a value through *args, a property beside the call', { skip: skip('python') }, async () => {
+  const v = await run('main.py', MORE);
+  // 7 is in the list, because "n in rule" said yes, because of "self.high + 1"
+  let q = click(v, { text: '7]' }, /^\[n for/, /\| 7 \|/); assert.equal(line(q), at('"good"')); assert.match(q.groups.map(g => g.title).join(), /It is in the list because this check said yes/);
+  q = click(v, { text: '7]' }, /^\[n for/, /\| 7 \|/, /^n in rule .*7 in rule/, /^n in rule \| True/, RIGHT); assert.equal(q.done, true); assert.equal(line(q), at('return n >='));
+  const left = click(v, { text: '7]' }, /^\[n for/).groups.find(g => /left out/.test(g.title)); assert.deepEqual(left.list.map(x => x.text), ['1 in rule', '2 in rule', '8 in rule', '9 in rule']);
+  // "a/b/c" went through *args. The list came out of groups(), where the check in line 28 is wrong
+  q = click(v, { text: 'a/b/c' }, /^parts/); assert.match(q.title, /\["a", "b", "c"\]/);
+  assert.equal(line(click(v, { text: 'a/b/c' }, /^parts/, /^This line should not run/)), at('if len(out) =='));
+  // all(): what was it for every thing?
+  const each = click(v, { text: 'False' }).groups[0].list; assert.deepEqual(each.map(x => [x.text, x.value]), [['n < 4   (n = 1)', 'True'], ['n < 4   (n = 2)', 'True'], ['n < 4   (n = 4)', 'False']]);
+  // rule.size is a property and runs first. The answer comes from wide()
+  q = click(v, { text: 'weak' }, /^wide\(/); assert.equal(line(q), at('return size > 3'));
+});
+test('something is missing in the output: the checks between the piece before and this one', { skip: skip('python') }, async () => {
+  const v = await run('main.py', MORE);
+  let q = click(v, { text: 'end' }, /something is missing before it/); assert.match(q.title, new RegExp(`What is missing before line ${at('"end"')}\\?`)); assert.equal(line(q), at('"strong"'));
+  assert.deepEqual(q.groups[0].list.map(x => `${x.text} ${x.value}`), ['n > 6   (6 > 6) no', 'for n in [5, 6]: 2 rounds']);
+  q = click(v, { text: 'end' }, /something is missing before it/, /^n > 6/, RIGHT); assert.equal(q.done, true); assert.equal(line(q), at('if n > 6'));
+  q = v.ask('why', { end: true, answers: [] }); assert.equal(q.done, true); assert.match(q.title, /belongs between these lines/); assert.equal(line(q), at('"end"'));
+});
+test('JavaScript and Java: a missing piece, an empty text, a setter that nobody called', { skip: skip('javascript', 'java') }, async () => {
+  const js = await run('main.js', `const rows = ['tea', 'cup'];
+let out = '';
+for (const r of rows) {
+  out += r;
+  if (r.length > 3) out += '!';
+  out += ';';
+}
+console.log(out);
+`);
+  let q = click(js, { text: ';' }, /something is missing before it/); assert.match(q.groups[0].list[0].text, /r\.length > 3/); assert.equal(line(click(js, { text: ';' }, /something is missing before it/, /r\.length > 3/, RIGHT)), 5);
+  const java = await run('Main.java', `import java.util.*;
+
+public class Main {
+  static class Node {
+    private String note;
+    private final int size;
+    Node(int size) { this.size = size; }
+    void setNote(String note) { this.note = note; }
+    String getNote() { return note; }
+  }
+
+  static void mark(Node n) {
+    if (n.size > 3) {
+      n.setNote("big");
+    }
+  }
+
+  public static void main(String[] args) {
+    Node n = new Node(3);
+    mark(n);
+    StringBuilder text = new StringBuilder();
+    text.append("node ");
+    for (int i = 1; i < n.size - 1; i++) {
+      text.append("[]");
+    }
+    if (n.getNote() != null) {
+      text.append(n.getNote());
+    }
+    text.append(" end");
+    System.out.println(text);
+  }
+}
+`);
+  q = click(java, { text: 'end' }, /something is missing before it/); assert.match(q.title, /before line 29/); assert.equal(line(q), 24);
+  q = click(java, { text: 'end' }, /something is missing before it/, /getNote\(\) != null/, /^n\.getNote\(\)/); assert.match(JSON.stringify(q.groups), /n\.size > 3/);
+  assert.equal(line(click(java, { text: 'end' }, /something is missing before it/, /getNote\(\) != null/, /^n\.getNote\(\)/, /n\.size > 3/, RIGHT)), 13);
+});
