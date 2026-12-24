@@ -55,7 +55,7 @@ function printCard(card, { cwd, journey, output, brief }) {
   if (card.left) out.push(c.dim(`  Note  the program is over, but it started ${card.left.length === 1 ? 'a process that still runs' : 'processes that still run'} (${card.left.length === 1 ? 'number' : 'numbers'} ${card.left.join(', ')})`));
   if (card.leaks) out.push(c.dim(`  Note  ${number(card.leaks.bytes)} bytes in ${card.leaks.blocks} ${card.leaks.blocks === 1 ? 'block were' : 'blocks were'} never given back${card.leaks.places.length ? ', for example from ' + at(card.leaks.places[0]) : ''}`));
   if (journey && journey.rec.lost) out.push(c.dim(`  Note  this was a long run. Only the last ${number(journey.steps.length)} steps were kept.`));
-  if (card.status !== 'build_failed') out.push('', c.dim('  cj open   shows every step in the browser'), ...(card.language && /^(wrong_output|test_failed|crash|stopped_itself)$/.test(card.status) ? [c.dim('  cj why    not the right line? Then we find it together, question by question')] : []));
+  if (card.status !== 'build_failed') out.push('', c.dim('  cj open   shows every step in the browser'), ...(card.before ? [c.dim(`  Did it work in ${card.before.words}? Then this shows the first line that does something else:`), `  ${clean(card.before.command)}`] : []), ...(card.language && /^(wrong_output|test_failed|crash|stopped_itself)$/.test(card.status) ? [c.dim('  cj why    not the right line? Then we find it together, question by question')] : []));
   out.push('');
   console.log(out.join('\n').replace(/[ \t]+$/gm, ''));
 }

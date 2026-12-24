@@ -60,6 +60,7 @@ class Part {
     if (m.shown !== undefined) { journey.seen[this.name] = m.shown; return; }
     if (m.asked) { journey.seen.why = m.asked; return; }
     if (m.other) return journey.open(journey.now.root, m.other.run, m.other.step);
+    if (m.compare) return journey.compareBefore();
     if (m.moved) return journey.moved(m.moved, this);
     if (!m.id) return;
     try { this.send({ id: m.id, answer: m.question === 'runs' ? [] : await journey.ask(m.question, m.with, m.run) }); } catch (e) { this.send({ id: m.id, error: e.message }); }
@@ -222,6 +223,8 @@ class Journey {
     }
     return this.startCompare(o);
   }
+  /** The button in the card: did it work in the last commit? */
+  compareBefore() { const b = this.info && this.info.card.before; if (b) return this.startCompare({ mode: 'before', before: b.name, targets: b.targets, args: b.args, cwd: b.cwd, input: (this.context.workspaceState.get('last') || {}).input }); }
   startCompare(o) { return this.work(`Compare: ${[...o.targets, ...o.args].join(' ')}`, () => this.engine.ask('compare', { ...o, seconds: this.seconds() })); }
   seconds() { return vscode.workspace.getConfiguration('codeJourney').get('seconds'); }
 

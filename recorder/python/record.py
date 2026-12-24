@@ -834,7 +834,7 @@ class Out(io.TextIOWrapper):                                  # what the program
     mark = 'P'
 
     def write(self, s):
-        if isinstance(s, str) and s:
+        if isinstance(s, str) and s and not (foreign and cur is top):       # pytest prints between the tests. That is not the work of our last line
             if ident() != last_thread:
                 switch()
             for i in range(0, min(len(s), 20000), 2000):
@@ -1693,7 +1693,7 @@ def keep_it(kept, found):
     not_program = 0
 
 
-me, cache, not_program, only = None, '', 0, ''
+me, cache, not_program, only, foreign = None, '', 0, '', False
 
 
 def decode(data):
@@ -1804,15 +1804,22 @@ def start_pytest(words):
         def pytest_collection_modifyitems(self, session, config, items):
             items[:] = [x for x in items if x.nodeid == only]
 
-        if int(pytest.__version__.split('.')[0]) >= 7:
+        if int(pytest_version()) >= 7:
             def pytest_ignore_collect(self, collection_path, config):
                 if collection_path.suffix == '.py' and collection_path.name not in ('conftest.py', '__init__.py') and collection_path != config.rootpath / only.split('::')[0]:
                     return True
     sys.exit(int(pytest.main(for_pytest(words, '--assert=plain', '--maxfail=1'), plugins=[Red()] + [Only()] * bool(only))))
 
 
+def pytest_version():
+    import pytest
+    return pytest.__version__.split('.')[0]
+
+
 def for_pytest(words, *more):
     words = ['-p', 'no:cacheprovider', *more] + words
+    if more and int(pytest_version()) >= 6 and not any(w == '-s' or w.startswith('--capture') for w in words):
+        words.insert(0, '--capture=tee-sys')                  # what a test prints is noted too
     for module, option in (('xdist', '-n0'), ('pytest_cov', '--no-cov')):      # other processes have no diary
         if importlib.util.find_spec(module) is not None:
             words.append(option)
@@ -1934,7 +1941,7 @@ def clean(tb):                                                # nobody wants to 
 
 
 def start():
-    global diary, out, root, cache, only, FEW
+    global diary, out, root, cache, only, foreign, FEW
     folder, root, target = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
     diary = Diary(folder)
     out = diary.out
@@ -2057,7 +2064,7 @@ def watch(folder):
     def seen_(what, args):
         if done or not_program == ident() or not (what in CHANGES or (what == 'open' and (isinstance(args[1], str) and any(c in args[1] for c in 'wax+') or args[1] is None and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR)))):
             return
-        if what == 'open' and (str(args[0]).startswith(folder) or args[0] in ('/dev/null', os.devnull)):
+        if what in ('open', 'os.rename') and (str(args[0]).startswith(folder) or args[0] in ('/dev/null', os.devnull)):      # our own diary
             return
         done.append(1)
         try:

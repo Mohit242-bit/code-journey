@@ -96,7 +96,7 @@ class Recording {
 
 // Looks into a recording while the program is still running.
 function quickLook(file) {
-  try { const fd = fs.openSync(file, 'r'), b = Buffer.alloc(56); fs.readSync(fd, b, 0, 56, 0); fs.closeSync(fd); return { events: Number(b.readBigUInt64LE(16)), touched: b.readBigUInt64LE(40) !== 0n }; } catch { return { events: 0, touched: false }; }
+  try { const fd = fs.openSync(file, 'r'), b = Buffer.alloc(56); fs.readSync(fd, b, 0, 56, 0); fs.closeSync(fd); return { events: Number(b.readBigUInt64LE(16)), touched: b.readBigUInt64LE(40) !== 0n, asked: b.readBigUInt64LE(48) !== 0n }; } catch { return { events: 0, touched: false, asked: false }; }
 }
 
 module.exports = { Recording, KIND, quickLook };

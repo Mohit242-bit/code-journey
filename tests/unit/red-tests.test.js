@@ -9,6 +9,7 @@ const { write } = require('../helpers/try');
 const { follow } = require('../../engine/session');
 const { detect } = require('../../engine/build');
 const { compare } = require('../../engine/compare');
+const { OP } = require('../../engine/tape/read');
 const { LANGUAGES, targetOf } = require('../../engine/tape/languages');
 
 const python = LANGUAGES.python.find('/'), node = LANGUAGES.javascript.find('/'), types = LANGUAGES.javascript.find('/', 'a.ts');
@@ -153,10 +154,18 @@ test('many tests: only the red one is recorded. A test that is red only sometime
   assert.equal(b.card.status, 'ok'); assert.equal(b.card.tests.alone, 'changes'); assert.match(b.card.says.join(' '), /red at normal speed, but green when I recorded it/);
   assert.equal(c.card.status, 'too_slow'); assert.match(c.card.why, /^all 4 tests are green/);
 });
+test('what pytest prints is not the work of a line, but what the test prints is', { skip: !pytest && 'no pytest here' }, async () => {
+  const r = await run({ 'pyproject.toml': '', 'test_say.py': 'def test_say(capsys):\n    print("one")\n    assert capsys.readouterr().out == "one\\n"\n\n\ndef test_two():\n    print("two", 2)\n    assert 1 == 2\n' }, 'pytest');
+  const all = [...r.journey.tape.op].map((o, e) => (o === OP.P ? r.journey.tape.valueAt(e) : null)).filter(Boolean).join('');
+  assert.match(all, /two.*2/); assert.doesNotMatch(all, /FAILURES|=====/); assert.equal(r.card.test, 'test_two');
+});
 test('Compare with an older version: only the red test, on both sides', { skip: !pytest && 'no pytest here' }, async () => {
   const cwd = write({ 'pyproject.toml': '', 'box.py': BOX, 'test_box.py': 'import box\n\n\ndef test_food():\n    assert box.tax(200, "food") == 10\n\n\ndef test_tax():\n    assert box.tax(200) == 40\n' }), git = (...a) => spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...a], { cwd });
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'one'); fs.writeFileSync(path.join(cwd, 'box.py'), BOX.replace('// 100', '// 101'));
+  const { card } = await follow({ targets: ['-m', 'pytest'], args: [], cwd, input: '' });
+  assert.deepEqual([card.before.name, card.before.command], ['HEAD', 'cj compare -m pytest'], 'the card says how to compare');
   const { result: r } = await compare({ mode: 'before', targets: ['-m', 'pytest'], cwd });
+  assert.equal(r.output.same, true); assert.equal(r.touched, false);
   assert.equal(r.list[r.first].at.file, 'box.py'); assert.equal(r.list[r.first].at.line, 9); assert.equal(r.list[r.first].changed, true); assert.ok(r.steps.every(n => n < 20), String(r.steps));
   fs.appendFileSync(path.join(cwd, 'test_box.py'), '\n\ndef test_new():\n    assert box.tax(1000) == 200\n'); fs.writeFileSync(path.join(cwd, 'box.py'), BOX.replace('// 100', '// 100 if price < 500 else 0'));
   await assert.rejects(compare({ mode: 'before', targets: ['-m', 'pytest'], cwd }), /test_new is red now, but the older version .* does not have this test/);

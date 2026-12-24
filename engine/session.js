@@ -72,7 +72,8 @@ async function work(o, made) {
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null;
   const slow = setTimeout(() => {
-    if (o.deep === false || o.terminal || o.stream || quickLook(path.join(folder, 'run.rec')).touched) return;
+    const now = quickLook(path.join(folder, 'run.rec'));
+    if (o.deep === false || now.touched || ((o.terminal || o.stream) && now.asked)) return;       // a person typed something: we cannot do that a second time
     normal = build(project, { ...how, checks: 'none' }).then(p => run({ ...options, input: o.input === undefined ? '' : o.input, program: p, folder: path.join(folder, 'plain'), seconds: options.seconds - 1.5 })).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
   }, 1000);
   const result = await run({ ...options, program: about.program, folder, terminal: o.terminal, stream: o.stream, events: o.events, first: o.first, onOutput: o.onOutput, onStart: o.onStart });
@@ -107,7 +108,7 @@ async function work(o, made) {
       else if (card.status === 'used_before_set') card.sure = false;
     } else if (card.status === 'used_before_set') card.sure = false;
   } else if (second) await second;
-  const plain = await normal;
+  const plain = (o.terminal || o.stream) && journey.rec.asked ? null : await normal;
   if (card.status === 'never_ends' && o.deep !== false && !plain) unsure(card, options.seconds, result, journey.rec.touched);
   if (card.status === 'never_ends' && plain && !plain.timedOut && !plain.waiting) {
     card.status = 'too_slow'; card.bad = []; card.chain = [];
@@ -119,6 +120,7 @@ async function work(o, made) {
   card.help = explain(card, project.root);
   if (warned) card.warnings = useful(await warned, card, journey);
   card.engine = `clang ${findClang().version}, full recording`;
+  offer(card, project, about, o);
   save(folder, about, card, journey);
   forgetOld(home);
   return { card, folder, project, about, result, journey };
@@ -130,17 +132,23 @@ async function tape(o, project, cwd, made) {
   const old = o.version ? o.version(project) : null;            // an older version: the same program, from our copy in .journey/before
   if (old) project = moved(project, old);
   const home = ownFolder(old ? project.home : project.root), folder = made.folder = newFolder(home), args = o.args && o.args.length ? o.args : project.args || [];
-  const about = { version: 1, name: project.shown, args, cwd: project.cwd || cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), hide: project.settings && project.settings.hide, expected: o.expected, code: old ? old.name : undefined };
+  const about = { version: 1, name: project.shown, tests: project.tests || undefined, args, cwd: project.cwd || cwd, root: project.root, kind: project.kind, targets: o.targets, date: new Date().toISOString(), hide: project.settings && project.settings.hide, expected: o.expected, code: old ? old.name : undefined };
   const r = await followTape(o, project, about, folder);
   if (!r.card) throw new BuildError(`The program could not start.`, r.result.stderr);
   if (r.output) fs.writeFileSync(path.join(folder, 'build.txt'), r.output, { mode: 0o600 });
   const file = r.card.stopped && r.card.stopped.file;
+  if (r.journey) offer(r.card, project, about, o);
   write(folder, about, r.card, r.journey ? textsOf(r.journey) : file ? { [file]: source.lines(file).join('\n') } : {});
   forgetOld(home);
   return { ...r, folder, project, about };
 }
 
 /** The same project in the folder of an older version. It keeps its own Python, Node.js or Java. */
+// A program with a problem, in git: did it work in an older version? Then Compare shows the first difference
+function offer(card, project, about, o) {
+  if (card.status === 'ok' || o.deep === false || o.version) return;
+  try { card.before = require('./git').compareWith(project.root, { ...about, cwd: o.cwd || process.cwd() }) || undefined; } catch { /* no git here */ }
+}
 function moved(project, old) {
   const { older } = LANGUAGES[project.language], to = f => (path.isAbsolute(f) && inside(old.top, f) ? path.join(old.source, path.relative(old.top, f)) : f), files = project.files.map(to);
   if (files.some(f => !fs.existsSync(f))) throw new BuildError(`The older version has no file ${path.relative(project.root, project.files.find(f => !fs.existsSync(to(f))))}.`);

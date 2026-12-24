@@ -44,9 +44,9 @@ async function followTape(o, project, about, folder) {
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null, tests = null;
   if (project.tests && lang.look && (o.only || o.deep !== false)) { tests = o.only ? { red: [o.only] } : await redTests(project, args, { ...common, seconds, onStart: o.onStart, folder, state }); if (tests.red.length && !tests.broken) fs.writeFileSync(path.join(folder, 'run.only'), tests.red[0], { mode: 0o600 }); }
-  const touched = () => fs.existsSync(path.join(folder, 'run.touched'));
+  const touched = () => fs.existsSync(path.join(folder, 'run.touched')), typed = () => !!(o.terminal || o.stream) && fs.existsSync(path.join(folder, 'run.reads'));       // a person typed something: we cannot do that a second time
   const slow = setTimeout(() => {
-    if (o.deep === false || o.terminal || o.stream || tests || touched()) return;
+    if (o.deep === false || typed() || tests || touched()) return;
     const plain = lang.normal(project, args, folder);
     normal = run({ ...common, env: { ...plain.env }, input: o.input === undefined ? '' : o.input, program: plain.program, args: plain.args, folder: path.join(folder, 'plain'), seconds: seconds - 1.5 }).catch(() => null).finally(() => fs.rmSync(path.join(folder, 'plain'), { recursive: true, force: true }));
   }, 1000);
@@ -74,7 +74,7 @@ async function followTape(o, project, about, folder) {
   }
   let card = cardOf(play, { ...result, expected: o.expected });
   if (play.rec.short) card = { ...card, stopped: null, born: null, bad: [], chain: [], more: [] };
-  const plain = tests && tests.over && !tests.red.length ? tests : await normal, long = card.status === 'never_ends';
+  const plain = tests && tests.over && !tests.red.length ? tests : typed() ? null : await normal, long = card.status === 'never_ends';
   if (tests && !o.only) { card.tests = { green: tests.green, red: tests.red, alone: tests.alone || '', all: !!tests.over }; aboutTests(card); }
   if (long && o.deep !== false && !plain) unsure(card, seconds, result, touched());
   if (long && plain && !plain.timedOut && !plain.waiting) {

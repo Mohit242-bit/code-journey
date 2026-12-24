@@ -162,7 +162,7 @@ function outputs(a, b) {
   return { same: false, line: n + 1, a: a && n < x.length ? x[n].slice(0, 200) : null, b: b && n < y.length ? y[n].slice(0, 200) : null };
 }
 
-const touched = r => !!r.journey.rec.touched || (!!r.folder && fs.existsSync(path.join(r.folder, 'run.touched')));
+const touched = r => !r.about.tests && (!!r.journey.rec.touched || (!!r.folder && fs.existsSync(path.join(r.folder, 'run.touched'))));       // tests are made to run again and again
 /** C and C++ show memory, the other languages write a diary. Both have a walk() and a describe() */
 const wayOf = run => (run.about.language ? require('./tape/compare') : { walk, describe });
 
@@ -176,7 +176,7 @@ function compareRuns(a, b, { labels, mode, again = null }) {
     const isEmpty = d => d.kind === 'value' && d.a.value !== d.b.value && [d.a.value, d.b.value].some(v => /^(NULL|None|null|undefined)$/.test(v));
     first = Math.max(0, list.findIndex(d => d.kind !== 'value' || isEmpty(d)));
   }
-  return { version: 1, mode, labels, first, list, output: outputs(a.stdout, b.stdout), short: w.short, noise: ignore.size, steps: [a.journey.steps.length, b.journey.steps.length], touched: touched(a) || touched(b) };
+  return { version: 1, mode, labels, first, list, output: a.about.tests ? { same: true } : outputs(a.stdout, b.stdout), short: w.short, noise: ignore.size, steps: [a.journey.steps.length, b.journey.steps.length], touched: touched(a) || touched(b) };
 }
 
 // ---------------------------------------------------------------- the three ways to compare

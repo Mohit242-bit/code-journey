@@ -18,6 +18,19 @@ function findVersion(root, name) {
   return { top, id, title: git(root, 'log', '-1', '--format=%s', id).stdout.toString().trim() };
 }
 
+/** The version that could have worked: the last commit, if something was changed since then, or else the commit before it. null: there is none */
+function versionBefore(root) {
+  const has = name => !git(root, 'rev-parse', '--verify', '--quiet', name + '^{commit}').status;
+  if (!has('HEAD')) return null;
+  if (git(root, 'diff', '--no-ext-diff', '--quiet', 'HEAD', '--', '.').status === 1) return { name: 'HEAD', words: 'your last commit' };
+  return has('HEAD~1') ? { name: 'HEAD~1', words: 'the commit before the last one' } : null;
+}
+/** For the card of a program with a problem: how to compare it with this version */
+function compareWith(root, about) {
+  const v = versionBefore(root), word = w => (/^[\w./=:+@%,-]+$/.test(w) ? w : `'${String(w).replace(/'/g, "'\\''")}'`), { targets, args, cwd } = about;
+  return v && targets && targets.length ? { ...v, targets, args, cwd, command: ['cj compare', ...(v.name === 'HEAD' ? [] : ['--before', v.name]), ...targets.map(word), ...(args.length && !/^-m$/.test(targets[0]) && targets.length > 1 ? ['--'] : []), ...args.map(word)].join(' ') } : null;
+}
+
 const PACKAGES = ['.journey', 'node_modules', '.git', '__pycache__', '.venv', '.tox', '.mypy_cache', '.pytest_cache', '.gradle'];      // nothing of these is copied
 
 /** The packages of other people stay where they are: the older version gets links to them. A package that is a part of this project (npm workspaces) must be the older one too. */
@@ -61,4 +74,4 @@ async function takeOut(root, version) {
   return to;
 }
 
-module.exports = { findVersion, takeOut };
+module.exports = { findVersion, takeOut, compareWith };

@@ -255,6 +255,11 @@
     thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : NOTHING, kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
     rounds: from => { S.roundsFrom = from; drawLoop(); },
     whole: near => pop(drawWay(S.info, act), near),
+    before: near => {
+      const { before } = S.info.card, line = h('code', { class: 'mono' }, before.command), copy = h('button', { class: 'go', on: { click: () => navigator.clipboard.writeText(before.command).then(() => { copy.textContent = 'Copied'; }, () => {}) } }, 'Copy');
+      if (code) return code.postMessage({ compare: true });
+      pop([h('h3', {}, `Did it work in ${before.words}?`), h('p', {}, 'Then I can run both versions and show the first line that does something else. For a wrong result this is the fastest way. This page starts no programs, so type this in the terminal:'), h('p', { class: 'command' }, line, copy), h('p', { class: 'dim' }, 'Your files and your git stay as they are: the older version is copied into .journey/before.')], near);
+    },
     differences: near => pop(drawDifferences(S.info, act), near),
     side: (c, k, x) => { const n = x ? x.step : -1; if (k === c.side) return n >= 0 ? step(n) : undefined; if (code) return code.postMessage({ other: { run: c.runs[k], step: n } }); return openRun(c.runs[k], n); },
   };
