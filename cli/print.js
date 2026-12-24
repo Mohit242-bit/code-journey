@@ -8,7 +8,7 @@ const c = { bold: paint(1), dim: paint(2), red: paint(31), green: paint(32), yel
 
 const TITLES = {
   crash: 'CRASH', stopped_itself: 'STOPPED ITSELF', wrong_output: 'WRONG RESULT', never_ends: 'NEVER ENDS', too_slow: 'TOO SLOW', waits_for_input: 'WAITS FOR INPUT',
-  used_before_set: 'USED BEFORE IT WAS SET', not_there: 'NOT THERE', too_big: 'NUMBER OUT OF RANGE', still_waits: 'STILL WAITING', too_much_memory: 'TOO MUCH MEMORY', build_failed: 'BUILD FAILED', ok: 'NO ERROR',
+  test_failed: 'A TEST FAILED', used_before_set: 'USED BEFORE IT WAS SET', not_there: 'NOT THERE', too_big: 'NUMBER OUT OF RANGE', still_waits: 'STILL WAITING', too_much_memory: 'TOO MUCH MEMORY', build_failed: 'BUILD FAILED', ok: 'NO ERROR',
 };
 
 // Texts from the program can hold control characters. Never let them reach the terminal.

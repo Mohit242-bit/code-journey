@@ -38,26 +38,37 @@ const LANGUAGES = {
       return null;
     },
     /** python3 -m shop: the folder in which the user is comes first */
-    project(file, root, targets, cwd) { return targets[0] === '-m' ? { root: cwd, target: ['-m', targets[1]], shown: '-m ' + targets[1] } : {}; },
-    fileOf(targets, cwd) { if (targets[0] !== '-m') return null; const f = path.join(cwd, ...String(targets[1] || '').split('.')); return [path.join(f, '__main__.py'), f + '.py'].find(exists) || f + '.py'; },
+    project(file, root, targets, cwd, tool) {
+      if (targets[0] === '-m') return { root: this.test(targets[1]) ? root : cwd, target: ['-m', targets[1]], shown: '-m ' + targets[1], tests: this.test(targets[1]) };
+      // A file with tests only has functions. pytest or unittest must call them
+      if (!/^test_.*\.py$|_test\.py$/.test(path.basename(file))) return {};
+      const text = fs.readFileSync(file, 'utf8'), name = path.relative(root, file);
+      if (/^if\s+__name__\s*==/m.test(text) && !/^if\s+__name__\s*==.*:\s*(#.*)?\n?\s*(unittest|pytest)\.main\(.*\)\s*$/m.test(text) || !/^\s*(async\s+)?def\s+test|^class\s+\w*Test/m.test(text)) return {};
+      const kit = spawnSync(tool.program, ['-c', 'import importlib.util as u, sys; sys.exit(u.find_spec("pytest") is None)'], { timeout: 5000 }).status === 0 ? 'pytest' : /\bunittest\b/.test(text) ? 'unittest' : null;
+      return kit ? { target: ['-m', kit, name], shown: `-m ${kit} ${name}`, tests: true, cwd: root } : {};
+    },
+    test: name => /^(pytest|unittest)$/.test(name),
+    fileOf(targets, cwd) { if (targets[0] !== '-m') return null; if (this.test(targets[1])) return cwd; const f = path.join(cwd, ...String(targets[1] || '').split('.')); return [path.join(f, '__main__.py'), f + '.py'].find(exists) || f + '.py'; },
     tiny: ['try.py', 'total = 0\nfor i in [1, 2, 3]:\n    total += i\nprint(total)\n'],
     missing: 'I need Python 3.8 or newer, and I did not find it. On Ubuntu: sudo apt install python3',
     start(project, folder, args) { return { program: project.tool.program, args: [path.join(RECORDER, 'python/record.py'), folder, project.root, ...project.target, ...args] }; },
     normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
   },
   javascript: {
-    id: 'javascript', name: 'JavaScript', files: /\.[cm]?js$/, starters: /^node(js)?$/,
+    id: 'javascript', name: 'JavaScript', files: /\.[cm]?[jt]s$/, starters: /^node(js)?$/,
     get words() { return require('./javascript').javascript; },
     signs: ['package.json', '.git'],
     /** The Node.js of the terminal comes first. VS Code does not always know it, so we also look where nvm puts it */
-    find() {
-      const nvm = path.join(process.env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions/node'), others = exists(nvm) ? fs.readdirSync(nvm).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(v => path.join(nvm, v, 'bin/node')) : [];
+    find(root, file) {
+      const stores = [[path.join(process.env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions/node'), 'bin/node'], [path.join(process.env.FNM_DIR || path.join(os.homedir(), '.local/share/fnm'), 'node-versions'), 'installation/bin/node'], [path.join(os.homedir(), '.volta/tools/image/node'), 'bin/node']];
+      const others = stores.flatMap(([d, rest]) => (exists(d) ? fs.readdirSync(d).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(v => path.join(d, v, rest)) : []));
       const own = [process.env.CJ_NODE, onPath('node'), onPath('nodejs'), !process.versions.electron && process.execPath, ...others].filter(p => p && exists(p));
-      for (const p of own) { const v = versionOf(p, /^v(\d+\.\d+\.\d+)/m); if (v && Number(v.split('.')[0]) >= 18) return { program: p, version: v }; }
+      for (const p of own) { const v = versionOf(p, /^v(\d+\.\d+\.\d+)/m); if (v && fits(v, /\.[cm]?ts$/.test(file || ''))) return { program: p, version: v }; }
       return null;
     },
     tiny: ['try.js', 'let total = 0;\nfor (const i of [1, 2, 3]) {\n  total += i;\n}\nconsole.log(total);\n'],
     missing: 'I need Node.js 18 or newer, and I did not find it. You get it from nodejs.org',
+    missingFor: file => (/\.[cm]?ts$/.test(file) ? 'For TypeScript I need Node.js 22.18 or newer (it can take the types out by itself), and I did not find it. You get it from nodejs.org' : null),
     start(project, folder, args) { return { program: project.tool.program, args: ['--expose-internals', '--no-memory-reducer', ...bigStack(), path.join(RECORDER, 'javascript/record.js'), folder, project.root, ...project.target, ...args] }; },
     normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
   },
@@ -79,6 +90,9 @@ const LANGUAGES = {
     normal(project, args) { return { program: project.tool.program, args: ['-cp', [path.join(project.made.folder, 'normal'), ...project.classPath].join(':'), project.made.main, ...args] }; },
   },
 };
+
+/** TypeScript: since these versions Node.js can start .ts files by itself */
+const fits = (version, types) => { const [a, b] = version.split('.').map(Number); return types ? a >= 24 || (a === 23 && b >= 6) || (a === 22 && b >= 18) : a >= 18; };
 
 /** A recorded call needs more room than a normal one. So functions that call themselves often get more, if the computer gives it to us */
 function bigStack() {

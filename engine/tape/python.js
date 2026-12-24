@@ -121,7 +121,12 @@ python.failure = (m, now) => {
       if (a) { m.show(a, now); m.follow(a, now); }
       return;
     }
-    case 'ModuleNotFoundError': say(`the module ${x.name || (/'(.+?)'/.exec(x.text) || [])[1] || ''} is not there: it is not installed for this Python, and the project has no file with this name`); return;
+    case 'ModuleNotFoundError': {
+      const name = x.name || (/'(.+?)'/.exec(x.text) || [])[1] || '';
+      say(x.there ? `Python did not find the module ${name}. The project has ${x.there}, but Python looked in ${x.looked === '.' ? 'the folder of the project' : `the folder ${x.looked}`}` : `the module ${name} is not there: it is not installed for this Python, and the project has no file with this name`);
+      m.here(`this line needs the module ${name}`);
+      return;
+    }
     case 'ImportError': say(x.text); return;
     case 'StopIteration': say('next() was called, but nothing is left'); if (s && s.args && s.args[0]) m.follow(s.args[0][1], now); return;
     case 'KeyboardInterrupt': say('stopped with Ctrl+C'); return;

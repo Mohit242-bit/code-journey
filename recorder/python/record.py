@@ -754,8 +754,28 @@ def message(e):
     return s if len(s) < 500 else s[:500] + '…'
 
 
+def elsewhere(name):
+    """import shop fails, but the project has shop/ or shop.py: Python looked in the wrong folder."""
+    name, todo, n = (name or '').split('.')[0], [root], 0
+    while name and todo and n < 400:
+        here = todo.pop(0)
+        n += 1
+        try:
+            all_ = sorted(os.listdir(here))
+        except OSError:
+            continue
+        for f in (name + '.py', name):
+            if f in all_ and (f != name or os.path.isdir(os.path.join(here, f)) and any(x.endswith('.py') for x in os.listdir(os.path.join(here, f)))):
+                return {'there': os.path.relpath(os.path.join(here, f), root), 'looked': os.path.relpath(sys.path[0] or os.getcwd(), root)}
+        if here.count(os.sep) - root.count(os.sep) < 3:
+            todo += [d for d in (os.path.join(here, x) for x in all_ if x[0] != '.' and x not in ('node_modules', '__pycache__', 'venv', 'env', 'site-packages')) if os.path.isdir(d) and not os.path.exists(os.path.join(d, 'pyvenv.cfg'))]
+    return {}
+
+
 def similar(e, name):                                         # is there a name that looks almost the same? Only for wrong names
     try:
+        if isinstance(e, ModuleNotFoundError):
+            return elsewhere(name)
         if isinstance(e, AttributeError):
             names_ = [n for n in dir(getattr(e, 'obj', None)) if not n.startswith('__')]
         elif isinstance(e, NameError):
@@ -1641,15 +1661,58 @@ def install():
             finally:
                 h_out(c)
 
+    class Unittest(SourceFileLoader):                         # when unittest is loaded, we ask it to tell us about red tests
+        def exec_module(self, module):
+            super().exec_module(module)
+            red_unittest(module.TestResult)
+
     class Finder:
         def find_spec(self, name, path=None, target=None):
             spec = PathFinder.find_spec(name, path, target)
+            if name == 'unittest.result' and spec is not None and type(spec.loader) is SourceFileLoader:
+                spec.loader = Unittest(spec.loader.name, spec.loader.path)
+                return spec
             if spec is not None and type(spec.loader) is SourceFileLoader and is_ours(spec.origin):
                 spec.loader = Loader(spec.loader.name, spec.loader.path)
                 return spec
             return None
 
+    if 'unittest.result' in sys.modules:
+        red_unittest(sys.modules['unittest.result'].TestResult)
     sys.meta_path.insert(0, Finder())
+
+
+# ---------------------------------------------------------------- tests
+
+def red(e, name):
+    """A test failed: a library caught this exception, and the program goes on."""
+    if diary.on and isinstance(e, BaseException):
+        add('Y%d\t%s\n' % (thrown(e), text(name)))
+
+
+def red_unittest(result):
+    for name in ('addError', 'addFailure', 'addSubTest'):
+        def new(self, test, *a, old=getattr(result, name)):
+            old(self, test, *a)
+            if a[-1] is not None:                             # a part of a test (subTest) also comes here when it is fine
+                red(a[-1][1], str(a[0] if len(a) > 1 else test))
+                self.stop()                                   # the first red test is the interesting one
+        setattr(result, name, new)
+
+
+class Red:                                                    # the same for pytest
+    def pytest_exception_interact(self, node, call, report):
+        red(call.excinfo.value, node.nodeid)
+
+
+def start_pytest(words):
+    """Like python3 -m pytest. It may not change the text of the test files (we do that), may not write into the project, and stops after the first red test."""
+    import pytest
+    words = ['--assert=plain', '-p', 'no:cacheprovider', '--maxfail=1'] + words
+    for module, option in (('xdist', '-n0'), ('pytest_cov', '--no-cov')):      # other processes have no diary
+        if importlib.util.find_spec(module) is not None:
+            words.append(option)
+    sys.exit(int(pytest.main(words, plugins=[Red()])))
 
 
 def restart():
@@ -1773,31 +1836,35 @@ def start():
     d.update(__file__=file, __package__=package, __spec__=spec, __builtins__=builtins, __cached__=None)
     with open(file, 'rb') as f:
         data = f.read()
-    code = 0
+    code, foreign = 0, target == '-m' and not is_ours(file)   # python3 -m pytest: the program is a library, and it starts our functions
     try:
-        body, k = change(data, file)
+        body, k = (compile(data, file, 'exec', dont_inherit=True), 0) if foreign else change(data, file)
     except SyntaxError as e:
         with open(os.path.join(folder, 'run.syntax'), 'w', encoding='utf-8') as f:
             f.write(text([e.filename or file, e.lineno or 1, e.msg, e.text or '', type(e).__name__]))
         sys.excepthook(type(e), e, None)
         diary.flush()
         real(1)
-    c = h_in(k, ())
+    c = top if foreign else h_in(k, ())
+    leave = (lambda x: None) if foreign else h_out
     try:
+        if foreign and name == 'pytest.__main__':
+            start_pytest(sys.argv[1:])
         exec(body, d)
         c.done = True
-        h_out(c)
+        leave(c)
         add('.\t0\n')
     except SystemExit as e:
-        thrown(e)
-        h_out(c)
+        if not foreign:
+            thrown(e)
+        leave(c)
         n = e.code
         add('.\t%d\n' % (0 if n is None else n if isinstance(n, int) else 1))
         raise
     except BaseException as e:
         thrown(e)
         add('X%d\n' % errors[-1][0])
-        h_out(c)
+        leave(c)
         x, done = e, set()
         while x is not None and id(x) not in done:
             done.add(id(x))

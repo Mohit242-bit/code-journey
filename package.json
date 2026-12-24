@@ -6,7 +6,7 @@
   "description": "See how your program runs, and where a bad value came from. For C, C++, Python, JavaScript and Java. No AI, nothing leaves your computer.",
   "publisher": "code-journey",
   "license": "MIT",
-  "keywords": ["debugger", "visualizer", "learn", "crash", "time travel", "python", "javascript", "java", "c", "c++"],
+  "keywords": ["debugger", "visualizer", "learn", "crash", "time travel", "python", "javascript", "typescript", "java", "c", "c++", "test"],
   "categories": ["Debuggers", "Visualization", "Education"],
   "bin": { "cj": "cli/cj.js" },
   "engines": { "node": ">=18", "vscode": "^1.106.0" },
@@ -60,9 +60,9 @@
       { "view": "codeJourney.path", "contents": "See every step of your program, and where a bad value came from.\n[Run with Journey](command:codeJourney.run)\n[Choose the program and its words…](command:codeJourney.runWith)\n[Compare two runs…](command:codeJourney.compare)\nNothing leaves your computer." }
     ],
     "menus": {
-      "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" }],
-      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" },
-        { "command": "codeJourney.why", "when": "codeJourney.canWhy && resourceLangId =~ /^(python|javascript|java)$/", "group": "navigation@9" }],
+      "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId =~ /^(c|cpp|python|javascript|typescript|java)$/", "group": "navigation@9" }],
+      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|typescript|java)$/", "group": "navigation@9" },
+        { "command": "codeJourney.why", "when": "codeJourney.canWhy && resourceLangId =~ /^(python|javascript|typescript|java)$/", "group": "navigation@9" }],
       "view/title": [
         { "command": "codeJourney.back", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@1" },
         { "command": "codeJourney.next", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@2" },

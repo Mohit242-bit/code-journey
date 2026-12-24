@@ -18,7 +18,10 @@ const HELP = `
   cj run main.py butter           Python. The same: cj run python3 main.py butter
   cj run python3 -m shop butter   a module of Python
   cj run main.js butter           JavaScript (Node.js). The same: cj run node main.js butter
+  cj run main.ts butter           TypeScript (needs Node.js 22.18 or newer)
   cj run Main.java butter         Java. The same: cj run java Main.java butter
+  cj run test_shop.py             a file with tests: I show the first red test. Also: cj run python3 -m pytest -k total,
+                                  cj run python3 -m unittest tests.test_shop,  cj run node --test shop.test.js
   cj run                          do the last run again
   cj open                         show the last run in the browser, step by step
   cj why                          the last run went wrong: find the line together, question by question

@@ -8,6 +8,7 @@ const { PUTS } = require('./trail');
 const words = require('./words');
 
 const LEAVES = new Set(['const', 'function']);
+const SKIPS = /^(Skipped|SkipTest|_ShouldStop|_UnexpectedSuccess|TestAbortedException|AssumptionViolatedException|TestSkippedError)$/;      // this test did not fail: it did not want to run
 
 class Maker {
   get OP() { return OP; }
@@ -19,9 +20,52 @@ class Maker {
   }
 
   make() {
-    const { card, run, p } = this, good = run.expected === undefined || run.stdout.trim() === run.expected.trim(), x = p.uncaught || this.inThread() || (run.code && this.lang.beforeMain ? this.lang.beforeMain(this) : null);
+    const { card, run, p } = this, good = run.expected === undefined || run.stdout.trim() === run.expected.trim(), red = p.red || (p.uncaught ? null : this.byLibrary()), x = red || p.uncaught || this.inThread() || (run.code && this.lang.beforeMain ? this.lang.beforeMain(this) : null);
     if (run.waiting) { card.status = 'waits_for_input'; card.why = 'the program waits for input'; card.stopped = this.spotOf(p.steps.length - 1); } else if (run.tooMuch) { card.status = 'too_much_memory'; card.why = `the program used more than ${run.tooMuch} MB of memory, so I stopped it`; card.stopped = this.spotOf(p.steps.length - 1); this.endless(true); } else if (run.timedOut) this.endless(); else if (x) this.thrown(x); else if (run.signal) { card.status = 'crash'; card.why = `the program was stopped by the system (signal ${run.signal})`; card.stopped = this.spotOf(p.steps.length - 1); } else if (!good && !(run.code && run.expected.trim().startsWith(run.stdout.trim()))) this.wrong(); else if (run.code) this.exit();
-    return this.finish();
+    if (red && x === red) this.given(red);
+    this.finish();
+    if (red && x === red && !run.timedOut && !run.waiting) { card.test = this.testName(red); card.status = 'test_failed'; if (card.test) card.why = `${card.test}: ${card.why}`; }
+    return card;
+  }
+  /** Tools for tests call our functions, catch the errors, and end the program with an error number. The first error that left our functions like this */
+  byLibrary() {
+    const { p, run } = this;
+    if (!run.code || run.signal || run.timedOut) return null;
+    for (const x of p.throws.values()) {
+      if (x.caught >= 0 || x.call < 0 || SKIPS.test(x.type) || (this.lang.exits(x) && !this.lang.isCheck(x))) continue;
+      let c = p.calls[x.call];
+      while (c && c.end >= 0 && !c.ok && c.parent >= 0 && !p.calls[c.parent].ok && p.calls[c.parent].end >= 0 && p.steps[p.calls[c.parent].last].event < c.end) c = p.calls[c.parent];
+      if (c && c.end >= 0 && !c.ok && c.parent < 0 && c.fn && (this.s.get(c.site) || {}).kind === 'function') return x;
+    }
+    return null;
+  }
+  /** A red test: what the test gives to our code is meant to be like this. So the way may not end there. The last line of the tested code that had the value is more interesting, and most of all a check there that said no */
+  given(x) {
+    const { p, s, stops } = this, own = new Set();
+    for (let c = p.calls[x.call]; c; c = p.calls[c.parent]) own.add(c.file);
+    const k = stops.findIndex(q => q.made), q = stops[k], mine = stops.slice(0, k + 1).filter(q => q.step >= 0 && q.file && !own.has(q.file)), last = mine.findLast(q => q.decides) || mine[mine.length - 1];
+    if (!q || !own.has(q.file) || !last) return;
+    q.made = false; last.made = true;
+    const site = p.steps[last.step].site, n = p.steps[last.step].call, home = s.functionOf(site), leaves = this.s.get(site) && /^return$/i.test((s.statement(site) || {}).name);
+    let best = null;
+    if (leaves && !last.decides) for (const w of s.list) {
+      if (!w || w.kind !== 'line' || !/^(return|raise|throw)$/i.test(w.name) || s.functionOf(w.id) !== home || w.id === site) continue;
+      const branch = s.get(w.up), check = branch && s.get(branch.up);
+      if (!check || check.kind !== 'if' || !check.test || branch.kind !== 'branch' || s.inside(site, branch.id)) continue;
+      const e = p.lastAt(check.id, p.endOf(last.step) + 1, n, [OP.t]);
+      if (e >= 0 && this.t.valueAt(e) === (branch.name === 'yes' ? '0' : '1') && (!best || e > best.e)) best = { e, check, no: branch.name === 'yes' };
+    }
+    if (!best) return;
+    last.made = false;
+    const now = { e: best.e, call: n }, values = this.r.parts({ parts: [best.check.test], event: best.e, call: n }).map(y => `${y.text} = ${this.d.text(y.val, y.event, y.text, 30)}`).slice(0, 2).join(', ');
+    stops.splice(stops.indexOf(last) + 1, 0, { kind: 'setting', made: true, why: `this check said ${best.no ? 'no' : 'yes'}${values ? `, with ${values}` : ''}`, step: p.stepOf[now.e], event: best.e, call: n, file: s.pathOf(best.check), line: best.check.line });
+  }
+  /** "tests/test_cart.py::CartTest::test_total" -> "CartTest.test_total". In JavaScript the name is the text before the function: test('adds two', () => …) */
+  testName(x) {
+    if (x.test) { const m = /^(\w+) \((.*?)\)?$/.exec(x.test); return short(m ? `${/^\w+\.(\w+)/.test(m[2]) ? m[2].split('.').filter(w => w !== m[1]).pop() + '.' : ''}${m[1]}` : x.test.split('::').slice(1).join('.') || x.test, 90); }
+    let c = this.p.calls[x.call]; while (c && c.parent >= 0) c = this.p.calls[c.parent];
+    const f = c && this.s.get(c.site), up = f && this.s.get(f.up), first = up && up.kind === 'call' && up.args[0] ? this.s.get(up.args[0][1]) : null;
+    return first && first.kind === 'const' && first.value[0] === 's' ? short(JSON.parse(first.value.slice(1)), 90) : c && c.fn ? c.fn : '';
   }
   inThread() { for (const x of this.p.throws.values()) if (x.thread) return x; return null; }
   spotOf(n, line) { const s = this.p.steps[n]; return s ? this.spot(s.file, line || s.line, n) : null; }
@@ -38,7 +82,7 @@ class Maker {
     const raise = at && this.s.statement(at.id), own = raise && raise.kind === 'line' && raise.name === 'raise' && at.id === raise.id;
     card.exception = x.type; card.message = short(x.text, 300);
     if (raise && raise.kind === 'line' && raise.name === 'assert' && this.lang.isCheck(x)) this.assertion(now, raise);
-    else if (own) { card.status = 'stopped_itself'; card.why = `nobody caught the exception ${x.type}${x.text ? ': ' + short(x.text, 200) : ''}`; this.decided(raise.id, now); } else if (this.lang.exits(x)) { this.exit(x); return; } else this.lang.failure(this, now);
+    else if (own) { card.status = 'stopped_itself'; card.why = `nobody caught the exception ${x.type}${x.text ? ': ' + short(x.text, 200) : ''}`; this.decided(raise.id, now); } else if (this.lang.exits(x)) { this.exit(x); return; } else if (this.lang.isCheck(x) && this.checkCall(now)) { /* self.assertEqual(total, 16) */ } else this.lang.failure(this, now);
     if (!card.why) card.why = `${x.type}${x.text ? ': ' + short(x.text, 200) : ''}`;
   }
   /** Which part of the line could not be calculated? We know the last part that was: it is the next one. */
@@ -83,12 +127,24 @@ class Maker {
     card.status = 'stopped_itself'; card.why = `the check ${short(this.text(line.test), 80)} was not true${now.x.text ? ': ' + short(now.x.text, 120) : ''}`;
     this.useParts(line.test, now, true);
   }
+  /** A function of a library checked something, and said no: assertEqual(cart.total(), 16),  expect(total).toBe(16) */
+  checkCall(now) {
+    const line = now.site && this.s.statement(now.site.id), all = line ? this.s.list.filter(q => q && q.kind === 'call' && q.line >= line.line && this.s.inside(q.id, line.id)) : [], own = all.find(q => /^(assert|expect|should|must|check|verify|fail|is[A-Z]|to[A-Z]|equals?$)/i.test(q.name)) || null;
+    if (!own) return false;
+    const { card, p } = this, parts = all.filter(q => q === own || this.s.inside(own.id, q.id) || this.s.inside(q.id, own.of || -1)).flatMap(q => q.args.map(a => a[1])).filter(k => { const q = this.s.get(k); return q && q.kind !== 'const' && q.kind !== 'function'; }), text = now.x.text.split('\n').filter(t => t.trim())[0] || '';
+    card.status = 'stopped_itself'; card.why = `the check ${short(this.text(own.id), 80)} was not true${text ? ': ' + short(text, 120) : ''}`;
+    const here = card.stopped && card.stopped.file, far = parts.find(k => this.r.ofSite(k, now.e, now.call).some(q => q.file && q.file !== here)), first = far || parts[0];      // the value that came from another file is more interesting
+    if (first) this.useParts(first, now, true);
+    for (const k of parts.filter(k => k !== first).slice(0, 2)) { const ways = this.r.ofSite(k, now.e, now.call), raw = this.r.valueOf(k, now.e, now.call); if (raw) card.bad.push({ name: short(this.text(k), 60), value: this.d.text(raw, now.e, this.text(k), 80) }); this.further.push(...ways); }
+    return !!p;
+  }
   // The values in a check: they are shown, and we follow the first one that was not written in the check itself
   useParts(site, now, show) {
     const parts = this.r.parts({ parts: [site], event: now.e, call: now.call }), ways = parts.map(q => this.r.ofSite(q.site, q.event + 1, q.call));
     if (show) this.card.bad = parts.slice(0, 3).map(q => ({ name: q.text, value: this.d.text(q.val, q.event, q.text) }));
-    const best = ways.findIndex(w => w.length && !w[w.length - 1].lost && w[w.length - 1].kind !== 'new' && w[w.length - 1].kind !== 'counts');
-    if (best >= 0) this.stops.push(...ways[best]);
+    const good = w => w.length && !w[w.length - 1].lost && w[w.length - 1].kind !== 'new' && w[w.length - 1].kind !== 'counts', here = this.card.stopped && this.card.stopped.file, out = ways.findIndex(w => good(w) && w.some(q => q.file && q.file !== here));
+    const best = out >= 0 && this.p.steps[now.n] && now.n === now.x?.step ? out : ways.findIndex(good);      // assert right == discount(total): the value that came from another file is more interesting
+    if (best >= 0) { this.stops.push(...ways[best]); this.empties(); }
     ways.forEach((w, i) => { if (i !== best) this.further.push(...w); });
   }
   /** The loop around the line that failed. on: names whose value the check of the loop should have stopped */
@@ -188,14 +244,14 @@ class Maker {
     if (s.kind === 'comp') {
       const from = s.lists[0] && this.r.valueOf(s.lists[0][0], b.event, b.call), o = from && this.d.objectOf(from), checks = s.lists.flatMap(l => l[2] || []);
       if (o && LISTS.has(o.kind) && !this.d.size(o, b.event)) { put({ ...at, why: `${name || 'it'} is empty, because ${short(this.text(s.lists[0][0]), 30)} is empty`, made: false }); this.whyEmpty(o, b.event, this.text(s.lists[0][0]), b.call); return; }
-      if (checks.length) { put({ ...at, why: `nothing passed the check ${short(this.text(checks[0]), 60)}`, made: true }); this.moreParts(checks, b); return; }
+      if (checks.length) { put({ ...at, why: `nothing passed the check ${short(this.text(checks[0]), 60)}`, made: true, decides: true }); this.moreParts(checks, b); return; }
       put({ ...at, why: `${name || 'it'} was made empty here` });
       return;
     }
     if (s.kind === 'call' && this.lang.emptyStream) { const n = this.stops.length; put({ ...at, why: `${name || 'it'} is empty, because nothing came out of this`, made: false }); if (this.lang.emptyStream(this, s.id, b.event, b.call)) return; this.stops.length = n; }
     if (s.kind === 'call' && s.name === 'filter') {
       const no = this.r.noMatch(s, p.lastAt(s.id, b.event, b.call, [OP.c]));
-      put({ ...at, why: no.why.replace('found nothing', 'gave back nothing') });
+      put({ ...at, why: no.why.replace('found nothing', 'gave back nothing'), decides: true });
       if (no.site) this.moreParts([no.site], { event: no.event, call: no.call });
       return;
     }

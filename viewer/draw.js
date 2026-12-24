@@ -82,7 +82,7 @@ function drawRounds(box, t, round, act) {
 
 // ---------------------------------------------------------------- the card
 
-const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', not_there: 'Something was used that is not there', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
+const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stopped itself', wrong_output: 'Wrong result', test_failed: 'A test failed', never_ends: 'The program never ends', too_slow: 'Too slow', waits_for_input: 'The program waits for input', used_before_set: 'A value was never set', not_there: 'Something was used that is not there', too_big: 'A number was out of range', still_waits: 'The program still waits', too_much_memory: 'Too much memory', build_failed: 'The build failed', ok: 'Finished without an error' };
 /** The small line in a box of the memory picture */
 const small = t => { const rest = t.fields.filter(f => f.name !== t.main); return rest.length ? cut(rest.slice(0, 2).map(f => `${f.name} ${f.kind === 'unset' ? '–' : f.text}`).join(', '), 24) : t.main || t.type; };
 const big = t => (/^\S+ (=|(became|is|was (copied|set|changed|taken|given|made)|points|has|got|gets|holds|stays)\b)/.test(t) && !/^(it|nobody|memory)\b/.test(t) ? t : t.replace(/^./, x => x.toUpperCase()));      // the name of a variable stays as it is

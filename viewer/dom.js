@@ -43,6 +43,7 @@ const LOOKS = [
   [/\.(cc|cpp|cxx|c\+\+|C|hh|hpp|hxx)$/, look(C_WORDS + ' class public private protected virtual override final template typename namespace using new delete this auto nullptr try catch throw constexpr explicit friend mutable noexcept operator', '//', { '/*': '*/' })],
   [/\.pyw?$/, look('False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield self', '#', { '"""': '"""', "'''": "'''" })],
   [/\.[cm]?js$/, look('async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield', '//', { '/*': '*/', '`': '`' })],
+  [/\.[cm]?ts$/, look('abstract any as async await boolean break case catch class const continue declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let namespace never new null number object of private protected public readonly return satisfies set static string super switch symbol this throw true try type typeof undefined unknown var void while with yield', '//', { '/*': '*/', '`': '`' })],
   [/\.java$/, look(JAVA_WORDS, '//', { '/*': '*/', '"""': '"""' })],
   [/./, look(C_WORDS, '//', { '/*': '*/' })],
 ];

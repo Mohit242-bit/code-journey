@@ -20,6 +20,7 @@ const PYTHON = [
   ['RecursionError', 'Every call needs a piece of memory. A function that calls itself again and again uses it up.', 'A function that calls itself needs a check that ends it, and every call must come closer to that end.'],
   ['AssertionError', 'assert means: "I am sure that this is true here". It was not true, so the program stopped itself on purpose.', null],
   ['FileNotFoundError', 'The program looks for a file from the folder in which it was started, not from the folder in which the program is.', 'Is the name spelled right? In which folder did you start it?'],
+  ['ModuleNotFoundError', 'Python looks for your modules in the folder of the file that was started, and not in the folder where you are.', 'Start it from the folder that holds the module, with -m and dots in place of /. For example: python3 -m tests.test_shop', /./, x => /, but Python looked in /.test(x.why)],
   ['ModuleNotFoundError', 'import looks for a file with this name in the project and in the installed packages. There is none.', 'Is the name spelled right? Packages are installed with: pip install NAME. Does your project have its own .venv folder? Then it must be installed there.'],
   ['ImportError', 'The module is there, but it has no such name in it.', 'Is the name spelled right? Do two files import each other? Then one of them is not ready yet. Does your own file have the same name as a library, like random.py?'],
   ['StopIteration', 'next() asks for the next thing, but nothing was left.', 'Give next() a value for this case: next(things, None).'],
@@ -147,8 +148,9 @@ function explain(card) {
   if (COMMON[card.status]) return { means: COMMON[card.status][0], check: COMMON[card.status][1] };
   const t = TABLES[card.language] || {};
   if (card.status === 'build_failed') { const x = (t.SYNTAX || []).find(q => q[0].test(card.why)); return x ? { means: x[1], check: null } : null; }
+  if (card.status === 'stopped_itself' || card.status === 'test_failed') if (card.test !== undefined && /^Assertion(Failed)?Error|ComparisonFailure/.test(card.exception || '')) return { means: 'A test calls your code and checks the result. Here the result was not the one that the test wants.', check: 'Is the value wrong, or does the test want something wrong? Is the value wrong: look at the lines above, or ask cj why.' };
   if (card.exception) {
-    const x = (t.MISTAKES || []).find(q => q[0] === card.exception && (!q[3] || q[3].test(card.message || '')));
+    const x = (t.MISTAKES || []).find(q => q[0] === card.exception && (!q[3] || q[3].test(card.message || '')) && (!q[4] || q[4](card)));
     if (x) return { means: x[1], check: x[2] };
     return { means: 'An exception means: "I cannot go on here". The program leaves one function after the other until somebody catches it. Here nobody did, so it ended.', check: t.catches || 'Should this never happen? Then find out why it did. Can it happen? Then catch it: try: … except …:' };
   }

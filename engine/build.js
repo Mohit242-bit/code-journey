@@ -77,7 +77,7 @@ function detect(targets, cwd = process.cwd()) {
   const files = targets.filter(t => SOURCE.test(t)).map(t => path.resolve(cwd, t));
   const language = languageOf(targets);
   if (language) return tapeProject(language, targets, cwd);
-  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift|php|ts|tsx|jsx)$/.test(t))) throw new BuildError(`I cannot follow this language yet. I know C, C++, ${Object.values(LANGUAGES).map(l => l.name).join(', ').replace(/, (\w+)$/, ' and $1')}.`);
+  if (targets.some(t => /\.(rs|go|rb|cs|kt|swift|php|tsx|jsx)$/.test(t))) throw new BuildError(`I cannot follow this language yet. I know C, C++, ${Object.values(LANGUAGES).map(l => l.name).join(', ').replace(/, (\w+)$/, ' and $1')}.`);
   if (files.length) {
     for (const f of files) if (!exists(f)) throw new BuildError(`There is no file ${path.relative(cwd, f)}${near(f)}`);
     const root = path.dirname(files[0]);
@@ -120,11 +120,11 @@ function detect(targets, cwd = process.cwd()) {
 function tapeProject(language, targets, cwd) {
   const file = (language.fileOf && language.fileOf(targets, cwd)) || path.resolve(cwd, targets.find(t => language.files.test(t)));
   if (!exists(file)) throw new BuildError(`There is no file ${path.relative(cwd, file)}${near(file)}`);
-  const root = rootOf(file, language.signs), tool = language.find(root);
-  if (!tool) throw new BuildError(language.missing);
+  const root = rootOf(file === cwd ? path.join(cwd, 'x') : file, language.signs), tool = language.find(root, file);
+  if (!tool) throw new BuildError((language.missingFor && language.missingFor(file)) || language.missing);
   let settings;
   try { settings = JSON.parse(fs.readFileSync(path.join(root, 'journey.json'), 'utf8')); } catch { settings = {}; }
-  return { kind: 'script', language: language.id, name: language.name, root, files: [file], target: [file], tool, settings, shown: path.relative(root, file), program: file, commands: [], ...(language.project ? language.project(file, root, targets, cwd) : {}) };
+  return { kind: 'script', language: language.id, name: language.name, root, files: [file], target: [file], tool, settings, shown: path.relative(root, file), program: file, commands: [], ...(language.project ? language.project(file, root, targets, cwd, tool) : {}) };
 }
 const isFolder = f => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
 const hasMainIn = f => { try { return /\bmain\s*\(/.test(fs.readFileSync(f, 'utf8')); } catch { return false; } };

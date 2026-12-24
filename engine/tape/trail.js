@@ -113,6 +113,7 @@ class Trail {
       const x = this.d.objectOf(raw), many = x ? this.d.size(x, w.event) : 0;
       stop.kind = 'setting'; stop.why = many ? `${name} holds the ${many === 1 ? 'word' : `${many} words`} that you typed behind the name of the program` : `${name} is empty, because the program was started without words behind its name`; stop.made = true; return null;
     }
+    if (!up && c.parent < 0 && c.first >= 0 && (this.s.get(site.up) || {}).kind !== 'call') Object.assign(stop, { step: c.first, file: c.file, line: c.line });      // nobody of ours called it: the line before has nothing to do with it
     if (!up || !c.own_) { stop.kind = 'library_called'; stop.lib = up ? up.name : ''; stop.made = true; if (up) stop.parts = [up.of, ...up.args.map(a => a[1])].filter(Boolean); return null; }
     const from = this.argumentOf(c, up, params, k);
     if (from === 'default' && raw === 'U' && !(site.normal && site.normal[k])) { stop.kind = 'missing'; stop.why = `${c.fn}() is called without ${name} here, so ${name} is undefined`; stop.made = true; return null; }       // JavaScript does not mind

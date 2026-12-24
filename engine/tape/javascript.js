@@ -62,12 +62,14 @@ javascript.failure = (m, now) => {
     g = /Cannot find (?:module|package) '(.+?)'/.exec(t);
     const twin = x.near && x.want ? near(x.want, x.near) : '', spec = x.spec || (g && g[1]);
     say(g ? (/^[./]|^file:/.test(g[1]) ? (x.folder === 0 ? `there is no folder for the file ${quote(spec)}` : `there is no file ${quote(spec)}${twin ? `, but there is ${twin}` : ''}`) : `the package ${g[1]} is not there: it is not installed in this project`) : t.split('\n')[0]);
+    m.here('this line needs it');
     return;
   }
   if (x.wants) {                                               // import { totl } from './shop.mjs'
     const gives = x.gives || [], twin = nearName(x.wants, gives.map(q => q[0])), y = gives.find(q => q[0] === twin), f = m.s.files[x.to];
     say(`${x.spec} gives no ${x.wants} to others${twin ? `, but it gives ${twin}` : ''}`);
     if (f && gives.length) m.stops.push({ kind: 'setting', made: false, why: y ? `here ${twin} is given to others` : 'here the file says what it gives to others', step: -1, file: f.path, line: (y || gives[0])[1] });
+    m.here(`${x.wants} is asked for here`);
     return;
   }
   switch (x.type) {

@@ -10,7 +10,7 @@ const { splitWords } = require('../engine/command');
 const { languageOf, targetOf } = require('../engine/tape/languages');
 
 /** Can this file be started? In C and C++ it needs main(). In Python and the others every file can be started */
-const KNOWN = ['c', 'cpp', 'python', 'javascript', 'java'];
+const KNOWN = ['c', 'cpp', 'python', 'javascript', 'typescript', 'java'];
 // Is this typed command about the program in this file? "./bill butter" fits to every C file, "bill.c butter" only to bill.c
 function fits(line, doc, folder) { const { targets } = targetOf(splitWords(line)), files = targets.filter(t => /\.\w+$/.test(t)); return files.length ? files.some(t => path.resolve(folder, t) === doc.uri.fsPath) : /^(c|cpp)$/.test(doc.languageId) === !languageOf(targets); }
 function canStart(doc) { if (/^(c|cpp)$/.test(doc.languageId)) return /\bmain\s*\(/.test(doc.getText()); const l = languageOf([doc.uri.fsPath]); return !!l && (!l.canStart || l.canStart(doc.getText())); }

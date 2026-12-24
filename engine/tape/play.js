@@ -152,7 +152,7 @@ class Play {
         }
         case OP.h: { if (!c) break; c.pending.length = 0; leaveLoops(c, k); c.mark = step(e, 'caught', k); const x = this.throws.get(+t.valueAt(e)); steps[c.mark].caught = +t.valueAt(e); if (x) x.caught = c.mark; left = null; break; }
         case OP.X: this.uncaught = this.throws.get(k) || null; break;
-        case OP.Y: { const x = this.throws.get(k); if (x) x.thread = true; break; }
+        case OP.Y: { const x = this.throws.get(k), v = t.keyAt(e); if (x && v) { x.test = JSON.parse(v); if (!this.red) this.red = x; } else if (x) x.thread = true; break; }
         case OP.P: case OP.E: here(e); this.prints.push(e); break;
         case OP.n: {
           here(e);
