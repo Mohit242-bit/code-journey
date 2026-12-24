@@ -42,9 +42,10 @@ async function suites(names = []) {
       const say = { ...c, line: right.line, ms, steps: r.journey ? r.journey.steps.length : 0, tests: card.tests, made: card };
       say.card = !card.tests || !card.tests.red.length ? 'NOT RED' : here(card.born) ? 'first' : [...card.chain, card.stopped].some(here) ? 'on card' : (card.more || []).some(here) ? 'further' : 'missed';
       if (card.tests && card.tests.red.length) {               // it worked before my change
-        const both = { ...start, only: card.tests.red[0], first: true, deep: false, steady: true }, [a, b] = [await follow({ ...both, cwd: lay('before') }), await follow({ ...both, cwd: now })];
-        const x = compareRuns(a, b, { labels: ['before', 'now'], mode: 'before' }), d = x.list[x.first], at = q => (q && c.file.endsWith(q.file) ? q.line : 0), lines = q => [at(q.b), at(q.b && q.b.next), q.at.old ? 0 : at(q.at)];
+        const both = { ...start, only: card.tests.red[0], first: true, deep: false, steady: true }, go = async cwd => { const q = await follow({ ...both, cwd }); return { ...q, stdout: '', sources: JSON.parse(fs.readFileSync(path.join(q.folder, 'sources.json'), 'utf8')) }; }, before = lay('before'), [a, b] = await Promise.all([go(before), go(now)]), again = await go(before);
+        const x = compareRuns(a, b, { labels: ['before', 'now'], mode: 'before', again }), d = x.list[x.first], at = q => (q && c.file.endsWith(q.file) ? q.line : 0), lines = q => [at(q.b), at(q.b && q.b.next), q.at.old ? 0 : at(q.at)];
         say.compare = !d ? 'no difference' : lines(d).includes(right.line) ? 'first' : x.list.some(q => lines(q).includes(right.line)) ? 'further' : 'other'; say.d = d;
+        if (process.argv.includes('--show')) for (const q of x.list.slice(0, 3)) log(`   ${c.name} ${q.kind} ${q.at.file}:${q.at.line} ${q.at.text.slice(0, 70)} | ${JSON.stringify([q.a, q.b].map(z => z && [z.line, z.value, z.next && z.next.line])).slice(0, 200)}`);
       }
       out.push(say);
       log(`${c.name.padEnd(11)} card ${say.card.padEnd(8)} compare ${String(say.compare).padEnd(8)} right ${path.basename(c.file)}:${right.line}, star ${card.born ? path.basename(card.born.file) + ':' + card.born.line : '-'}, ${ms} ms, ${say.steps} steps, ${card.tests ? `${card.tests.green} green ${card.tests.red.length} red` : ''}  ${String(card.why).slice(0, 110)}`);
@@ -53,4 +54,4 @@ async function suites(names = []) {
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 }
 module.exports = { suites };
-if (require.main === module) suites(process.argv.slice(2)).then(all => { const n = (k, w) => all.filter(x => x[k] === w).length; console.log(`${all.length} bugs in real projects with tests. Card: first ${n('card', 'first')}, on the card ${n('card', 'on card')}, further back ${n('card', 'further')}, missed ${n('card', 'missed')}. Compare: first ${n('compare', 'first')}, further ${n('compare', 'further')}`); });
+if (require.main === module) suites(process.argv.slice(2).filter(a => !a.startsWith('--'))).then(all => { const n = (k, w) => all.filter(x => x[k] === w).length; console.log(`${all.length} bugs in real projects with tests. Card: first ${n('card', 'first')}, on the card ${n('card', 'on card')}, further back ${n('card', 'further')}, missed ${n('card', 'missed')}. Compare: first ${n('compare', 'first')}, further ${n('compare', 'further')}`); });

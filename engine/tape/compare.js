@@ -41,6 +41,14 @@ class Side extends Pair {
   reads(n) { const out = [], { t, p } = this; this.eventsOf(n, (e, o) => { if (o === OP.v || o === OP.a) { const s = p.sites.get(t.a[e]), v = t.valueAt(e); if (s.kind !== 'const' && !/^[okm]/.test(v)) out.push({ k: 'v', name: '', site: s, raw: v, e }); } }); return out; }
   /** A new list without a name: the text that made it, for example word.split('=') */
   named(n, object) { let out = ''; const { t, p } = this; this.eventsOf(n, (e, o) => { if (!out && (o === OP.v || o === OP.a) && t.valueAt(e) === 'o' + object) out = p.sites.text(p.sites.get(t.a[e])); }); return out.length > 40 ? '' : out; }
+  /** The last line of a statement. Of "if" and "for" only the head counts, not the block below */
+  lastLine(step) {
+    const s = this.p.sites.get(step.site);
+    if (!s) return step.line;
+    if (s.kind === 'line') return s.endLine;
+    const head = this.p.sites.get(s.test || s.value);
+    return ['if', 'while', 'for'].includes(s.kind) && head ? head.endLine : step.line;
+  }
   look() { if (!this.view) this.view = new TapeView(this.run); return this.view; }
 }
 
@@ -76,18 +84,25 @@ function walk(a, b, { ignore = new Set(), most = 40, pair = null } = {}) {
   };
   const values = (n, m, add) => {
     if (pair) pair(n, m);
-    const all = pairs(A.facts(n), B.facts(m)), wrong = all.filter(([f, g]) => !same(f, g));       // look at all of them: that is how we learn which objects belong together
+    // The content of a tuple and the content of another list are no pair: one side saw a thing for the first time here, the other side knew it already
+    const strange = ([f, g]) => { if (!INSIDE.test(f.k)) return false; const p = A.p.objects.get(f.on), q = B.p.objects.get(g.on); return !!p && !!q && (p.type !== q.type || p.kind !== q.kind); };
+    const all = pairs(A.facts(n), B.facts(m)).filter(x => !strange(x)), wrong = all.filter(([f, g]) => !same(f, g));       // look at all of them: that is how we learn which objects belong together
     if (wrong.length) {
       let [f, g] = wrong[0];
       if (INSIDE.test(f.k)) {                                  // the content of a new list: the variable that gets this list says more
         const whole = all.find(([p, q]) => p.e > f.e && /^[wqp]$/.test(p.k) && p.raw === 'o' + f.on && q.raw === 'o' + g.on);
         if (whole) [f, g] = whole;
       }
+      // Python gives new things the memory of old ones, so "another thing" is not sure. If both look the same, there is nothing to show: a real difference inside will come up when it is used
+      if (loose && f.k !== 'p' && alike(f, g)) return newLine(m) || quietReads(n, m, add);
       if (f.k === 'p') { const x = A.p.calls[A.p.steps[n].call], y = B.p.calls[B.p.steps[m].call], from = A.by[x.id], to = B.by[y.id]; if (from >= 0 && to >= 0 && x.parent >= 0) return add('value', from, to, { ea: f.e, eb: g.e, given: y.fn, fa: f, fb: g }); }       // an argument: the line that calls is the interesting one
       const moved = f.k === 'o' && f.name !== g.name && f.raw === g.raw && toB.get(f.on) === g.on;
       return add('value', n, m, { ea: f.e, eb: g.e, fa: f, fb: g, moved });
     }
-    if (newLine(m)) return true;
+    return newLine(m) || quietReads(n, m, add);
+  };
+  const alike = (f, g) => { if (f.name !== g.name) return false; if (f.raw[0] !== 'o' || g.raw[0] !== 'o') return f.raw === g.raw; const p = A.p.objects.get(+f.raw.slice(1)), q = B.p.objects.get(+g.raw.slice(1)); return !!p && !!q && p.type === q.type && A.look().d.object(p, f.e, 300, 3) === B.look().d.object(q, g.e, 300, 3); };
+  const quietReads = (n, m, add) => {
     const x = A.reads(n), y = B.reads(m), k = x.length === y.length ? x.findIndex((f, i) => !sameRaw(f.raw, y[i].raw, f.e, y[i].e)) : -1;       // nothing was set, but something that was read is different
     return k < 0 || add('value', n, m, { ea: x[k].e, eb: y[k].e, fa: x[k], fb: y[k] });
   };
@@ -134,7 +149,13 @@ function describe(w) {
     const x = one(0, d.a, d.nextA, d.fa, d.fb, d.endA), y = one(1, d.b, d.nextB, d.fb, d.fa, d.endB), stepB = n => (n >= 0 ? B.p.steps[n] : null), old = d.nextA >= 0 ? A.p.steps[d.nextA] : null;
     if (!x && !y) return null;
     const isNew = s => !!s && match(B.rel(s.file)).changed.has(s.line), look = placeToLook(d, x, y, { isNew: q => isNew(stepB(q === 'next' ? d.nextB : d.b)), gone: !!old && !match(A.rel(old.file)).to[old.line] });
-    const inside = d.kind === 'value' && !d.given && y ? w.lineInside(d.a, d.b) : 0;
+    let inside = d.kind === 'value' && !d.given && y ? w.lineInside(d.a, d.b) : 0;
+    // A statement with many lines, and one of them was changed: this is the line to look at
+    if (d.kind === 'value' && !d.given && y && !look.changed) {
+      const s = stepB(d.b), { changed } = match(B.rel(s.file)), end = B.lastLine(s);
+      if (!changed.has(inside)) for (let l = s.line; l <= end; l++) if (changed.has(l) && (B.look().lines(s.file)[l - 1] || '').trim()) { inside = l; break; }
+      if (inside && changed.has(inside)) look.changed = true;
+    }
     if (inside) { look.at.line = inside; look.at.text = (B.look().lines(B.p.steps[d.b].file)[inside - 1] || '').trim(); }
     if (d.moved) { x.place = `place ${d.fa.name}`; y.place = `place ${d.fb.name}`; }
     if (!d.moved && x && y && x.value !== undefined && x.value === y.value) { x.value = y.value = null; }       // two things that look the same, but are not: we do not write "3 against 3"
