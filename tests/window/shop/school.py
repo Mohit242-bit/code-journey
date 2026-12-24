@@ -8,3 +8,5 @@ def average(marks):
 students = {"Ann": [1, 2], "Cid": []}
 for name in students:
     print(name, average(students[name]))
+    if name == "Zoe":
+        print("last one")

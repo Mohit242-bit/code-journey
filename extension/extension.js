@@ -58,6 +58,7 @@ class Part {
     const { journey } = this;
     if (m.ready) { if (journey.now) this.send({ open: journey.now.run, at: journey.n }); return; }
     if (m.shown !== undefined) { journey.seen[this.name] = m.shown; return; }
+    if (m.asked) { journey.seen.why = m.asked; return; }
     if (m.other) return journey.open(journey.now.root, m.other.run, m.other.step);
     if (m.moved) return journey.moved(m.moved, this);
     if (!m.id) return;
@@ -236,7 +237,7 @@ class Journey {
     this.info = null; this.now = { root, run }; this.lastRoot = root; this.changedFiles.clear();
     const info = this.info = await this.ask('start');
     const flag = (k, v) => vscode.commands.executeCommand('setContext', 'codeJourney.' + k, v);
-    await flag('open', info.steps > 0); await flag('failed', info.stop >= 0);
+    await flag('open', info.steps > 0); await flag('failed', info.stop >= 0); await flag('canWhy', !!info.why);
     this.path.reset(); this.runs.changed.fire(undefined);
     const c = info.compare, d = c && c.list[c.first], x = d && (c.side ? d.b : d.a), first = at >= 0 ? at : x ? x.step : info.first;
     this.n = first; this.step = null;
@@ -249,7 +250,7 @@ class Journey {
   }
   close() {
     this.now = null; this.info = null; this.step = null; this.status.hide();
-    vscode.commands.executeCommand('setContext', 'codeJourney.open', false); vscode.commands.executeCommand('setContext', 'codeJourney.failed', false);
+    vscode.commands.executeCommand('setContext', 'codeJourney.open', false); vscode.commands.executeCommand('setContext', 'codeJourney.failed', false); vscode.commands.executeCommand('setContext', 'codeJourney.canWhy', false);
     this.path.reset(); this.paint();
   }
 
@@ -333,12 +334,17 @@ class Journey {
     return null;
   }
   async provideHover(doc, position) {
-    const x = await this.variable(doc, position);
-    if (!x) return null;
-    const m = new vscode.MarkdownString();
+    const x = await this.variable(doc, position), m = new vscode.MarkdownString(), link = from => `command:codeJourney.why?${encodeURIComponent(JSON.stringify([from]))}`;
+    m.isTrusted = { enabledCommands: ['codeJourney.who', 'codeJourney.why'] };
+    if (!x) {
+      const name = this.nameOf(doc), line = position.line + 1;
+      if (!name || !this.info || !this.info.why || this.changedFiles.has(name) || !this.info.files.some(f => f.name === name) || !(await this.ask('file', { name })).idle.includes(line)) return null;
+      m.appendMarkdown(`This line did not run. [Why?](${link({ name, line, n: this.n })})`);
+      return new vscode.Hover(m);
+    }
     m.appendCodeblock(`${x.v.name}${x.v.kind === 'pointer' ? ' ' : ' = '}${x.v.text}`, doc.languageId);         // a code block: texts of the program can never become links
     m.appendMarkdown(`[Who set this?](command:codeJourney.who?${encodeURIComponent(JSON.stringify([{ name: x.v.name, addr: x.v.addr, size: x.v.size }]))})  at step ${this.n + 1}`);
-    m.isTrusted = { enabledCommands: ['codeJourney.who'] };
+    if (this.info.why) m.appendMarkdown(`\n\n[This value is wrong. Why?](${link({ addr: x.v.addr, n: this.n })})`);
     return new vscode.Hover(m, x.word);
   }
 
@@ -351,6 +357,18 @@ class Journey {
     if (!items.length) { vscode.window.showInformationMessage(w.never ? `Nobody set ${v.name} yet.` : 'I lost the trail here. I do not know who set this.'); return; }
     const x = await vscode.window.showQuickPick(items, { title: `Who set ${v.name}?`, matchOnDetail: true });
     if (x && x.step >= 0) await this.go(x.step);
+  }
+  /** "This is wrong. Why?" The questions are in the web view with the data. from: see whyFrom in engine/tape/view.js. Without it: the variable or the line where the cursor stands */
+  async why(from) {
+    if (!this.info || !this.info.why) { vscode.window.showInformationMessage(this.info ? 'For C and C++ I cannot ask these questions yet. Use "Who set this value?"' : 'There is no run yet. First: Run with Journey.'); return; }
+    if (!from) {
+      const e = vscode.window.activeTextEditor, name = e && this.nameOf(e.document), x = e && await this.variable(e.document, e.selection.active);
+      from = x ? { addr: x.v.addr, n: this.n } : name && this.info.files.some(f => f.name === name) && !this.changedFiles.has(name) ? { name, line: e.selection.active.line + 1, n: this.n } : {};
+    }
+    const part = this.parts.find(p => p.name === 'data');
+    await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});
+    for (let k = 0; k < 100 && !(part.view && this.seen.data !== undefined); k++) await new Promise(ok => setTimeout(ok, 50));      // the view opens for the first time
+    part.send({ why: from });
   }
   async find() {
     const q = vscode.window.createQuickPick();
@@ -378,7 +396,7 @@ function activate(context) {
   on('run', uri => j.run(uri)); on('runWith', () => j.runWith()); on('compare', () => j.compare()); on('openRun', (root, run) => j.open(root, run)); on('close', () => j.close());
   on('go', n => j.go(n)); on('next', () => j.go(j.n + 1)); on('back', () => j.go(j.n - 1)); on('nextRound', () => j.round(1)); on('backRound', () => j.round(-1));
   on('toError', () => j.info && j.info.stop >= 0 && j.go(j.info.stop)); on('toStart', () => j.info && j.info.born >= 0 && j.go(j.info.born));
-  on('who', v => j.who(v)); on('find', () => j.find()); on('browser', () => j.browser());
+  on('who', v => j.who(v)); on('why', from => j.why(from && !from.fsPath && !from.scheme ? from : undefined)); on('find', () => j.find()); on('browser', () => j.browser());
   context.subscriptions.push(
     ...j.parts.map(p => vscode.window.registerWebviewViewProvider('codeJourney.' + p.name, p, { webviewOptions: { retainContextWhenHidden: true } })),
     vscode.window.registerTreeDataProvider('codeJourney.runs', j.runs), vscode.languages.registerCodeLensProvider(c, j), vscode.languages.registerHoverProvider(c, j),

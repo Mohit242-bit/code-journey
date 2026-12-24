@@ -56,6 +56,14 @@ exports.run = async () => {
     const roots = await j.path.getChildren(), kids = await j.path.getChildren(roots[0]); assert.deepEqual(kids.map(k => k.fn), ['average', 'average']);
     await vscode.window.showTextDocument(doc);
   });
+  await check('This is wrong. Why? From the menu, at a value, and at a line that did not run', async () => {
+    const py = await vscode.workspace.openTextDocument(path.join(folder, 'school.py')), e = await vscode.window.showTextDocument(py);
+    await run('toError'); e.selection = new vscode.Selection(4, 11, 4, 11); j.seen.why = null; await run('why'); await wait(() => j.seen.why); assert.match(j.seen.why.title, /total = 0/, j.seen.why.title);
+    const idle = (await j.ask('file', { name: 'school.py' })).idle; assert.ok(idle.length, 'every line ran');
+    const hover = await vscode.commands.executeCommand('vscode.executeHoverProvider', py.uri, new vscode.Position(idle[0] - 1, 0)); assert.match(hover.flatMap(h => h.contents.map(c => c.value)).join(' '), /did not run/);
+    j.seen.why = null; await run('why', { name: 'school.py', line: idle[0], n: j.n }); await wait(() => j.seen.why); assert.match(j.seen.why.title, new RegExp('^Line ' + idle[0] + ' did not run'));
+    await vscode.window.showTextDocument(doc);
+  });
   await check('JavaScript: the button at the top and the way of the value', async () => {
     const js = await vscode.workspace.openTextDocument(path.join(folder, 'school.js')); await vscode.window.showTextDocument(js);
     await j.run(js.uri); assert.equal(j.info.name, 'school.js'); assert.equal(j.info.card.status, 'crash', j.info.card.why); assert.equal(j.step.line, 6); assert.equal(j.info.card.born.line, 9);

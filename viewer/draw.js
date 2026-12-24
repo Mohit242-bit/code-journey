@@ -96,7 +96,7 @@ function drawCard(box, info, act) {
     born ? h('button', { class: 'box born', on: { click: () => act.place(born, info.born) } }, h('b', {}, '● ' + (star ? big(star.why) : 'Look here first')), h('span', { class: 'mono' }, born.text), h('small', {}, at(born), why ? `   it ran because of line ${why.line}` : '')) : null,
     born ? h('div', { class: 'hops' }, hops.length ? hops.map(x => h('button', { on: { click: () => act.place(x, x.step) } }, `${x.why} `, h('span', { class: 'mono' }, at(x)))) : h('span', {}, 'and then')) : null,
     stop ? h('button', { class: 'box stop', on: { click: () => act.place(stop, info.stop) } }, h('b', {}, '✕ ' + (c.status === 'crash' || c.status === 'stopped_itself' ? big(c.why) : `${TITLES[c.status]}: ${c.why}`)), h('span', { class: 'mono' }, stop.text), h('small', {}, at(stop), bad && !(star && star.why.startsWith(bad.name)) ? `   ${bad.name} = ${bad.value}${bad.note ? ', ' + bad.note : ''}` : '')) : h('div', { class: 'box stop' }, h('b', {}, '✕ ' + TITLES[c.status]), h('small', {}, c.why || '')),
-    h('span', { class: 'grow' }), all].filter(Boolean));
+    h('span', { class: 'grow' }), info.why && info.stop >= 0 ? h('button', { class: 'all ask', title: 'I ask back, step by step, until we stand at the wrong line (W)', on: { click: () => act.why({}) } }, 'Find it together') : null, all].filter(Boolean));
 }
 // Two runs were compared: the first difference, with both sides
 function sideWords(d, x) {                                     // what this side does at this difference
@@ -121,6 +121,23 @@ function drawDifferences(info, act) {
       [d.a, d.b].map((x, k) => h('button', { disabled: !x, on: { click: () => { act.close(); act.side(c, k, x); } } }, h('small', {}, c.labels[k]), h('span', {}, sideWords(d, x))))))),
     c.noise ? h('p', { class: 'dim' }, `${plural(c.noise, 'place')} different in every run (time, random numbers) are not counted.`) : null,
     c.touched ? h('p', { class: 'dim' }, 'The program changes files. So the second run may see other files than the first.') : null];
+}
+// "This is wrong. Why?": one question, and buttons with all possible answers
+function drawWhy(box, w, info, act) {
+  const row = x => h('button', { class: `ans${/^(line|way|call)$/.test(x.answer) ? ' last' : ''}`, on: { click: () => act.answer(x.answer) } }, h('span', {}, h('span', { class: /^(line|way|call)$/.test(x.answer) ? '' : 'mono' }, x.text), x.value ? h('b', { class: 'mono' }, x.value) : null), x.note ? h('small', {}, x.note) : null);
+  if (!w) return box.replaceChildren(h('div', { class: 'whyhelp' }, h('h3', {}, 'Something is wrong?'), h('p', {}, 'Show me what is wrong. Then I ask back, step by step, until we stand at the wrong line.'),
+    info.card.status !== 'ok' && info.stop >= 0 ? h('button', { class: 'go', on: { click: () => act.why({}) } }, info.card.status === 'wrong_output' ? 'Begin at the wrong output' : 'Begin where the program stopped') : null,
+    h('ul', {}, h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('output') } }, 'Output'), ': mark the wrong part with the mouse.'), h('li', {}, h('button', { class: 'link', on: { click: () => act.tab('data') } }, 'Data'), ': click on a wrong value.'), h('li', {}, 'Code: click on a line that did not run.'))));
+  const { q } = w, p = q.place, where = x => `${x.file}:${x.line}`;
+  box.replaceChildren(...[
+    h('div', { class: 'whytop' }, w.answers.length ? h('button', { class: 'ghost', on: { click: () => act.unsay(w.answers.length - 1) } }, '‹ Back') : null, h('small', { class: 'dim' }, q.done || q.lost ? '' : `Question ${w.answers.length + 1}`), h('span', { class: 'grow' }), h('button', { class: 'ghost', on: { click: () => act.unsay(-1) } }, 'New question')),
+    w.way.length ? h('div', { class: 'crumbs' }, w.way.map((x, i) => [i ? h('i', {}, '›') : null, h('button', { title: `${x.title}\n${x.place ? x.place.text : ''}`, on: { click: () => act.unsay(i) } }, x.place ? `line ${x.place.line}` : 'begin')])) : null,
+    q.missing && !q.done ? h('p', { class: 'dim' }, h('span', { class: 'mono' }, `${q.missing.line}  ${q.missing.text}`)) : null,
+    h('h3', { class: q.done && p ? 'born' : '' }, q.done && p ? '★ ' : '', q.title),
+    p ? h('button', { class: `where${q.done ? ' born' : ''}`, on: { click: () => act.place(p, p.step) } }, h('span', { class: 'mono' }, p.text), h('small', {}, where(p))) : null,
+    q.notes.map(t => h('p', { class: 'dim' }, t)),
+    q.groups.map(g => (g.more ? h('details', {}, h('summary', {}, `${g.title} (${g.list.length})`), g.list.map(row)) : h('div', { class: 'group' }, g.title ? h('h4', {}, g.title) : null, g.list.map(row)))),
+  ].flat(2).filter(Boolean));
 }
 // The whole way of the bad value, as a list
 function drawWay(info, act) {

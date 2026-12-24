@@ -38,6 +38,7 @@
       { "command": "codeJourney.toError", "title": "Go to the error", "category": "Code Journey", "icon": "$(error)", "enablement": "codeJourney.open" },
       { "command": "codeJourney.toStart", "title": "Go to the place where the bad value began", "category": "Code Journey", "enablement": "codeJourney.open" },
       { "command": "codeJourney.who", "title": "Who set this value?", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.why", "title": "Something is wrong here. Why?", "category": "Code Journey", "icon": "$(question)", "enablement": "codeJourney.canWhy" },
       { "command": "codeJourney.find", "title": "Search in this run", "category": "Code Journey", "icon": "$(search)", "enablement": "codeJourney.open" },
       { "command": "codeJourney.browser", "title": "Show in the browser", "category": "Code Journey", "icon": "$(link-external)" },
       { "command": "codeJourney.close", "title": "Close the journey", "category": "Code Journey", "icon": "$(close)", "enablement": "codeJourney.open" }
@@ -60,11 +61,13 @@
     ],
     "menus": {
       "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" }],
-      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" }],
+      "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|java)$/", "group": "navigation@9" },
+        { "command": "codeJourney.why", "when": "codeJourney.canWhy && resourceLangId =~ /^(python|javascript|java)$/", "group": "navigation@9" }],
       "view/title": [
         { "command": "codeJourney.back", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@1" },
         { "command": "codeJourney.next", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@2" },
         { "command": "codeJourney.toError", "when": "view == codeJourney.path && codeJourney.failed", "group": "navigation@3" },
+        { "command": "codeJourney.why", "when": "view == codeJourney.path && codeJourney.canWhy", "group": "navigation@4" },
         { "command": "codeJourney.find", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@4" },
         { "command": "codeJourney.compare", "when": "view == codeJourney.path", "group": "navigation@5" },
         { "command": "codeJourney.browser", "when": "view == codeJourney.path && codeJourney.open", "group": "a@1" },
