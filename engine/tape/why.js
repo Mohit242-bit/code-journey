@@ -375,7 +375,7 @@ class Why {
     while (k > 0 && !this.known.has(key(k))) k--;
     let state = this.known.get(key(k));
     if (!state) { this.been = new Set(); this.piece = this.gap = null; state = { q: this.first(from), piece: this.piece, gap: this.gap, been: new Set(this.been) }; k = 0; this.known.set(key(0), state); }
-    for (; k < answers.length && !state.q.found && !state.q.lost; k++) { this.piece = state.piece; this.gap = state.gap; this.been = new Set(state.been); state = { q: this.after(state.q, answers[k]), piece: this.piece, gap: this.gap, been: this.been }; this.known.set(key(k + 1), state); }
+    for (; k < answers.length && !state.q.found && !state.q.lost && !state.q.noCheck; k++) { this.piece = state.piece; this.gap = state.gap; this.been = new Set(state.been); state = { q: this.after(state.q, answers[k]), piece: this.piece, gap: this.gap, been: this.been }; this.known.set(key(k + 1), state); }
     this.state = state;
     const { go, ...q } = state.q;
     void go;
@@ -419,7 +419,7 @@ class Why {
    * from: we come from a function that this line called. Then the values of the line count too: they decide what is called */
   showWay(n, from = -1, all = false) {
     const checks = this.around(n).slice(0, 4), skipped = this.exits(n).filter(x => !checks.some(c => c.event === x.event)), call = this.p.calls[this.p.steps[n].call], up = this.callerOf(call);
-    if (from < 0 && !all && !checks.length && !skipped.length) return up >= 0 ? this.showWay(up, n) : { lost: true, way: [] };
+    if (from < 0 && !all && !checks.length && !skipped.length) return up >= 0 ? this.showWay(up, n) : this.p.calls[this.p.steps[n].call].module ? { noCheck: true, ...this.place(n) } : { lost: true, way: [] };
     if (from < 0 && !all && checks.length + skipped.length === 1 && (up < 0 || call.module)) return this.showCheck(checks[0] || skipped[0]);
     const round = c => { const l = this.v.story.loopsAt(c.step)[0]; return l && !l.late ? this.v.story.roundOf(l, c.step) + 1 : 0; }, used = from < 0 ? [] : this.tops(n).slice(0, 12);
     return { ...this.place(n), here: true, calls: from < 0 ? '' : this.p.calls[this.p.steps[from].call].fn, used: used.map(u => this.words(u)), things: [], checks: checks.map(c => this.checkWords(c)), skipped: skipped.map(c => ({ ...this.checkWords(c), round: round(c) })), caller: up >= 0 && !call.module ? { ...this.place(up), fn: call.fn } : null, way: [], go: { used, checks, skipped, things: [] } };

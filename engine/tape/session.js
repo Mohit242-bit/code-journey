@@ -40,7 +40,7 @@ async function followTape(o, project, about, folder) {
     if (bad) return { card: finish(syntaxCard(bad.file, bad.line, lang.words.syntax(bad.message, bad.code, bad.text, textOf(bad.file)), bad.text)), journey: null, output: bad.output, result: { stdout: '', stderr: bad.output, code: 1, signal: 0, left: [] } };
   }
   state('run');
-  const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: { ...(o.steady ? lang.steady : {}), ...project.env, ...how.env } };
+  const seconds = o.seconds || settings.stop_after_seconds || 10, how = lang.start(project, folder, args), common = { cwd: about.cwd, input: o.input, env: { ...(o.steady ? lang.steady : {}), ...(o.shake ? { CJ_SHAKE: String(o.shake) } : {}), ...project.env, ...how.env } };
   // Does it take long? Then we start the normal program beside it. Only that one can tell "slow" from "never ends".
   let normal = null, tests = null;
   if (project.tests && lang.look && (o.only || o.deep !== false)) { tests = o.only ? { red: [o.only] } : await redTests(project, args, { ...common, seconds, onStart: o.onStart, folder, state }); if (tests.red.length && !tests.broken) fs.writeFileSync(path.join(folder, 'run.only'), tests.red[0], { mode: 0o600 }); }

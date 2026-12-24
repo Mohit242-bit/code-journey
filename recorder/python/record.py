@@ -22,6 +22,9 @@ import weakref
 
 HERE = os.path.abspath(__file__)
 MOST = int(os.environ.get('CJ_EVENTS') or 2400000)            # how many events we keep
+# Compare looks two times at the same program. The second time everything lies at another place in the memory, so that an order that comes from there (a set of objects) changes too
+SHAKE = int(os.environ.pop('CJ_SHAKE', 0))
+shaken = [bytearray(600 + 16 * n) for n in range(SHAKE * 60)] + [bytes(16 * n) for n in range(1, SHAKE * 30)]
 FIRST = bool(os.environ.get('CJ_FIRST'))                      # keep the beginning of a long run, and not its end
 WINDOW, DEPTH = 64, 200                                       # how many values of a list, and how many new things at once
 text = json.dumps

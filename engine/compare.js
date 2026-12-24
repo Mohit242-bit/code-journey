@@ -166,10 +166,10 @@ const touched = r => !r.about.tests && (!!r.journey.rec.touched || (!!r.folder &
 /** C and C++ show memory, the other languages write a diary. Both have a walk() and a describe() */
 const wayOf = run => (run.about.language ? require('./tape/compare') : { walk, describe });
 
-/** Compares two opened runs. again: one more run of the first side, to find values that change in every run. */
-function compareRuns(a, b, { labels, mode, again = null }) {
+/** Compares two opened runs. again: more runs of the first side, to find values that change in every run. */
+function compareRuns(a, b, { labels, mode, again = [] }) {
   const ignore = new Set(), { walk, describe } = wayOf(a);
-  if (again) for (const d of walk(a, again, { most: 500 }).list) ignore.add(d.key);
+  for (const x of [again].flat()) for (const d of walk(a, x, { most: 500 }).list) ignore.add(d.key);
   const w = walk(a, b, { ignore }), list = describe(w);
   let first = 0;
   if (mode === 'inputs') {                                     // the inputs are different, so of course some values are. The first other way says more
@@ -231,13 +231,18 @@ async function compare(o) {
   }
   if (!a.sources) a.sources = {};
   state('compare');
+  const { noOrder } = require('./tape/compare');
   let result = compareRuns(a, b, { labels, mode: o.mode });
   // Are some of these values different in every run (the time, random numbers)? Then the same run a second time shows it.
   if (twice && result.list.length && !result.touched) {
-    const again = await go('again', twice);
-    state('compare');
-    if (wayOf(a).walk(a, again, { most: 500 }).list.length) result = compareRuns(a, b, { labels, mode: o.mode, again });
-    fs.rmSync(again.folder, { recursive: true, force: true });
+    // The order in a Python set of objects comes from their place in the memory. By chance, two runs can have the same order: then we look up to three times
+    const looks = [];
+    for (let left = a.about.language === 'python' && noOrder(a) ? 3 : 1; left > 0 && result.list.length; left--) {
+      const again = await go('again', { ...twice, shake: left });
+      state('compare');
+      if (wayOf(a).walk(a, again, { most: 500 }).list.length) { looks.push(again); result = compareRuns(a, b, { labels, mode: o.mode, again: looks }); }
+      fs.rmSync(again.folder, { recursive: true, force: true });
+    }
   }
   result.runs = [a.id, b.id]; result.cards = [a, b].map(r => ({ status: r.card.status, why: r.card.why || '', seconds: r.about.seconds }));
   [a, b].forEach((r, side) => fs.writeFileSync(path.join(r.folder, 'compare.json'), JSON.stringify({ ...result, side }), { mode: 0o600 }));      // the screen can show both sides

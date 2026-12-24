@@ -393,7 +393,7 @@ class Trail {
     while (q && q.kind !== 'branch' && !STATEMENTS.has(q.kind)) q = this.s.get(q.up);
     return q && q.kind === 'while' && q.name === 'for' ? p.loops.findLast(l => l.call === c.id && l.site === q.id) : null;
   }
-  yielded(event, call) { const { p, t } = this; for (let e = event - 1; e > event - 60 && e >= 0; e--) if (t.op[e] === OP.y) { const c = p.callAt(e), s = this.s.get(t.a[e]); return p.calls[c].from === call || c !== call ? { call: c, event: e, site: (s.parts || [])[0], at: s.id } : null; } else if (t.op[e] === OP.f || t.op[e] === OP.s) { if (p.callAt(e) === call) return null; } return null; }
+  yielded(event, call) { const { p, t } = this; for (let e = event - 1; e > event - 60 && e >= 0; e--) if (t.op[e] === OP.y) { const c = p.callAt(e), s = this.s.get(t.a[e]); return p.calls[c].from === call || c !== call ? { call: c, event: e, site: (s.parts || [])[0], at: s.id } : null; } else if ((t.op[e] === OP.f || t.op[e] === OP.s) && p.stepOf[e] !== p.stepOf[event] && p.callAt(e) === call) return null; return null; }      // this step begins after the yield
 
   // ---------------------------------------------------------------- an expression
 

@@ -163,4 +163,7 @@ function describe(w) {
   }).filter(Boolean);
 }
 
-module.exports = { walk, describe };
+/** Is there a set that holds more than numbers and texts? */
+function noOrder(run) { const { objects, tape } = run.journey; for (const x of objects.values()) if (x.kind === 'set' && x.fields.size > 1) for (const k of x.fields.keys()) if (!/^[sSifTFn]/.test(tape.words[k])) return true; return false; }
+
+module.exports = { walk, describe, noOrder };

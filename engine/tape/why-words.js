@@ -16,6 +16,7 @@ function talk(q) {
     out.notes.push(q.next ? `After this line and before ${at(q, q.next)} no check gave a wrong answer. So the program has no line here that writes the missing text.` : 'After this line no check gave a wrong answer. So the program has no line here that writes the missing text.');
     return out;
   }
+  if (q.noCheck) { out.done = true; out.title = 'This line always runs'; out.notes.push('No check stands around it and it is not in a function. Go back one question: perhaps a value is wrong.'); return out; }
   if (q.gap) {
     out.title = q.next ? `What is missing before ${at(q, q.next)}?` : 'What is missing at the end?';
     out.notes.push(`${q.first ? 'The program begins here' : 'This line wrote the last text before it'}. ${q.checks.length ? 'After that, the program asked these checks.' : 'After that, the program asked no check that I can see.'}`);

@@ -266,7 +266,10 @@ test('Python: a list with if, an own "in", all(), a value through *args, a prope
   const left = click(v, { text: '7]' }, /^\[n for/).groups.find(g => /left out/.test(g.title)); assert.deepEqual(left.list.map(x => x.text), ['1 in rule', '2 in rule', '8 in rule', '9 in rule']);
   // "a/b/c" went through *args. The list came out of groups(), where the check in line 28 is wrong
   q = click(v, { text: 'a/b/c' }, /^parts/); assert.match(q.title, /\["a", "b", "c"\]/);
-  assert.equal(line(click(v, { text: 'a/b/c' }, /^parts/, /^This line should not run/)), at('if len(out) =='));
+  assert.equal(line(q), at('out = []'));
+  const way = q.groups.flatMap(g => g.list).filter(x => /^w/.test(x.answer)).map(x => x.text); assert.ok(way.includes('yield out'), way.join(' ; '));
+  assert.equal(line(click(v, { text: 'a/b/c' }, /^parts/, /^yield out/, /^len\(out\) == n \+ 1/)), at('if len(out) =='));
+  assert.match(click(v, { text: 'end' }, /^This line should not run/).title, /This line always runs/);
   // all(): what was it for every thing?
   const each = click(v, { text: 'False' }).groups[0].list; assert.deepEqual(each.map(x => [x.text, x.value]), [['n < 4   (n = 1)', 'True'], ['n < 4   (n = 2)', 'True'], ['n < 4   (n = 4)', 'False']]);
   // rule.size is a property and runs first. The answer comes from wide()
