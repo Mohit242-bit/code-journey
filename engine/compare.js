@@ -9,6 +9,7 @@ const { variables, sizeOf } = require('./dwarf');
 const { matchLines } = require('./lines');
 const { Side: Pair, walkTwo, placeToLook } = require('./walk');
 const { findVersion, takeOut } = require('./git');
+const os = require('os');
 const { follow, openRun } = require('./session');
 const { BuildError } = require('./build');
 const { View } = require('./view');
@@ -189,6 +190,13 @@ function compareRuns(a, b, { labels, mode, again = null }) {
  * @param {string} [o.run]       the folder of a saved run
  */
 async function compare(o) {
+  /** Many tests: only the first one that is red now is interesting */
+  async function redTest(project, more) {
+    if (!project.tests || !project.language) return undefined;
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-look-'));
+    try { const r = await require('./tape/session').redTests(project, more.args, { cwd: project.cwd || o.cwd || process.cwd(), env: project.env, seconds: o.seconds || 10, folder, ...more }); return r.broken ? undefined : r.red[0]; } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+  }
+
   const state = o.onState || (() => {}), go = async (what, more) => {
     const r = await follow({ ...o, onState: s => state(s, what), first: true, deep: false, steady: true, onOutput: undefined, onBuild: undefined, ...more });
     if (r.card.status === 'build_failed') throw Object.assign(new BuildError(`${what === 'before' ? 'The older version' : 'The program'} could not be built: ${r.card.why}`), { output: r.output });
@@ -207,7 +215,11 @@ async function compare(o) {
     version = findVersion(project.root, o.before || 'HEAD'); folder = await takeOut(project.root, version);
     const name = `${o.before || 'HEAD'} ${version.id.slice(0, 7)}`, old = { source: folder, folder: 'before', name, top: version.top };
     twice = { args, input, version: () => old };
-    a = await go('before', twice); b = await go('now', { args, input });
+    const only = await redTest(project, { args, input, onStart: o.onStart, state });
+    if (only) twice.only = only;
+    a = await go('before', twice);
+    if (only && /no tests ran|\bRan 0 tests/.test(a.stdout + a.result.stderr)) throw new BuildError(`The test ${only} is red now, but the older version (${name}) does not have this test. So I have nothing to compare with.`);
+    b = await go('now', { args, input, only });
     labels = [`before (${name})`, 'now'];
   } else {
     a = openRun(o.run); a.id = path.basename(o.run);

@@ -221,7 +221,7 @@ class Story {
       const words = this.lang.explain ? this.lang.explain(x) : x.text, here = x.type + (words ? ': ' : '');
       if (stops) say(['bad', p.steps.length > n + 1 ? 'Nobody catches this, so the program will end: ' : 'The program stops here: '], code(here + short(words || '', 160)), '.');
       else say('The exception ', code(x.type), ' is thrown', ...(x.text ? [': ', code(short(x.text, 110))] : []), '.', ...(x.caught >= 0 ? [` It is caught in line ${p.steps[x.caught].line}.`] : []));
-    } else if (stops) say(['bad', card.status === 'never_ends' ? 'Here I stopped the program: ' : card.status === 'wrong_output' ? 'Here the output is wrong: ' : 'The program stops here: '], card.why, '.');
+    } else if (stops) say(['bad', /^(never_ends|not_finished)$/.test(card.status) ? 'Here I stopped the program: ' : card.status === 'wrong_output' ? 'Here the output is wrong: ' : 'The program stops here: '], card.why, '.');
     if (call.last === n && call.end >= 0 && !x && s.how !== 'enter') {
       const v = this.resultOf(call), to = this.whereTo(call.from >= 0 ? call.from : call.parent), left = call.end <= p.endOf(n), alone = call.woke && call.from < 0;
       if (left && call.ok && !call.module) say(this.starts(call), ...(call.yields ? [' is finished.'] : v ? [' gives back ', code(short(v.text, 100)), ...(alone ? ['. Who waits for it can go on now.'] : to ? [', and we go back to ', code(to), '.'] : ['.'])] : alone ? [' is finished.'] : [' ends', ...(to ? [', and we go back to ', code(to)] : []), '.']));

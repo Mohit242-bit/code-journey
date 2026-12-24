@@ -389,7 +389,7 @@ class Story {
     const { card } = this, b = card.bad[0];
     void picture;
     if (card.status === 'crash') say(['bad', 'The program stops here'], `: ${card.why}.`);
-    else if (card.status === 'never_ends') say(['bad', 'This loop never ends.']);
+    else if (card.status === 'never_ends' || card.status === 'not_finished') say(['bad', card.status === 'never_ends' ? 'This loop never ends.' : 'This loop did not end.']);
     else if (card.status === 'still_waits') say(['bad', 'The program still waits here'], '.');
     else if (card.status === 'too_much_memory') say(['bad', 'The program was stopped here'], `: ${card.why.replace(', so I stopped it', '')}.`);
     else if (card.status === 'too_big') say(['bad', 'A number is out of range here'], `: ${card.why}. The program goes on with a wrong number.`);

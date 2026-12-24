@@ -3,6 +3,7 @@
 // A fixed table, written by hand. It explains the KIND of the mistake. What is wrong in this program: only the card says that.
 const COMMON = {
   never_ends: ['A loop goes on as long as its check is true. Nothing in these lines makes it false.', 'Which variable should change in every round? Does it change, and in the right direction? Is there a line that ends the loop, like break?'],
+  not_finished: ['A loop goes on as long as its check is true. In the time that I saw, nothing made it false.', 'Which variable should change in every round? Does it change, and in the right direction? Is there a line that ends the loop, like break?'],
   still_waits: ['The program is not broken by itself: it sleeps until something happens that did not happen.', 'Does another part of the program have to send something, or finish first?'],
   waits_for_input: ['The program reads from the keyboard, and nobody typed anything.', null],
   too_much_memory: ['Lists and texts grow as long as somebody puts something in.', 'Does a loop put something into a list in every round? Does it ever end?'],

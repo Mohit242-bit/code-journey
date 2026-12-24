@@ -157,7 +157,7 @@ class Journey {
   // ---------------------------------------------------------------- running
 
   async allow(commands) { return (await vscode.window.showWarningMessage('journey.json wants to run these commands. Allow them for this project?', { modal: true, detail: commands.join('\n') }, 'Allow')) === 'Allow'; }
-  news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] || m.state }); }
+  news(m) { if (m.output !== undefined) this.log.append(m.output); if (m.state && this.progress) this.progress.report({ message: { build: 'building', run: 'running', tests: 'running the tests at normal speed', read: 'reading the recording', 'second check': 'checking for values that were never set' }[m.state] || m.state }); }
 
   /** What to run: the last command of this folder if it belongs to this file, or the file in the editor. */
   async run(uri) {

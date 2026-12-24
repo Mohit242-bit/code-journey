@@ -11,6 +11,7 @@ const { run } = require('./run');
 const { Journey } = require('./journey');
 const { makeCard } = require('./card');
 const { quickLook } = require('./recording');
+const { unsure } = require('./ends');
 const { secondCheck } = require('./second-check');
 const source = require('./source');
 const words = require('./words');
@@ -107,6 +108,7 @@ async function work(o, made) {
     } else if (card.status === 'used_before_set') card.sure = false;
   } else if (second) await second;
   const plain = await normal;
+  if (card.status === 'never_ends' && o.deep !== false && !plain) unsure(card, options.seconds, result, journey.rec.touched);
   if (card.status === 'never_ends' && plain && !plain.timedOut && !plain.waiting) {
     card.status = 'too_slow'; card.bad = []; card.chain = [];
     card.why = `the normal program ends after ${plain.seconds.toFixed(1)} seconds, but recording makes it slower. Give it more time, for example: --seconds ${Math.max(60, 2 * options.seconds)}`;

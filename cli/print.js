@@ -7,7 +7,7 @@ const paint = n => t => (colour ? `\x1b[${n}m${t}\x1b[0m` : t);
 const c = { bold: paint(1), dim: paint(2), red: paint(31), green: paint(32), yellow: paint(33), blue: paint(36) };
 
 const TITLES = {
-  crash: 'CRASH', stopped_itself: 'STOPPED ITSELF', wrong_output: 'WRONG RESULT', never_ends: 'NEVER ENDS', too_slow: 'TOO SLOW', waits_for_input: 'WAITS FOR INPUT',
+  crash: 'CRASH', stopped_itself: 'STOPPED ITSELF', wrong_output: 'WRONG RESULT', never_ends: 'NEVER ENDS', not_finished: 'DID NOT END', too_slow: 'TOO SLOW', waits_for_input: 'WAITS FOR INPUT',
   test_failed: 'A TEST FAILED', used_before_set: 'USED BEFORE IT WAS SET', not_there: 'NOT THERE', too_big: 'NUMBER OUT OF RANGE', still_waits: 'STILL WAITING', too_much_memory: 'TOO MUCH MEMORY', build_failed: 'BUILD FAILED', ok: 'NO ERROR',
 };
 
@@ -19,7 +19,7 @@ const cut = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
 function printCard(card, { cwd, journey, output, brief }) {
   const out = [''], at = p => where(cwd, p), width = Math.max(60, Math.min(process.stdout.columns || 100, 140));
   const title = card.status === 'ok' ? c.green(c.bold(TITLES.ok)) : c.red(c.bold(TITLES[card.status]));
-  const loops = card.status === 'never_ends' || card.status === 'still_waits';
+  const loops = card.status === 'never_ends' || card.status === 'not_finished' || card.status === 'still_waits';
   if (card.status === 'ok') {
     const own = journey.calls.filter(x => x.own).length;
     out.push(`  ${title}   ${number(journey.steps.length)} steps, ${number(own)} ${own === 1 ? 'call' : 'calls'}, ${number(journey.loops.length)} ${journey.loops.length === 1 ? 'loop' : 'loops'}`);
@@ -49,6 +49,7 @@ function printCard(card, { cwd, journey, output, brief }) {
   // In simple words, for people who see this for the first time
   if (card.help && !brief) { out.push('', `  ${c.bold('What this means')}`, ...fold(clean(card.help.means), width - 4)); if (card.help.check) out.push(...fold(clean(card.help.check), width - 4).map(l => c.dim(l))); }
   for (const w of card.warnings || []) out.push(c.dim(`  The compiler warns  ${at(w)}  `) + clean(w.text));
+  for (const t of card.says || []) out.push(...fold(clean(t), width - 10).map((l, i) => c.dim(`  ${i ? '    ' : 'Note'}${l.replace(/^ */, '  ')}`)));
   for (const n of card.notes.slice(0, 3)) out.push(c.dim(`  Note  ${at(n)}  ${clean(n.text)}`));
   for (const a of card.added || []) out.push(c.dim(`  Note  I also built ${clean(a.file)}, because ${clean(a.name)} is written there`));
   if (card.left) out.push(c.dim(`  Note  the program is over, but it started ${card.left.length === 1 ? 'a process that still runs' : 'processes that still run'} (${card.left.length === 1 ? 'number' : 'numbers'} ${card.left.join(', ')})`));

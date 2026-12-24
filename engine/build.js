@@ -119,7 +119,7 @@ function detect(targets, cwd = process.cwd()) {
 // main.py: nothing is built. The program is started with a recorder of its own.
 function tapeProject(language, targets, cwd) {
   const file = (language.fileOf && language.fileOf(targets, cwd)) || path.resolve(cwd, targets.find(t => language.files.test(t)));
-  if (!exists(file)) throw new BuildError(`There is no file ${path.relative(cwd, file)}${near(file)}`);
+  if (file !== cwd && !exists(file)) throw new BuildError(`There is no file ${path.relative(cwd, file)}${near(file)}`);
   const root = rootOf(file === cwd ? path.join(cwd, 'x') : file, language.signs), tool = language.find(root, file);
   if (!tool) throw new BuildError((language.missingFor && language.missingFor(file)) || language.missing);
   let settings;

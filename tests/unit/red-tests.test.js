@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { write } = require('../helpers/try');
 const { follow } = require('../../engine/session');
 const { detect } = require('../../engine/build');
+const { compare } = require('../../engine/compare');
 const { LANGUAGES, targetOf } = require('../../engine/tape/languages');
 
 const python = LANGUAGES.python.find('/'), node = LANGUAGES.javascript.find('/'), types = LANGUAGES.javascript.find('/', 'a.ts');
@@ -131,6 +132,38 @@ if __name__ == "__main__":
   assert.equal(a.card.status, 'test_failed'); assert.equal(a.card.test, 'CartTest.test_b_two'); assert.equal(place(a.card.stopped), 'test_unit.py:14'); assert.equal(place(a.card.born), 'cart.py:11'); assert.match(a.card.why, /3 != 6/);
   assert.equal(b.card.status, 'test_failed'); assert.equal(place(b.card.stopped), 'test_unit.py:21'); assert.equal(place(b.card.born), 'cart.py:16');
   assert.equal(c.card.status, 'test_failed'); assert.match(c.card.test, /test_b_two$/);
+});
+const BOX = 'RATES = {"normal": 20, "food": 5}\n\n\ndef set_rate(name, rate):\n    RATES[name] = rate\n\n\ndef tax(price, kind="normal"):\n    return price * RATES[kind] // 100\n';
+const BOXES = 'import unittest\nimport box\n\n\nclass BoxTest(unittest.TestCase):\n    def test_a_change(self):\n        box.set_rate("normal", 10)\n        self.assertEqual(box.tax(100), 10)\n\n    def test_b_tax(self):\n        self.assertEqual(box.tax(200), 40)\n\n    def test_c_food(self):\n        self.assertEqual(box.tax(200, "food"), 10)\n';
+test('a test that is only red after another test: a fact, and the line that changed the setting', { skip: !pytest && 'no pytest here' }, async () => {
+  const files = { 'pyproject.toml': '', 'box.py': BOX, 'test_box.py': BOXES }, [a, b] = await Promise.all([run(files, 'pytest'), run(files, 'python3 -m unittest')]);
+  for (const r of [a, b]) {
+    assert.equal(r.card.status, 'test_failed'); assert.match(r.card.why, /not true.*\(alone, this test is green\)$/); assert.deepEqual(r.card.tests.alone, 'green'); assert.equal(r.card.tests.green, 2); assert.equal(r.card.tests.red.length, 1);
+    assert.match(JSON.stringify([r.card.chain, r.card.more]), /box\.py","line":5/); assert.match(r.card.says.join(' '), /2 green, 1 red.*only red after the other tests/);
+  }
+});
+test('many tests: only the red one is recorded. A test that is red only sometimes. Tests that need too long', { skip: !pytest && 'no pytest here' }, async () => {
+  const slow = 'def work():\n    n = 0\n    for i in range(300000):\n        n += i % 7\n    return n\n', many = `from slow import work\n\n\n${[1, 2, 3, 4].map(k => `def test_${k}():\n    assert work() == 899997\n\n\n`).join('')}`;
+  const [a, b, c] = await Promise.all([
+    run({ 'pyproject.toml': '', 'slow.py': slow, 'test_slow.py': `${many}def test_red():\n    assert len([1]) == 2\n`, 'test_other.py': 'def test_ok():\n    assert True\n' }, 'pytest'),
+    run({ 'pyproject.toml': '', 'test_mark.py': 'import os\n\n\ndef test_mark():\n    old = os.path.exists("mark")\n    open("mark", "w").close()\n    assert old\n' }, 'pytest'),
+    run({ 'pyproject.toml': '', 'slow.py': slow, 'test_slow.py': many }, 'pytest', { seconds: 2 }),
+  ]);
+  assert.equal(a.card.test, 'test_red'); assert.deepEqual([a.card.tests.green, a.card.tests.red], [5, ['test_slow.py::test_red']]); assert.ok(a.journey.steps.length < 40, `${a.journey.steps.length} steps`);
+  assert.equal(b.card.status, 'ok'); assert.equal(b.card.tests.alone, 'changes'); assert.match(b.card.says.join(' '), /red at normal speed, but green when I recorded it/);
+  assert.equal(c.card.status, 'too_slow'); assert.match(c.card.why, /^all 4 tests are green/);
+});
+test('Compare with an older version: only the red test, on both sides', { skip: !pytest && 'no pytest here' }, async () => {
+  const cwd = write({ 'pyproject.toml': '', 'box.py': BOX, 'test_box.py': 'import box\n\n\ndef test_food():\n    assert box.tax(200, "food") == 10\n\n\ndef test_tax():\n    assert box.tax(200) == 40\n' }), git = (...a) => spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...a], { cwd });
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'one'); fs.writeFileSync(path.join(cwd, 'box.py'), BOX.replace('// 100', '// 101'));
+  const { result: r } = await compare({ mode: 'before', targets: ['-m', 'pytest'], cwd });
+  assert.equal(r.list[r.first].at.file, 'box.py'); assert.equal(r.list[r.first].at.line, 9); assert.equal(r.list[r.first].changed, true); assert.ok(r.steps.every(n => n < 20), String(r.steps));
+  fs.appendFileSync(path.join(cwd, 'test_box.py'), '\n\ndef test_new():\n    assert box.tax(1000) == 200\n'); fs.writeFileSync(path.join(cwd, 'box.py'), BOX.replace('// 100', '// 100 if price < 500 else 0'));
+  await assert.rejects(compare({ mode: 'before', targets: ['-m', 'pytest'], cwd }), /test_new is red now, but the older version .* does not have this test/);
+});
+test('a program that writes files and does not end: I do not claim that it never ends', { skip: !python && 'no Python here' }, async () => {
+  const { card } = await run({ 'a.py': 'open("mark", "w").close()\nn = 1\nwhile n > 0:\n    n += 1\n' }, 'a.py', { seconds: 2 });
+  assert.equal(card.status, 'not_finished'); assert.match(card.why, /^the program did not end in 2 seconds$/); assert.match(card.says[0], /I do not know if it ends later.*a file\.$/);
 });
 test('Python looks in the wrong folder for a module of the project', { skip: !python && 'no Python here' }, async () => {
   const r = await run({ 'pyproject.toml': '', 'shop/cart.py': CART, 'tools/show.py': 'from shop.cart import Cart\nprint(Cart())\n' }, 'tools/show.py');

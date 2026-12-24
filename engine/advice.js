@@ -43,6 +43,7 @@ const STATUS = {
   not_there: ['A std::optional is a box that can be empty. The program took the value out of an empty box. C++ does not check this for you, so it got rubbish.', 'Ask first: if (x) … or give a value for this case: x.value_or(0).'],
   used_before_set: ['A new variable in a function, and memory from malloc(), hold old rubbish until you put something in. So the result can be different each time.', 'Set it when you make it: int sum = 0;   Look also at an "if" that sets it only sometimes. calloc() gives you memory full of zeros.'],
   never_ends: ['A loop goes on as long as its check is true. Nothing in these lines makes it false.', 'Which variable should change in every round? Does it change, and in the right direction? Is there a ; directly after while (…) ?'],
+  not_finished: ['A loop goes on as long as its check is true. In the time that I saw, nothing made it false.', 'Which variable should change in every round? Does it change, and in the right direction? Is there a ; directly after while (…) ?'],
   still_waits: ['The program is not broken by itself: it sleeps until something happens that did not happen.', 'Two threads that wait for each other never go on: take the locks everywhere in the same order.'],
   waits_for_input: ['The program reads from the keyboard, and nobody typed anything.', null],
   too_much_memory: ['Memory from malloc() stays yours until you give it back with free().', 'Does a loop ask for memory in every round? Does it ever end?'],

@@ -83,7 +83,7 @@ async function doRun(words) {
     if (!o.json) console.log(c.dim(`  Again: ${[again.name, ...again.args].join(' ')}`));
   }
   const say = o.json ? () => {} : x => { if (process.stderr.isTTY) process.stderr.write(`\r\x1b[K${x ? c.dim('  ' + x + ' …') : ''}`); };
-  const names = { build: 'building', run: '', read: 'reading the recording', 'second check': 'checking for values that were never set' };
+  const names = { build: 'building', run: '', tests: 'running the tests at normal speed', read: 'reading the recording', 'second check': 'checking for values that were never set' };
   const seconds = o.seconds === undefined ? undefined : Number(o.seconds);
   if (seconds !== undefined && !(seconds > 0)) throw new BuildError('--seconds needs a number, for example --seconds 60');
   const events = o.events === undefined ? undefined : Number(o.events);

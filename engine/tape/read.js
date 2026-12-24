@@ -25,11 +25,14 @@ const STATEMENTS = new Set(['line', 'if', 'while', 'for', 'try', 'except', 'matc
 class Sites {
   constructor(file) {
     this.list = [null]; this.files = [];
+    let base, now = 0;                                  // Python: the places of a file count from its start, and 7.5 is place 7 of this file
+    const place = v => (Array.isArray(v) ? v.map(place) : typeof v === 'number' && !Number.isInteger(v) ? Math.floor(v) + base : v);
     for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
       if (!l) continue;
       let x;
       try { x = JSON.parse(l); } catch { break; }              // the last line can be cut off
-      if (x[0] === 'F') { const text = x[3].replace(/\r\n?/g, '\n').replace(/^\ufeff/, ''); this.files[x[1]] = { path: x[2], text, lines: text.split('\n') }; continue; }
+      if (x[0] === 'F') { const text = x[3].replace(/\r\n?/g, '\n').replace(/^\ufeff/, ''); this.files[x[1]] = { path: x[2], text, lines: text.split('\n') }; base = x[4]; now = x[1]; continue; }
+      if (base !== undefined) { for (let i = 0; i < 2; i++) x[i] = place(x[i]); x[2] = now; for (const k of Object.keys(x[9])) x[9][k] = place(x[9][k]); }
       const [id, up, f, line, col, endLine, endCol, kind, name, more] = x;
       this.list[id] = { ...more, id, up, file: f, line, col, endLine, endCol, kind, name };
     }

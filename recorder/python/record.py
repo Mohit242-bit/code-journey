@@ -7,8 +7,10 @@ import sys
 AT_START = set(sys.modules)
 import ast
 import builtins
+import hashlib
 import io
 import json
+import marshal
 import os
 import importlib.machinery
 import importlib.util
@@ -284,8 +286,10 @@ def content(x, box):
         names_ = of_type(c, '__dict__').get('__slots__', ())
         for s in ([names_] if isinstance(names_, str) else names_ if isinstance(names_, (tuple, list)) else ()):
             if s not in ('__dict__', '__weakref__'):
-                try:
-                    out_.append((s, object.__getattribute__(x, s if not s.startswith('__') or s.endswith('__') else '_' + of_type(c, '__name__').lstrip('_') + s)))
+                d = of_type(c, '__dict__').get(s if not s.startswith('__') or s.endswith('__') else '_' + of_type(c, '__name__').lstrip('_') + s)
+                try:                                          # straight from its place. By its name we could get a property of a class below, and that runs the program
+                    if type(d) is types.MemberDescriptorType:
+                        out_.append((s, d.__get__(x)))
                 except AttributeError:
                     pass
     if issubclass(t, BaseException):
@@ -851,11 +855,21 @@ HIDDEN = {'locals', 'vars', 'dir', 'eval', 'exec', 'super', 'globals'}      # th
 SIGNS = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/', ast.FloorDiv: '//', ast.Mod: '%', ast.Pow: '**', ast.LShift: '<<', ast.RShift: '>>', ast.BitOr: '|', ast.BitAnd: '&', ast.BitXor: '^', ast.MatMult: '@', ast.USub: '-', ast.UAdd: '+', ast.Invert: '~'}
 MATCH = getattr(ast, 'Match', None)
 site_count = 0
+MARK = 0x5C0DE0C0DE5A170000000                                # in the changed code of a file, place 7 of this file is written as MARK + 7. See ready()
+TWICE = MARK * 2                                              # and 7 * 2 + 1 as TWICE + 15
+
+
+class Id(int):                                                # the number of a place, counted from the start of its file
+    pass
+
+
+def for_diary(v):                                             # 7.5 in the diary: place 7 of this file. No other number has a half
+    return v + 0.5 if type(v) is Id else [for_diary(x) for x in v] if type(v) in (list, tuple) else v
 
 
 class Scope:
     def __init__(self, kind, site, up):
-        self.kind, self.site, self.up, self.bound, self.free, self.sleeps, self.inner = kind, site, up, set(), {}, False, False
+        self.kind, self.site, self.up, self.bound, self.free, self.sleeps, self.inner, self.far = kind, site, up, set(), {}, False, False, False       # far: it uses a variable of a function around it
 
 
 def bound_names(body, args=None):
@@ -922,14 +936,13 @@ class Change:
         return len(self.lines[line - 1].encode('utf-8', 'surrogatepass')[:c].decode('utf-8', 'surrogatepass').encode('utf-16-le', 'surrogatepass')) // 2
 
     def site(self, node, kind, name='', **more):
-        global site_count
-        site_count += 1
+        k = Id(len(self.sites) + 1)
         end = getattr(node, 'end_lineno', None) or node.lineno
-        self.sites.append([site_count, self.up, self.file, node.lineno, self.col(node.lineno, node.col_offset), end, self.col(end, getattr(node, 'end_col_offset', None) or 0), kind, name, more])
-        return site_count
+        self.sites.append([k, self.up, self.file, node.lineno, self.col(node.lineno, node.col_offset), end, self.col(end, getattr(node, 'end_col_offset', None) or 0), kind, name, more])
+        return k
 
     def more(self, k, **what):
-        self.sites[k - self.sites[0][0]][9].update(what)
+        self.sites[k - 1][9].update(what)
 
     def under(self, k, f, *a, **more):
         old, self.up = self.up, k
@@ -955,7 +968,10 @@ class Change:
         return new
 
     def num(self, k):
-        return ast.Constant(value=k)
+        return ast.Constant(value=MARK + k if k else 0)
+
+    def num2(self, k, flag):
+        return ast.Constant(value=TWICE + k * 2 + flag)
 
     def do(self, node, hook, *args):
         return self.at(ast.Expr(value=self.call(hook, node, *args)), node)
@@ -971,11 +987,14 @@ class Change:
         s = self.scope
         if name in s.bound:
             return {'scope': 'g' if s.kind == 'module' else 'l' if s.kind == 'function' else 'k', 'owner': s.site}
-        s = s.up
+        between, s = [s], s.up
         while s is not None:
             if s.kind == 'function' and name in s.bound:
                 s.inner = True
+                for q in between:
+                    q.far = True
                 return {'scope': 'f', 'owner': s.site}
+            between.append(s)
             s = s.up
         return {'scope': 'g'}
 
@@ -1086,7 +1105,7 @@ class Change:
         self.more(k, of=of, args=args, method=method)
         if plain:
             return n if f.id == 'super' else self.call('e', n, self.num(k), n), k
-        n.func = self.call('c', n.func, self.num(k * 2 + method), n.func)
+        n.func = self.call('c', n.func, self.num2(k, method), n.func)
         return self.call('r', n, self.num(k), n), k
 
     def words(self, f):
@@ -1243,7 +1262,7 @@ class Change:
             self.comps = comps[:]
         body, b = self.under(k, self.expr, n.body)
         self.scope, self.comps = outer, comps
-        start = self.call('in', n, self.num(k), self.values(n.args), *self.outer(outer))
+        start = self.call('in', n, self.num(k), self.values(n.args), *(self.outer(outer) if s.far else []))      # without need, no hidden variable: some libraries exchange the code of a function, and then the number of these must fit
         # (start, result)[1], and the end is always noted: _cj_lam calls the body as a function
         inner = ast.Lambda(args=ast.arguments(posonlyargs=[], args=[], vararg=None, kwonlyargs=[], kw_defaults=[], kwarg=None, defaults=[]), body=self.call('b', n, self.num(b), body))
         n.body = self.call('lam', n, start, self.at(inner, n))
@@ -1282,7 +1301,7 @@ class Change:
             self.more(k, of=o)
             names[k] = self.mangled(t.attr)
             t.value = self.call('o', t.value, t.value)
-            after.insert(0, self.do(t, 'q', self.num(k * 2)))
+            after.insert(0, self.do(t, 'q', self.num2(k, 0)))
         elif isinstance(t, ast.Subscript):
             k = self.site(t, 'item', '', **{'from': source, 'set': 1})
             t.value, o = self.under(k, self.expr, t.value)
@@ -1296,11 +1315,11 @@ class Change:
             else:
                 t.value = t.value.args[0]
                 return
-            after.insert(0, self.do(t, 'q', self.num(k * 2 + 1)))
+            after.insert(0, self.do(t, 'q', self.num2(k, 1)))
         elif isinstance(t, ast.Starred):
             self.target(t.value, 0, after)
         elif isinstance(t, (ast.Tuple, ast.List)):
-            parts = self.sites[source - self.sites[0][0]][9].get('parts') if source and self.sites[source - self.sites[0][0]][7] == 'build' else None
+            parts = self.sites[source - 1][9].get('parts') if source and self.sites[source - 1][7] == 'build' else None
             star = next((i for i, x in enumerate(t.elts) if isinstance(x, ast.Starred)), len(t.elts))
             for i, e in enumerate(t.elts):
                 if parts and len(parts) == len(t.elts) and not any(isinstance(x, ast.Starred) for x in t.elts):
@@ -1345,7 +1364,7 @@ class Change:
         first = n.body[len(doc)] if len(n.body) > len(doc) else n.body[0]
         body = self.under(k, self.body, n.body[len(doc):])
         self.comps, self.scope = comps, outer
-        start = self.call('in', first, self.num(k), self.values(n.args), *self.outer(outer))
+        start = self.call('in', first, self.num(k), self.values(n.args), *(self.outer(outer) if s.far else []))
         need = s.sleeps or s.inner
         begin = ast.Assign(targets=[self.me(s, ast.Store())], value=start) if need else ast.Expr(value=start)
         self.at(begin, first)
@@ -1505,7 +1524,7 @@ class Change:
         n.iter, v = self.under(k, self.expr, n.iter)
         after = []
         self.under(k, self.target, n.target, v, after)
-        for s in self.sites[k - self.sites[0][0]:]:
+        for s in self.sites[k - 1:]:
             if s[9].get('set'):
                 s[9]['each'] = 1
         self.more(k, value=v)
@@ -1607,19 +1626,74 @@ def h_imp(k, x):
         add('w%d\t%s\n' % (k, w))
 
 
-def change(source, file):
+def change(data, file):
     """The text of an own file -> (code that notes everything, number of the module)."""
-    source = source if isinstance(source, str) else decode(source)
-    tree = ast.parse(source, file)
+    global site_count
+    kept = keep_name(data, file)
+    try:
+        with open(kept[0], 'rb') as f:
+            found = f.read(32) == kept[1] and marshal.loads(f.read())
+    except (OSError, ValueError, EOFError, TypeError):        # not there, or only half of it
+        found = None
+    if not found:
+        source = decode(data)
+        tree = ast.parse(source, file)
+        name = os.path.splitext(os.path.basename(file))[0]
+        c = Change(source.replace('\r\n', '\n').replace('\r', '\n').replace('\f', ' '), 0, name)
+        tree, _ = c.module(tree)
+        found = compile(tree, file, 'exec', dont_inherit=True), source, len(c.sites), ''.join(text(for_diary(s[:9]) + [{k: for_diary(v) for k, v in s[9].items()}]) + '\n' for s in c.sites)
+        keep_it(kept, found)
+    code, source, many, sites = found
     if file not in files:
         files[file] = len(files)
         codes.add(file)
-    name = os.path.splitext(os.path.basename(file))[0]
-    c = Change(source.replace('\r\n', '\n').replace('\r', '\n').replace('\f', ' '), files[file], name)
-    tree, k = c.module(tree)
-    diary.sites.write(text(['F', files[file], file, source]) + '\n' + ''.join(text(s) + '\n' for s in c.sites))
+    base = site_count
+    site_count += many
+    diary.sites.write(text(['F', files[file], file, source, base]) + '\n' + sites)
     diary.sites.flush()
-    return compile(tree, file, 'exec', dont_inherit=True), k
+    return ready(code, base, many), base + 1
+
+
+def ready(code, base, many):
+    """In the kept code the places count from 1. Here every place gets its number in this run."""
+    def one(v):
+        if type(v) is types.CodeType:
+            return ready(v, base, many)
+        if type(v) is int and v > MARK:
+            if v <= MARK + many:
+                return v - MARK + base
+            if TWICE < v <= TWICE + many * 2 + 1:
+                return v - TWICE + base * 2
+        return v
+    return code.replace(co_consts=tuple([one(v) for v in code.co_consts]))
+
+
+# Changing a file takes much longer than running it. So the changed code is kept in .journey/cache, like Python does it with .pyc files.
+def keep_name(data, file):
+    global me
+    if me is None:
+        with open(HERE, 'rb') as f:
+            me = hashlib.sha256(f.read() + sys.version.encode()).digest()
+    return os.path.join(cache, hashlib.sha256(file.encode('utf-8', 'surrogatepass')).hexdigest()[:24]) if cache else '', hashlib.sha256(me + data).digest()
+
+
+def keep_it(kept, found):
+    global not_program
+    if not cache:
+        return
+    not_program = ident()                                     # this is our own work. See watch()
+    try:
+        os.makedirs(cache, exist_ok=True)
+        half = '%s.%d.%d' % (kept[0], os.getpid(), threading.get_ident())
+        with open(half, 'wb') as f:
+            f.write(kept[1] + marshal.dumps(found))
+        os.replace(half, kept[0])                             # at once: another run never sees half of a file
+    except (OSError, ValueError):                             # a full disk is no reason to stop
+        pass
+    not_program = 0
+
+
+me, cache, not_program, only = None, '', 0, ''
 
 
 def decode(data):
@@ -1667,12 +1741,15 @@ def install():
     class Unittest(SourceFileLoader):                         # when unittest is loaded, we ask it to tell us about red tests
         def exec_module(self, module):
             super().exec_module(module)
-            red_unittest(module.TestResult)
+            if hasattr(module, 'TestResult'):
+                red_unittest(module.TestResult)
+            elif only:
+                only_this(module.BaseTestSuite, only)
 
     class Finder:
         def find_spec(self, name, path=None, target=None):
             spec = PathFinder.find_spec(name, path, target)
-            if name == 'unittest.result' and spec is not None and type(spec.loader) is SourceFileLoader:
+            if name in ('unittest.result', 'unittest.suite') and spec is not None and type(spec.loader) is SourceFileLoader:
                 spec.loader = Unittest(spec.loader.name, spec.loader.path)
                 return spec
             if spec is not None and type(spec.loader) is SourceFileLoader and is_ours(spec.origin):
@@ -1703,6 +1780,17 @@ def red_unittest(result):
         setattr(result, name, new)
 
 
+def test_id(test):                                            # a part of a test (subTest) belongs to the test around it
+    return getattr(test, 'test_case', test).id()
+
+
+def only_this(suite, wanted):                                 # unittest: all other tests stay out
+    def add_test(self, test, old=suite.addTest):
+        if not hasattr(test, 'id') or test_id(test) == wanted:
+            old(self, test)
+    suite.addTest = add_test
+
+
 class Red:                                                    # the same for pytest
     def pytest_exception_interact(self, node, call, report):
         red(call.excinfo.value, node.nodeid)
@@ -1711,11 +1799,79 @@ class Red:                                                    # the same for pyt
 def start_pytest(words):
     """Like python3 -m pytest. It may not change the text of the test files (we do that), may not write into the project, and stops after the first red test."""
     import pytest
-    words = ['--assert=plain', '-p', 'no:cacheprovider', '--maxfail=1'] + words
+
+    class Only:                                               # we know already which test is red: all others stay out
+        def pytest_collection_modifyitems(self, session, config, items):
+            items[:] = [x for x in items if x.nodeid == only]
+
+        if int(pytest.__version__.split('.')[0]) >= 7:
+            def pytest_ignore_collect(self, collection_path, config):
+                if collection_path.suffix == '.py' and collection_path.name not in ('conftest.py', '__init__.py') and collection_path != config.rootpath / only.split('::')[0]:
+                    return True
+    sys.exit(int(pytest.main(for_pytest(words, '--assert=plain', '--maxfail=1'), plugins=[Red()] + [Only()] * bool(only))))
+
+
+def for_pytest(words, *more):
+    words = ['-p', 'no:cacheprovider', *more] + words
     for module, option in (('xdist', '-n0'), ('pytest_cov', '--no-cov')):      # other processes have no diary
         if importlib.util.find_spec(module) is not None:
             words.append(option)
-    sys.exit(int(pytest.main(words, plugins=[Red()])))
+    return words
+
+
+class Look:
+    """python3 record.py --first <file> -m pytest …: runs the tests as they are, without a diary, and only writes down which ones are red.
+    Then the diary is made for one test. So nobody waits for the green ones."""
+    def __init__(self, file):
+        self.file, self.green, self.reds, self.broken, self.since, self.session = file, 0, [], False, 0, None
+
+    def write(self, over=False):
+        with open(self.file, 'w', encoding='utf-8') as f:
+            json.dump({'green': self.green, 'red': self.reds, 'broken': self.broken, 'over': over}, f)
+
+    def red(self, name):
+        import time
+        self.since = self.since or time.monotonic()
+        if name not in self.reds:
+            self.reds.append(name)
+            self.write()
+        return time.monotonic() - self.since > 3              # a few more names are good to know, but nobody should wait for them
+
+    # ---- pytest calls these
+    def pytest_sessionstart(self, session):
+        self.session = session
+
+    def pytest_collectreport(self, report):                   # a file with tests that could not even be loaded
+        if report.failed:
+            self.broken = True
+            self.red(report.nodeid)
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed and self.red(report.nodeid):
+            self.session.shouldstop = 'enough red tests'
+        self.green += report.when == 'call' and report.passed
+
+    def start(self, kit, words):
+        sys.path[0] = os.getcwd()
+        step_aside(sys.path[0])
+        if kit == 'pytest':
+            import pytest
+            code = int(pytest.main(for_pytest(words), plugins=[self]))
+        else:
+            import unittest
+            look, result = self, unittest.TestResult
+            for name in ('addError', 'addFailure', 'addSubTest', 'addSuccess'):
+                def new(self, test, *a, old=getattr(result, name), name=name):
+                    old(self, test, *a)
+                    if name == 'addSuccess':
+                        look.green += 1
+                    elif a[-1] is not None and look.red(test_id(test)):
+                        self.stop()
+                setattr(result, name, new)
+            sys.argv[:] = ['python3 -m unittest'] + words
+            code = int(not unittest.main(module=None, exit=False).result.wasSuccessful())
+        self.write(True)
+        sys.exit(code)
 
 
 def restart():
@@ -1778,10 +1934,15 @@ def clean(tb):                                                # nobody wants to 
 
 
 def start():
-    global diary, out, root, FEW
+    global diary, out, root, cache, only, FEW
     folder, root, target = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
     diary = Diary(folder)
     out = diary.out
+    if os.path.exists(os.path.join(folder, 'run.only')):
+        with open(os.path.join(folder, 'run.only'), encoding='utf-8') as f:
+            only = f.read()
+    runs = os.path.dirname(os.path.abspath(folder))
+    cache = os.path.join(os.path.dirname(runs), 'cache', 'python') if os.path.basename(runs) == 'runs' else ''
     FEW = (lambda x: (lambda y: sys.getrefcount(y))(x))([])   # as in: program -> h_r(x) -> fresh(x)
     for name, f in list(globals().items()):
         if name.startswith('h_'):
@@ -1894,7 +2055,7 @@ def watch(folder):
     done = []
 
     def seen_(what, args):
-        if done or not (what in CHANGES or (what == 'open' and (isinstance(args[1], str) and any(c in args[1] for c in 'wax+') or args[1] is None and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR)))):
+        if done or not_program == ident() or not (what in CHANGES or (what == 'open' and (isinstance(args[1], str) and any(c in args[1] for c in 'wax+') or args[1] is None and isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR)))):
             return
         if what == 'open' and (str(args[0]).startswith(folder) or args[0] in ('/dev/null', os.devnull)):
             return
@@ -1911,4 +2072,6 @@ def watch(folder):
 CHANGES = {'os.remove', 'os.rename', 'os.rmdir', 'os.mkdir', 'os.truncate', 'os.link', 'os.symlink', 'os.chmod', 'shutil.rmtree', 'shutil.move', 'subprocess.Popen', 'os.system', 'os.posix_spawn', 'os.exec', 'socket.connect', 'socket.bind', 'sqlite3.connect', 'smtplib.send', 'os.kill'}
 keep = []
 if __name__ == '__main__':
+    if sys.argv[1] == '--first':
+        Look(sys.argv[2]).start(sys.argv[4], sys.argv[5:])
     start()

@@ -52,7 +52,9 @@ const LANGUAGES = {
     tiny: ['try.py', 'total = 0\nfor i in [1, 2, 3]:\n    total += i\nprint(total)\n'],
     missing: 'I need Python 3.8 or newer, and I did not find it. On Ubuntu: sudo apt install python3',
     start(project, folder, args) { return { program: project.tool.program, args: [path.join(RECORDER, 'python/record.py'), folder, project.root, ...project.target, ...args] }; },
-    normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
+    normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args], env: { PYTHONDONTWRITEBYTECODE: '1' } }; },
+    /** Which tests are red? Runs them at normal speed and writes the answer into a file */
+    look(project, args, file) { return { ...this.normal(project, args), args: [path.join(RECORDER, 'python/record.py'), '--first', file, ...project.target, ...args] }; },
   },
   javascript: {
     id: 'javascript', name: 'JavaScript', files: /\.[cm]?[jt]s$/, starters: /^node(js)?$/,
@@ -105,7 +107,8 @@ const languageOf = targets => (targets[0] === '-m' ? LANGUAGES.python : Object.v
 const starterOf = word => Object.values(LANGUAGES).find(l => l.starters.test(path.basename(word || ''))) || null;
 /** What a person types in the terminal -> what to start and what the program gets: python3 -m shop 5 -> { targets: ['-m', 'shop'], args: ['5'] } */
 function targetOf(words) {
-  const l = words.length > 1 ? starterOf(words[0]) : null, rest = l ? words.slice(1) : words;
+  if (/^(pytest|py\.test)$/.test(path.basename(words[0] || ''))) return { targets: ['-m', 'pytest'], args: words.slice(1) };
+  const l = words.length > 1 ? starterOf(words[0]) || (words[0] === '-m' ? LANGUAGES.python : null) : null, rest = l && words[0] !== '-m' ? words.slice(1) : words;
   if (l) while (rest.length > 1 && /^-/.test(rest[0]) && rest[0] !== '-m' && rest[0] !== '--') rest.shift();       // python3 -u main.py
   if (l && l.id === 'python' && rest[0] === '-m') return { targets: rest.slice(0, 2), args: rest.slice(2) };
   const split = rest.indexOf('--');
