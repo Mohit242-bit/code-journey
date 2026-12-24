@@ -16,6 +16,8 @@ Nobody has to install packages, and there are none. Please keep it like that.
 - **Send a program where the card is wrong.** Make it as small as you can, put it into `tests/bugs/`, and mark the right line with `/*CAUSE*/`. The first line can hold the input and the right result: `// IN 10,20 OUT 30`. For Python, JavaScript and Java the mark is `# CAUSE` or `// CAUSE`, and the first line is `// OUT "30"`, `// crash` or `// hang`.
 - **Explain a mistake better.** The fixed texts for beginners are in `engine/advice.js` (C, C++) and `engine/tape/advice.js` (Python, JavaScript, Java).
 
+- **Try "Why?" on your own program.** `cj why "the wrong text"`. If it ends with "I lost the trail here", or at a wrong line, send us the smallest program that shows it. The biggest open points stand in [docs/WEAK-SPOTS.md](docs/WEAK-SPOTS.md).
+
 **Rules for the bug card**
 
 1. The card shows facts from the recording. It never guesses.

@@ -1,6 +1,6 @@
 # Code Journey
 
-**Press Run on a normal program in Python, JavaScript, Java, C or C++ and see what happened.** If it fails, you see where it stopped, which value was bad, and the lines that value came through. If it does not fail, you can watch it run: every step, every loop round, every value.
+**Press Run on a normal program in Python, JavaScript, TypeScript, Java, C or C++ and see what happened.** If it fails, you see where it stopped, which value was bad, and the lines that value came through. If it does not fail, you can watch it run: every step, every loop round, every value.
 
 No AI. No breakpoints. Nothing leaves your computer.
 
@@ -40,13 +40,21 @@ $ cj run --expect 6 basket.js
   ★ basket.js:16  return { tea: 2, cup: '4' }[name];      .cup = "4" was copied here
 ```
 
+**2. "This is wrong. Why?"** In a big program nobody can know which of 10,000 steps you did not want. So the tool asks you. Click on the wrong text of the output. You see the line that made it, and the values that this line used. Say which one is wrong, and so on, until you stand at the line where the mistake began. (For Python, JavaScript and Java.)
+
+```text
+$ cj why "Total: 9"            this text is wrong. Why?
+$ cj why main.py:12            line 12 did not run. Why?
+$ cj why --end                 something is missing at the end. Why?
+```
+
 It also says in simple words what this kind of mistake means and what people usually check. These explanations are a fixed list, not a guess about your program.
 
-**2. Watch it run.** Go forward and back, one step or one loop round at a time. One sentence says what each step does. Click a value to see who set it.
+**3. Watch it run.** Go forward and back, one step or one loop round at a time. One sentence says what each step does. Click a value to see who set it.
 
 ![Sorting: the current loop round, the array as boxes, and a table of all rounds](docs/pictures/loop.png)
 
-**3. Compare two runs** (only C and C++ until now). An input that works against one that fails, or your code now against your last commit. You see the first place where they are different.
+**4. Compare two runs.** An input that works against one that fails, or your code now against your last commit. You see the first place where they are different.
 
 ```text
 $ cj compare --good bread --bad butter bill.c
@@ -55,6 +63,8 @@ $ cj compare --good bread --bad butter bill.c
       bread   then line 27: return it;
       butter  then line 28: it = it->next;
 ```
+
+**5. Start with a red test.** `cj run test_shop.py`: all tests run at normal speed, and then only the first red one is recorded. It works with `pytest`, `unittest` and the test runner inside Node.js (`node --test`).
 
 ## Try it
 
@@ -65,7 +75,8 @@ $ cj compare --good bread --bad butter bill.c
 | Language | What must be there | Tested with | What it understands |
 |---|---|---|---|
 | Python | Python 3.8 or newer | only 3.12 | files, modules, packages, `async`, threads, your `.venv` |
-| JavaScript | Node.js 18 or newer | only 20 | files, `require` and `import`, `await`, classes, timers, small servers |
+| JavaScript | Node.js 18 or newer | 20 and 24 | files, `require` and `import`, `await`, classes, timers, small servers |
+| TypeScript | Node.js 22.18 or newer | only 24 | the same, with types and `enum` |
 | Java | a JDK 17 or newer | only 21 | single files, packages, Maven and Gradle folders (`src/main/java`), `.jar` files in `lib/` |
 | C and C++ | clang 14 or newer (`sudo apt install clang`) | only 18 | single files, Makefiles, CMake, `.so` files of your own |
 
@@ -117,23 +128,37 @@ We plant a bug, write down the right line **before** the first run, and then loo
 | Real C programs, **wrong result** | 13 | 0 | 2 | 1 | 10 |
 | Real C programs, never ends | 1 | 0 | 1 | 0 | 0 |
 
-So: **good for crashes, and good for small programs. Weak for wrong results in big programs.** We have planted bugs in real programs only for C. For the other languages we do not know this number yet. Two of the bugs in the real programs were not planted by us: they were really there.
+So: **good for crashes, and good for small programs. Weak for wrong results in big programs.** Two of the bugs in the real programs were not planted by us: they were really there.
 
-For wrong results in C and C++ use **Compare**. We compared the program before and after the bug was planted, with the same input. The first difference was the right line in **37 of 44** bugs, and at most three lines beside it in 1 more.
+**Wrong results in real programs.** We also planted 53 bugs in real Python, JavaScript and Java programs (Jinja2, markdown-it-py, js-yaml, Handlebars, JavaParser, networkx and others). The card alone finds none of them. "Why?" and Compare do:
+
+| Right line | The card alone | "Why?" | Compare |
+|---|---|---|---|
+| 21 bugs that the tool had never seen, **first try** | 0 of 21 | 10 of 20 | 18 of 21 |
+| the same 21, after we repaired what they showed us | 0 of 21 | 13 of 20 | 20 of 21 |
+| 20 bugs that we used to make the tool better | 0 of 20 | 20 of 20 | 20 of 20 |
+| 11 red tests in networkx, jsonschema and mpmath | 0 of 11 | not measured | 11 of 11 |
+| 44 bugs in C | | not for C | 37 of 44 |
+
+For Compare we ran the program before and after the bug was planted, with the same input: "it worked yesterday". For "Why?" a small program gave the answers, and it always knew which value was wrong. A person does not always know that, and we have not tested it with people yet. (One of the 21 changes nothing in the output, so there is nothing to ask.)
+
+All weak spots, and what we do about them: [docs/WEAK-SPOTS.md](docs/WEAK-SPOTS.md).
 
 **Healthy programs** must not get a false alarm and must print exactly the same as without us. This is true for 123 of 123 unusual small programs (67 in C and C++, 21 in JavaScript, 20 in Python, 15 in Java: threads, signals, generators, streams, a changed output …), for 5 of 5 runs of real C programs, and for a run of a real Java project with 35,000 lines.
 
-**Speed:** from Enter to the card 0.3 to 0.8 seconds for a small program. A C project with 236,000 lines: about 16 seconds for the first build, then about 2 seconds after a change. A Java project with 35,000 lines: about 7 to 9 seconds after a change, 1 to 2 seconds if nothing changed. (Measured on a normal PC that was also busy with other work.)
+**Speed:** from Enter to the card 0.3 to 0.8 seconds for a small program. A C project with 236,000 lines: about 16 seconds for the first build, then about 2 seconds after a change. A Java project with 35,000 lines: about 7 to 9 seconds after a change, 1 to 2 seconds if nothing changed. A Python project with 286 files: 7 to 8 seconds the first time, then 2.8 seconds. (Measured on a normal PC that was also busy with other work.)
 
 ## What it cannot do
 
-- Only Linux on x86-64. No Windows, no Mac yet. No TypeScript, Go, Rust, C# yet.
+- Only Linux on x86-64. No Windows, no Mac yet. No Go, Rust, C# yet.
 - Recording makes a program slower: 30 to 130 times in C if it only calculates. JavaScript and Java lose more, because they are normally very fast: a loop with 3 million rounds needs 4 to 9 seconds. Programs that run for many minutes are too much.
 - It keeps the last part of a long run (2 to 4 million events). If the beginning is lost, it says so.
 - It follows **your** code. Libraries and packages of other people run normally, but you do not see their steps. If they change a value, it says: *"I did not see who did it"*.
-- JavaScript: no pages in a browser, no worker threads, no code from `eval`, no test programs like jest.
+- JavaScript: no pages in a browser, no worker threads, no code from `eval`, no test programs like Jest, Vitest or Mocha.
+- TypeScript: no `namespace`, no decorators (`@something`), no `.tsx` files.
 - Java: it is compiled two times, so the first start of a big project takes some seconds. Maven and Gradle are not started: the `.jar` files must be in `lib/`, `libs/` or `target/dependency`, or named in `journey.json`.
-- Compare knows only C and C++.
+- "Why?" does not work for C and C++ yet. It cannot see code that a program writes for itself, like the templates of Handlebars.
+- Java tests with JUnit are not supported yet.
 - To protect your computer: a program that takes too much memory is stopped, and a recording needs at most about 250 MB on the disk.
 - It shows facts from the recording and never guesses. Sometimes this means: *"I lost the trail here."*
 

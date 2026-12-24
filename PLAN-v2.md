@@ -501,6 +501,14 @@ One phase at a time. After each one I stop and wait for your "yes".
 
 Three languages share one engine (`engine/tape/`). A new language needs only a recorder and a file with its words.
 
+Added on 24 December 2026 (all numbers and all open points: `docs/WEAK-SPOTS.md`):
+
+- Compare for Python, JavaScript and Java. In real programs the right line was first in 40 of 41 wrong results (first try on 21 new ones: 18).
+- "This is wrong. Why?" and "Why did this line not run?", for Python, JavaScript and Java. First try on 20 wrong results in real programs: 10 right lines. After we repaired what it showed: 13.
+- Files with tests (`pytest`, `unittest`, `node --test`): only the first red test is recorded.
+- TypeScript with Node.js 22.18 or newer, also `enum`.
+- The changed Python code is kept, so a big project starts faster.
+
 The first plan for this phase was:
 
 **Do:** a recorder with `sys.monitoring` (Python 3.12 or newer) that answers the same questions as in part 7. The screen stays the same.
@@ -512,7 +520,7 @@ The first plan for this phase was:
 
 ### Phase 8. More
 
-Mac, ARM, TypeScript, Go. One at a time. (C++, JavaScript and Java are done, see phase 6.)
+Mac, ARM, Windows, Go. One at a time. (C++, JavaScript, TypeScript and Java are done, see phase 6.)
 
 ### How we test honestly
 
