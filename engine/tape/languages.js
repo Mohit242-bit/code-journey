@@ -72,7 +72,7 @@ const LANGUAGES = {
     missing: 'I need Node.js 18 or newer, and I did not find it. You get it from nodejs.org',
     missingFor: file => (/\.[cm]?ts$/.test(file) ? 'For TypeScript I need Node.js 22.18 or newer (it can take the types out by itself), and I did not find it. You get it from nodejs.org' : null),
     start(project, folder, args) { return { program: project.tool.program, args: ['--expose-internals', '--no-memory-reducer', ...bigStack(), path.join(RECORDER, 'javascript/record.js'), folder, project.root, ...project.target, ...args] }; },
-    normal(project, args) { return { program: project.tool.program, args: [...project.target, ...args] }; },
+    normal(project, args) { return { program: project.tool.program, args: [...(/\.[cm]?ts$/.test(project.files[0]) ? ['--experimental-transform-types', '--no-warnings'] : []), ...project.target, ...args] }; },
   },
   java: {
     id: 'java', name: 'Java', files: /\.java$/, starters: /^java$/,

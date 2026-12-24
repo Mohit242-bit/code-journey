@@ -44,15 +44,27 @@ class Change {
   constructor(acorn, source, file, name, isModule, o) {
     this.src = source; this.file = file; this.name = name; this.isModule = isModule; this.o = o;
     this.sites = []; this.starts = [0]; this.up = 0; this.scope = null; this.quiet = 0; this.loops = []; this.byId = new Map(); this.hint = '';
-    for (let i = source.indexOf('\n'); i >= 0; i = source.indexOf('\n', i + 1)) this.starts.push(i + 1);
+    this.added = o.added || [];                                  // letters that nobody wrote, see types.js
+    const wrote = this.added.length ? o.wrote : source;
+    for (let i = wrote.indexOf('\n'); i >= 0; i = wrote.indexOf('\n', i + 1)) this.starts.push(i + 1);
     this.tree = acorn.parse(source, { ecmaVersion: 'latest', sourceType: isModule ? 'module' : 'script', allowReturnOutsideFunction: !isModule, allowHashBang: true, allowAwaitOutsideFunction: isModule, preserveParens: true });
   }
 
   // ---------------------------------------------------------------- places
 
-  place(at) { let lo = 0, hi = this.starts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.starts[m] <= at) lo = m + 1; else hi = m; } return [lo, at - this.starts[lo - 1]]; }
+  /** Where does this stand in the text of the person? */
+  real(at, isEnd) {
+    let less = 0;
+    for (const a of this.added) {
+      if (isEnd ? at <= a.at : at < a.at) break;
+      if (isEnd ? at <= a.at + a.size : at < a.at + a.size) return isEnd ? a.to : a.from;
+      less += a.size;
+    }
+    return at - less;
+  }
+  place(at, isEnd = false) { if (this.added.length) at = this.real(at, isEnd); let lo = 0, hi = this.starts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.starts[m] <= at) lo = m + 1; else hi = m; } return [lo, at - this.starts[lo - 1]]; }
   site(n, kind, name = '', more = {}) {
-    const id = this.o.next(), [line, col] = this.place(n.start), [endLine, endCol] = this.place(n.end), s = [id, this.up, this.file, line, col, endLine, endCol, kind, name, more];
+    const id = this.o.next(), [line, col] = this.place(n.start), [endLine, endCol] = this.place(n.end, true), s = [id, this.up, this.file, line, col, endLine, endCol, kind, name, more];
     this.sites.push(s); this.byId.set(id, s);
     if (more.set || kind === 'function' || kind === 'module' || kind === 'class') this.o.info[id] = { name, kind, file: this.file, scope: more.scope, owner: more.owner, params: more.params };
     return id;
@@ -537,7 +549,7 @@ class Change {
 
   /** A list of lines -> the pieces to exchange */
   list(all) { return all.map(n => [n.start, n.end, this.stmt(n).join('')]); }
-  stmt(n) { const f = this['s_' + n.type]; if (f) return f.call(this, n); const k = this.site(n, 'line', n.type); return [this.step(k), this.src.slice(n.start, n.end), '']; }
+  stmt(n) { if (this.added.some(a => a.quiet && n.end > a.at && n.end <= a.at + a.size)) return ['', this.src.slice(n.start, n.end), '']; const f = this['s_' + n.type]; if (f) return f.call(this, n); const k = this.site(n, 'line', n.type); return [this.step(k), this.src.slice(n.start, n.end), '']; }
   step(k) { return `${this.go(k)};`; }
   go(k) { return this.scope.home.sleeps ? `_cj_g(${k},${this.me()})` : `_cj_s(${k})`; }
   /** The lines that belong to an if or a loop, always between { } */

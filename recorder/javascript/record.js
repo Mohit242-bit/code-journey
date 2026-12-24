@@ -11,6 +11,7 @@ const util = require('util');
 const Module = require('module');
 const { fileURLToPath } = require('url');
 const { Change } = require('./change');
+const { moreThanTypes } = require('./types');
 
 const { isProxy, isPromise, isDate, isRegExp, isMap, isSet, isTypedArray, isArgumentsObject, isModuleNamespaceObject, isBoxedPrimitive, isNativeError, isGeneratorObject } = util.types;
 const { writeSync, openSync, closeSync, renameSync, existsSync, writeFileSync, readFileSync } = fs;                    // the program may change fs later
@@ -649,20 +650,25 @@ function isOurs(file) {
   if (!file || !file.startsWith(root + path.sep) || file.startsWith(__dirname + path.sep)) return false;
   return !file.slice(root.length + 1).split(path.sep).slice(0, -1).some(p => LEFT_OUT.has(p));
 }
-/** TypeScript: Node.js takes the types out and puts spaces there, so every letter stays at its place */
+/** TypeScript: Node.js takes the types out and puts spaces there, so every letter stays at its place. Before that, we change the few things that are more than types: see types.js */
 const isTypes = file => /\.[cm]?ts$/.test(file);
+function prepare(text, file) { const { text: t, added } = moreThanTypes(acorn, text.replace(/^\ufeff/, '')); return { text: strip(t, file), added }; }
 function strip(text, file) {
   const save = process.emitWarning;
   process.emitWarning = () => {};
-  try { return require('internal/modules/typescript').stripTypeScriptModuleTypes(text, file).replace(/\n\n\/\/# sourceURL=.*$/, ''); } finally { process.emitWarning = save; }
+  try { return require('internal/modules/typescript').stripTypeScriptModuleTypes(text, file).replace(/\n\n\/\/# sourceURL=.*$/, ''); } catch (e) {
+    const m = /^[^\n]*?:(\d+)\n/.exec(e.stack || '');            // the types are wrong, or there is an enum: more than types
+    if (!wrongText) wrongText = { e, file, line: m ? +m[1] : 1, text, code: e.code };
+    throw e;
+  } finally { process.emitWarning = save; }
 }
 const looksLikeModule = text => { try { return acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }).body.some(n => /^(Import|Export)/.test(n.type)); } catch { return false; } };
 /** The text of an own file -> the text that notes everything. shown: what the person wrote, with the types */
-function change(source, file, isModule, shown = source) {
+function change(source, file, isModule, shown = source, added = []) {
   if (source.length > 200000 && source.length / source.split('\n').length > 400) return null;      // made by a machine: a bundle
   const n = files.has(file) ? files.get(file) : files.size;
   source = source.replace(/^\ufeff/, ''); shown = shown.replace(/^\ufeff/, '');
-  const c = new Change(acorn, source, n, path.basename(file).replace(/\.[cm]?[jt]s$/, ''), isModule, { next: () => ++siteCount, raw, globals, info, made: (k, name) => { madeAs[k] = name; }, origin: (k, src, start, end) => { origins[k] = [src, start, end]; } }), out = c.whole();
+  const c = new Change(acorn, source, n, path.basename(file).replace(/\.[cm]?[jt]s$/, ''), isModule, { added, wrote: shown, next: () => ++siteCount, raw, globals, info, made: (k, name) => { madeAs[k] = name; }, origin: (k, src, start, end) => { origins[k] = [src, start, end]; } }), out = c.whole();
   for (const s of out.sites) { if (s[7] === 'class') info[s[0]].ctor = s[9].ctor; if (s[9].module) info[s[0]].module = s[9].module; sites[s[0]] = s.slice(0, 7); }
   files.set(file, n);
   texts[n] = { source: shown, text: out.text, file };
@@ -674,9 +680,9 @@ function install() {
   const compile = Module.prototype._compile;
   Module.prototype._compile = function (content, file, ...rest) {
     if (!isOurs(file)) { if (/node_modules/.test(file)) touch(); return compile.call(this, content, file, ...rest); }
-    let c = null, shown = content;
-    if (isTypes(file)) { content = strip(content, file); rest[0] = rest[0] === 'module-typescript' || (rest[0] !== 'commonjs-typescript' && looksLikeModule(content)) ? 'module' : 'commonjs'; }
-    try { bad = null; c = change(content, file, rest[0] === 'module', shown); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }          // a mistake in the text: Node.js explains it better than we do
+    let c = null, shown = content, added;
+    if (isTypes(file)) { ({ text: content, added } = prepare(content, file)); rest[0] = rest[0] === 'module-typescript' || (rest[0] !== 'commonjs-typescript' && looksLikeModule(content)) ? 'module' : 'commonjs'; }
+    try { bad = null; c = change(content, file, rest[0] === 'module', shown, added); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }          // a mistake in the text: Node.js explains it better than we do
     if (!c) return wrong(file, content, bad, () => compile.call(this, content, file, ...rest));
     if (rest[0] === 'module') return compile.call(this, c.text, file, ...rest);
     const me = h_in(c.site, [], null, 0);
@@ -687,12 +693,16 @@ function install() {
   translators.set('module', function (url, given, ...rest) {
     const file = nameOf(url), box = given && typeof given === 'object' && !ArrayBuffer.isView(given) && !(given instanceof ArrayBuffer) && 'source' in given, source = box ? given.source : given;      // newer versions give an object that holds the text
     if (!isOurs(file)) { if (/node_modules/.test(file)) touch(); return load.call(this, url, given, ...rest); }
-    const t = typeof source === 'string' ? source : Buffer.from(source.buffer || source, source.byteOffset || 0, source.byteLength).toString('utf8'), use = text => { if (!box) return text; given.source = text; return given; };
-    let c = null;
-    try { bad = null; c = change(t, file, true, isTypes(file) ? readFileSync(file, 'utf8') : t); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }
+    let t = typeof source === 'string' ? source : Buffer.from(source.buffer || source, source.byteOffset || 0, source.byteLength).toString('utf8'), use = text => { if (!box) return text; given.source = text; return given; };
+    let c = null, shown = t, added;
+    if (isTypes(file)) { shown = readFileSync(file, 'utf8'); ({ text: t, added } = prepare(shown, file)); }
+    try { bad = null; c = change(t, file, true, shown, added); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }
     return c ? load.call(this, url, use(c.text), ...rest) : wrong(file, t, bad, () => load.call(this, url, use(source), ...rest));
   });
   // A file without import and export that is loaded by "import": it goes the way of require(), where we wait for it
+  // TypeScript with import and export: we take the types out ourselves, see above
+  const typed = translators.get('module-typescript');
+  if (typed) translators.set('module-typescript', function (url, ...rest) { return (isOurs(nameOf(url)) ? translators.get('module') : typed).call(this, url, ...rest); });
   for (const kind of ['commonjs', 'commonjs-typescript']) {
     const old = translators.get(kind);
     if (old) translators.set(kind, function (url, given, ...rest) { if (given && typeof given === 'object' && 'source' in given && isOurs(nameOf(url))) { given.source = null; return translators.get('commonjs').old.call(this, url, given, ...rest); } return old.call(this, url, given, ...rest); });
@@ -786,7 +796,7 @@ function start() {
     const n = thrown(e);
     if (fatal.call(this, e, fromPromise)) return true;         // the program handles it itself
     add(`X${n}\n`);
-    if (wrongText && wrongText.e === e) { const { file: f, line, text } = wrongText; writeFileSync(path.join(folder, 'run.syntax'), stringify([f, line, e.message, text.split('\n')[line - 1] || '', 'SyntaxError'])); }
+    if (wrongText && wrongText.e === e) { const { file: f, line, text } = wrongText; writeFileSync(path.join(folder, 'run.syntax'), stringify([f, line, wrongText.code === 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX' ? `${e.message.replace(/^TypeScript | is not supported in strip-only mode$/g, '')} is more than a type, and Node.js cannot run it. I follow TypeScript with the help of Node.js, so I cannot follow this file yet.` : e.message, text.split('\n')[line - 1] || '', 'SyntaxError'])); }
     farewell(e);
     process.reallyExit(process.exitCode || 1);
     return true;

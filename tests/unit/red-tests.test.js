@@ -247,3 +247,34 @@ test('a program with this name in the folder wins, and tests are not started for
   assert.equal(detect(['test_me.py'], cwd).tests, undefined); assert.equal(detect(['test_own.py'], cwd).tests, undefined);
   if (pytest) assert.equal(detect(['a_test.py'], cwd).shown, '-m pytest a_test.py');
 });
+test('TypeScript: enum, and private in a constructor. Everything stays at its place', { skip: !types && 'no Node.js that knows TypeScript' }, async () => {
+  const shape = `export enum Kind {
+  Small = 1,
+  Big = Small << 2,   // 4
+  Huge,
+  Name = 'name', 'two words' = "x",
+}
+export const enum Side { Left, Right }
+class Base { constructor(public title: string) {} }
+export class Box extends Base {
+  constructor(private readonly size: number | null, protected kinds: Map<string, Kind> = new Map(), title: string) {
+    super(title);
+    this.kinds.set(title, Kind.Big);
+  }
+  half(): number { return this.size!.valueOf() / 2; }
+  kind(name: string): Kind { return this.kinds.get(name) as Kind; }
+}
+`, main = `import { Kind, Side, Box } from './shape.ts';
+function inside() { enum Own { A, B = 10, C } return [Own.A, Own.C, Own[10]].join(); }
+const box = new Box(7, undefined, 'tea');
+console.log(Kind[4], Kind.Huge, Kind.Name, Side.Right, JSON.stringify(Kind), inside());
+console.log(box.half(), box.kind('tea'), box.title);
+const empty = new Box(null, undefined, 'cup');
+console.log(empty.half());
+`;
+  const r = await run({ 'package.json': '{"type":"module"}', 'shape.ts': shape, 'main.ts': main }, 'main.ts'), plain = spawnSync(types.program, ['--experimental-transform-types', '--no-warnings', 'main.ts'], { cwd: r.cwd, encoding: 'utf8' });
+  assert.equal(r.result.stdout, plain.stdout); assert.match(plain.stdout, /^Big 5 name 1 .*0,11,B\n3\.5 4 tea\n$/);
+  assert.equal(r.card.status, 'crash'); assert.match(r.card.why, /this\.size.* is null/); assert.equal(place(r.card.stopped), 'shape.ts:14'); assert.equal(place(r.card.born), 'main.ts:6');
+  const chain = r.card.chain.map(x => `${place(x)} ${x.why}`).join('\n'); assert.match(chain, /shape\.ts:10 .*size/, chain);
+  const bad = await run({ 'a.ts': 'namespace A { export const x = 1; }\nconsole.log(A.x);\n' }, 'a.ts'); assert.equal(bad.card.status, 'build_failed'); assert.match(bad.card.why, /more than a type, and Node\.js cannot run it/); assert.equal(place(bad.card.stopped), 'a.ts:1');
+});
