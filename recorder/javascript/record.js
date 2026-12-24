@@ -13,7 +13,7 @@ const { fileURLToPath } = require('url');
 const { Change } = require('./change');
 
 const { isProxy, isPromise, isDate, isRegExp, isMap, isSet, isTypedArray, isArgumentsObject, isModuleNamespaceObject, isBoxedPrimitive, isNativeError, isGeneratorObject } = util.types;
-const { writeSync, openSync, closeSync, renameSync, existsSync, writeFileSync } = fs;                    // the program may change fs later
+const { writeSync, openSync, closeSync, renameSync, existsSync, writeFileSync, readFileSync } = fs;                    // the program may change fs later
 const { getPrototypeOf, getOwnPropertyDescriptor: own, defineProperty, keys: keysOf } = Object, { stringify } = JSON, { isArray } = Array, now = Date.now, apply = Reflect.apply;
 const NativeTypeError = TypeError, NativeError = Error, codeOf = Function.prototype.toString;
 const MOST = Number(process.env.CJ_EVENTS) || 2400000;          // how many events we keep
@@ -504,6 +504,8 @@ function thrown(e) {
   add(`x${n}\t${type}\t${stringify(message.length > 500 ? message.slice(0, 500) + '…' : message)}\t${at[0]}\t${at[1]}\t${stringify([mro, more])}\n`);
   return n;
 }
+/** The stack of an error. In newer versions of Node.js it is no plain field, but a small function of the engine */
+const stackOf = e => { try { const d = own(e, 'stack'); return d && 'value' in d ? d.value : d && d.get && isNativeError(e) ? e.stack : peek(e, 'stack'); } catch { return undefined; } };
 /** File and line. The line that runs now knows it, except if nothing of ours runs: then the text of the exception does */
 function whereOf(e, isThing) {
   const list = isThing ? linesOf(e) : [];
@@ -515,15 +517,16 @@ function whereOf(e, isThing) {
 }
 /** An import that did not work. Node.js puts the line before the message, and there it takes our text of the line. We put the original line there */
 function repair(e) {
-  const t = own(e, 'stack'), m = t && typeof t.value === 'string' && /^((?:file:\/\/)?(\/[^\n]*)):(\d+)\n([^\n]*)\n( *)(\^+)/.exec(t.value), f = m && files.get(fromUrl(m[1]));
+  const t = stackOf(e), m = typeof t === 'string' && /^((?:file:\/\/)?(\/[^\n]*)):(\d+)\n([^\n]*)\n( *)(\^+)/.exec(t), f = m && files.get(fromUrl(m[1]));
   if (f === undefined || f === null || f === false || !m[4].includes('_cj_')) return;
   const col = columnOf(f, +m[3], m[5].length + 1);
-  try { e.stack = `${m[1]}:${m[3]}\n${texts[f].source.split('\n')[m[3] - 1] || ''}\n${' '.repeat(Math.max(0, col - 1))}${m[6]}${t.value.slice(m[0].length)}`; } catch { /* it is frozen */ }
+  try { e.stack = `${m[1]}:${m[3]}\n${texts[f].source.split('\n')[m[3] - 1] || ''}\n${' '.repeat(Math.max(0, col - 1))}${m[6]}${t.slice(m[0].length)}`; } catch { /* it is frozen */ }
 }
 /** A file or a name that an import wants is not there. Which line asked for it, and what is there? { at: [file, line], more } */
 function filesOf(e, more, at) {
-  const t = peek(e, 'message'), code = more.code || '', stack = peek(e, 'stack');
-  if (typeof t !== 'string') return null;
+  const t = peek(e, 'message'), code = more.code || '';
+  if (typeof t !== 'string' || t.startsWith('Maximum call stack')) return null;      // no room left: do as little as possible
+  const stack = stackOf(e);
   let g, out = null, from;
   const file = u => files.get(fromUrl(u)), line = (f, test) => { const k = Object.keys(texts[f].imports = texts[f].imports || importsOf(texts[f].source)).find(q => test(q)); return k ? [f, texts[f].imports[k]] : [f, 1]; };
   const near = p => { try { return fs.readdirSync(path.dirname(p)).filter(n => !n.startsWith('.')).slice(0, 300); } catch { return []; } };
@@ -558,7 +561,7 @@ function exportsOf(source, isModule) {
 }
 function linesOf(e) {
   let t;
-  try { t = peek(e, 'stack'); if (t === UNSURE) t = e.stack; } catch { return []; }
+  try { t = stackOf(e); if (t === UNSURE) t = e.stack; } catch { return []; }
   const out = [];
   if (typeof t === 'string') for (const l of t.split('\n')) { const m = /(?:\(|at (?:async )?)(?:file:\/\/)?(\/[^()]*):(\d+):(\d+)\)?$/.exec(l), f = m && files.get(m[1]); if (f !== undefined && f !== null) out.push([f, +m[2], +m[3]]); }
   return out;
@@ -645,16 +648,24 @@ function isOurs(file) {
   if (!file || !file.startsWith(root + path.sep) || file.startsWith(__dirname + path.sep)) return false;
   return !file.slice(root.length + 1).split(path.sep).slice(0, -1).some(p => LEFT_OUT.has(p));
 }
-/** The text of an own file -> the text that notes everything */
-function change(source, file, isModule) {
+/** TypeScript: Node.js takes the types out and puts spaces there, so every letter stays at its place */
+const isTypes = file => /\.[cm]?ts$/.test(file);
+function strip(text, file) {
+  const save = process.emitWarning;
+  process.emitWarning = () => {};
+  try { return require('internal/modules/typescript').stripTypeScriptModuleTypes(text, file).replace(/\n\n\/\/# sourceURL=.*$/, ''); } finally { process.emitWarning = save; }
+}
+const looksLikeModule = text => { try { return acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }).body.some(n => /^(Import|Export)/.test(n.type)); } catch { return false; } };
+/** The text of an own file -> the text that notes everything. shown: what the person wrote, with the types */
+function change(source, file, isModule, shown = source) {
   if (source.length > 200000 && source.length / source.split('\n').length > 400) return null;      // made by a machine: a bundle
   const n = files.has(file) ? files.get(file) : files.size;
-  source = source.replace(/^\ufeff/, '');
-  const c = new Change(acorn, source, n, path.basename(file).replace(/\.[cm]?js$/, ''), isModule, { next: () => ++siteCount, raw, globals, info, made: (k, name) => { madeAs[k] = name; }, origin: (k, src, start, end) => { origins[k] = [src, start, end]; } }), out = c.whole();
+  source = source.replace(/^\ufeff/, ''); shown = shown.replace(/^\ufeff/, '');
+  const c = new Change(acorn, source, n, path.basename(file).replace(/\.[cm]?[jt]s$/, ''), isModule, { next: () => ++siteCount, raw, globals, info, made: (k, name) => { madeAs[k] = name; }, origin: (k, src, start, end) => { origins[k] = [src, start, end]; } }), out = c.whole();
   for (const s of out.sites) { if (s[7] === 'class') info[s[0]].ctor = s[9].ctor; if (s[9].module) info[s[0]].module = s[9].module; sites[s[0]] = s.slice(0, 7); }
   files.set(file, n);
-  texts[n] = { source, text: out.text, file };
-  writeSync(sitesFile, [['F', n, file, source], ...out.sites].map(s => stringify(s) + '\n').join(''));
+  texts[n] = { source: shown, text: out.text, file };
+  writeSync(sitesFile, [['F', n, file, shown], ...out.sites].map(s => stringify(s) + '\n').join(''));
   return out;
 }
 function install() {
@@ -662,22 +673,40 @@ function install() {
   const compile = Module.prototype._compile;
   Module.prototype._compile = function (content, file, ...rest) {
     if (!isOurs(file)) { if (/node_modules/.test(file)) touch(); return compile.call(this, content, file, ...rest); }
-    let c = null;
-    try { bad = null; c = change(content, file, rest[0] === 'module'); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }          // a mistake in the text: Node.js explains it better than we do
+    let c = null, shown = content;
+    if (isTypes(file)) { content = strip(content, file); rest[0] = rest[0] === 'module-typescript' || (rest[0] !== 'commonjs-typescript' && looksLikeModule(content)) ? 'module' : 'commonjs'; }
+    try { bad = null; c = change(content, file, rest[0] === 'module', shown); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }          // a mistake in the text: Node.js explains it better than we do
     if (!c) return wrong(file, content, bad, () => compile.call(this, content, file, ...rest));
     if (rest[0] === 'module') return compile.call(this, c.text, file, ...rest);
     const me = h_in(c.site, [], null, 0);
     try { return compile.call(this, c.text, file, ...rest); } catch (e) { throw h_xx(e, me); } finally { h_out(me); }
   };
   const { translators } = require('internal/modules/esm/translators'), load = translators.get('module');
-  translators.set('module', function (url, source, ...rest) {
-    const file = url.startsWith('file:') ? fromUrl(url.replace(/[?#].*$/, '')) : '';
-    if (!isOurs(file)) { if (/node_modules/.test(file)) touch(); return load.call(this, url, source, ...rest); }
-    const t = typeof source === 'string' ? source : Buffer.from(source.buffer || source, source.byteOffset || 0, source.byteLength).toString('utf8');
+  const nameOf = url => (url.startsWith('file:') ? fromUrl(url.replace(/[?#].*$/, '')) : '');
+  translators.set('module', function (url, given, ...rest) {
+    const file = nameOf(url), box = given && typeof given === 'object' && !ArrayBuffer.isView(given) && !(given instanceof ArrayBuffer) && 'source' in given, source = box ? given.source : given;      // newer versions give an object that holds the text
+    if (!isOurs(file)) { if (/node_modules/.test(file)) touch(); return load.call(this, url, given, ...rest); }
+    const t = typeof source === 'string' ? source : Buffer.from(source.buffer || source, source.byteOffset || 0, source.byteLength).toString('utf8'), use = text => { if (!box) return text; given.source = text; return given; };
     let c = null;
-    try { bad = null; c = change(t, file, true); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }
-    return c ? load.call(this, url, c.text, ...rest) : wrong(file, t, bad, () => load.call(this, url, source, ...rest));
+    try { bad = null; c = change(t, file, true, isTypes(file) ? readFileSync(file, 'utf8') : t); } catch (e) { if (!(e instanceof SyntaxError) && !(e instanceof RangeError)) throw e; bad = e.loc || null; }
+    return c ? load.call(this, url, use(c.text), ...rest) : wrong(file, t, bad, () => load.call(this, url, use(source), ...rest));
   });
+  // A file without import and export that is loaded by "import": it goes the way of require(), where we wait for it
+  for (const kind of ['commonjs', 'commonjs-typescript']) {
+    const old = translators.get(kind);
+    if (old) translators.set(kind, function (url, given, ...rest) { if (given && typeof given === 'object' && 'source' in given && isOurs(nameOf(url))) { given.source = null; return translators.get('commonjs').old.call(this, url, given, ...rest); } return old.call(this, url, given, ...rest); });
+    if (old) translators.get(kind).old = old;
+  }
+  // import './cart' and import './cart.js' in a TypeScript project mean ./cart.ts. Node.js alone does not know this
+  if (typeof Module.registerHooks === 'function' && isTypes(target)) Module.registerHooks({ resolve(name, about, next) {
+    try { return next(name, about); } catch (e) {
+      const from = about.parentURL && about.parentURL.startsWith('file:') ? nameOf(about.parentURL) : '';
+      if (!/^\.\.?\//.test(name) || !isOurs(from)) throw e;
+      const f = path.resolve(path.dirname(from), name), found = [f + '.ts', f + '.mts', f.replace(/\.([cm]?)js$/, '.$1ts'), path.join(f, 'index.ts')].find(x => x !== f && existsSync(x));
+      if (!found) throw e;
+      return next('./' + path.relative(path.dirname(from), found), about);
+    }
+  } });
 }
 function wrong(file, text, bad, f) {
   const note = e => { if (e instanceof SyntaxError) { const m = new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\d+)`).exec(e.stack || ''); wrongText = { e, file, line: m ? +m[1] : bad ? bad.line : 1, text, col: m ? -1 : bad ? bad.column : 0 }; } return e; };
