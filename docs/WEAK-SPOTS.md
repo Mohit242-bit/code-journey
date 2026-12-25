@@ -57,6 +57,20 @@ The row "first try" is the honest one: a new program that the tool has never see
 
 **Still weak.** In 7 of the 20 the way ended at another line. The reasons: more than one value was wrong and the other one was chosen, a template language wrote code that we cannot see, or only the order in a dictionary was wrong.
 
+**"Why?" for C and C++ (25 December 2026).** It works in the browser, in the terminal and in VS Code. In small programs it is good, in big programs it is weak:
+
+| | Right line |
+|---|---|
+| 85 small C and C++ programs: is there a way of answers to the right line? | 84 of 85 |
+| 44 bugs in real C programs, **first try** | **7 of 44** |
+| 24 of these bugs, after we used them to repair the tool and the test | 15 of 24 |
+| The other 20, not looked at before this run | **4 of 20** (before the repair: 3 of 20) |
+| All 44: is there any way of answers to the right line? (all buttons tried) | 36 of 44 |
+
+What this means: the repairs helped with the bugs that we looked at, and almost not at all with new ones. The way to the right line is usually there, and often short (1 to 5 answers). But a line in C uses many values at the same time, the message often comes far away from the mistake, and the small program that gives the answers often takes another button. We do not know yet if a person chooses better.
+
+**What to do next here:** better order of the buttons, and a test with real people. Until then: Compare is much stronger for C (37 of 44).
+
 ## 3. Compare was only for C and C++
 
 **The problem.** The best way to find a wrong result was missing for three of five languages.
@@ -73,7 +87,7 @@ The row "first try" is the honest one: a new program that the tool has never see
 
 **What we did.** Click on a line that did not run. The tool looks for the check that said no, and shows the values of this check. If the function was never called, it shows the places that could call it. If a `return` or an error came before, it says that.
 
-**Still open.** Only for Python, JavaScript and Java. Not for C and C++.
+It works for all five languages (C and C++ since 25 December 2026).
 
 ## 5. Tests as programs
 

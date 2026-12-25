@@ -40,7 +40,7 @@ $ cj run --expect 6 basket.js
   ★ basket.js:16  return { tea: 2, cup: '4' }[name];      .cup = "4" was copied here
 ```
 
-**2. "This is wrong. Why?"** In a big program nobody can know which of 10,000 steps you did not want. So the tool asks you. Click on the wrong text of the output. You see the line that made it, and the values that this line used. Say which one is wrong, and so on, until you stand at the line where the mistake began. (For Python, JavaScript and Java.)
+**2. "This is wrong. Why?"** In a big program nobody can know which of 10,000 steps you did not want. So the tool asks you. Click on the wrong text of the output. You see the line that made it, and the values that this line used. Say which one is wrong, and so on, until you stand at the line where the mistake began. (For all five languages. In big C programs it is still weak, see the numbers below.)
 
 ```text
 $ cj why "Total: 9"            this text is wrong. Why?
@@ -138,13 +138,14 @@ So: **good for crashes, and good for small programs. Weak for wrong results in b
 | the same 21, after we repaired what they showed us | 0 of 21 | 13 of 20 | 20 of 21 |
 | 20 bugs that we used to make the tool better | 0 of 20 | 20 of 20 | 20 of 20 |
 | 11 red tests in networkx, jsonschema and mpmath | 0 of 11 | not measured | 11 of 11 |
-| 44 bugs in C | | not for C | 37 of 44 |
+| 44 bugs in C, **first try** | 13 of 44 | 7 of 44 | 37 of 44 |
+| 20 of these 44 that we kept unseen, after we repaired the tool with the other 24 | | **4 of 20** | |
 
-For Compare we ran the program before and after the bug was planted, with the same input: "it worked yesterday". For "Why?" a small program gave the answers, and it always knew which value was wrong. A person does not always know that, and we have not tested it with people yet. (One of the 21 changes nothing in the output, so there is nothing to ask.)
+For Compare we ran the program before and after the bug was planted, with the same input: "it worked yesterday". For "Why?" a small program gave the answers, and it always knew which value was wrong. A person does not always know that, and we have not tested it with people yet. In C the way is usually there: when we tried all buttons, some way of answers led to the right line for 36 of the 44 bugs. But to choose the right button is hard, and that is why the number is low. (One of the 21 changes nothing in the output, so there is nothing to ask.)
 
 All weak spots, and what we do about them: [docs/WEAK-SPOTS.md](docs/WEAK-SPOTS.md).
 
-**Healthy programs** must not get a false alarm and must print exactly the same as without us. This is true for 123 of 123 unusual small programs (67 in C and C++, 21 in JavaScript, 20 in Python, 15 in Java: threads, signals, generators, streams, a changed output …), for 5 of 5 runs of real C programs, and for a run of a real Java project with 35,000 lines.
+**Healthy programs** must not get a false alarm and must print exactly the same as without us. This is true for 124 of 124 unusual small programs (68 in C and C++, 21 in JavaScript, 20 in Python, 15 in Java: threads, signals, generators, streams, a changed output …), for 5 of 5 runs of real C programs, and for a run of a real Java project with 35,000 lines.
 
 **Speed:** from Enter to the card 0.3 to 0.8 seconds for a small program. A C project with 236,000 lines: about 16 seconds for the first build, then about 2 seconds after a change. A Java project with 35,000 lines: about 7 to 9 seconds after a change, 1 to 2 seconds if nothing changed. A Python project with 286 files: 7 to 8 seconds the first time, then 2.8 seconds. (Measured on a normal PC that was also busy with other work.)
 
@@ -157,7 +158,7 @@ All weak spots, and what we do about them: [docs/WEAK-SPOTS.md](docs/WEAK-SPOTS.
 - JavaScript: no pages in a browser, no worker threads, no code from `eval`, no test programs like Jest, Vitest or Mocha.
 - TypeScript: no `namespace`, no decorators (`@something`), no `.tsx` files.
 - Java: it is compiled two times, so the first start of a big project takes some seconds. Maven and Gradle are not started: the `.jar` files must be in `lib/`, `libs/` or `target/dependency`, or named in `journey.json`.
-- "Why?" does not work for C and C++ yet. It cannot see code that a program writes for itself, like the templates of Handlebars.
+- "Why?" is weak in big C programs: in our test it ended at the right line for only 4 of 20 new bugs. Use Compare there, if you have an older version that works. "Why?" also cannot see code that a program writes for itself, like the templates of Handlebars.
 - Java tests with JUnit are not supported yet.
 - To protect your computer: a program that takes too much memory is stopped, and a recording needs at most about 250 MB on the disk.
 - It shows facts from the recording and never guesses. Sometimes this means: *"I lost the trail here."*
