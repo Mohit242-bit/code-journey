@@ -14,7 +14,7 @@
   "files": ["cli", "engine", "recorder", "viewer", "extension"],
   "main": "extension/extension.js",
   "scripts": {
-    "test": "node --test tests/unit && node tests/odd.js && node tests/odd-tape.js && node tests/bugs.js && node tests/bugs-tape.js",
+    "test": "node --test tests/unit && node tests/odd.js && node tests/odd-tape.js && node tests/bugs.js && node tests/bugs-tape.js && node tests/bugs-why.js",
     "unit": "node --test tests/unit",
     "bugs": "node tests/bugs.js --all && node tests/bugs-tape.js --all",
     "odd": "node tests/odd.js && node tests/odd-tape.js",
@@ -62,7 +62,7 @@
     "menus": {
       "editor/title/run": [{ "command": "codeJourney.run", "when": "resourceLangId =~ /^(c|cpp|python|javascript|typescript|java)$/", "group": "navigation@9" }],
       "editor/context": [{ "command": "codeJourney.who", "when": "codeJourney.open && resourceLangId =~ /^(c|cpp|python|javascript|typescript|java)$/", "group": "navigation@9" },
-        { "command": "codeJourney.why", "when": "codeJourney.canWhy && resourceLangId =~ /^(python|javascript|typescript|java)$/", "group": "navigation@9" }],
+        { "command": "codeJourney.why", "when": "codeJourney.canWhy && resourceLangId =~ /^(c|cpp|python|javascript|typescript|java)$/", "group": "navigation@9" }],
       "view/title": [
         { "command": "codeJourney.back", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@1" },
         { "command": "codeJourney.next", "when": "view == codeJourney.path && codeJourney.open", "group": "navigation@2" },

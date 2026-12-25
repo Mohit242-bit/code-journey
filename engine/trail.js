@@ -87,9 +87,9 @@ class Trail {
     const { j, r } = this, w = j.lastWrite(a, before), block = j.blockAt(a, before);
     const maker = w < 0 || (block && w < block.at) || r.kind[w] !== LOAD ? this.maker(a, w, before) : null;
     if (maker) return [maker];
-    if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true }];
+    if (block && w < block.at) return [{ event: block.at, kind: 'never', made: true, addr: a }];
     const v = j.variableAt(a, [...j.openElsewhere(before), ...this.callsOpenAt(before)]);
-    if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, place: { file: v.call.file, line: this.declared(v) } }];
+    if (v && v.call && !v.call.cut && w < v.call.at && !this.isParameter(v)) return [{ event: v.call.at, kind: 'never', made: true, name: v.name, addr: a, place: { file: v.call.file, line: this.declared(v) } }];
     if (v && v.call && !v.call.cut && w < v.call.at && this.isParameter(v)) {                                               // a big struct that was given by value
       const p = j.byValue(v.call.at).find(x => a >= x.to && a < x.to + x.size), site = j.siteOf(v.call);
       if (p && site.line) return [{ event: v.call.at, kind: 'given', made: !p.from, call: v.call.id, place: site }, ...(p.from ? this.follow(p.from + a - p.to, v.call.at, depth + 1) : [])];
@@ -97,7 +97,7 @@ class Trail {
     if (w < 0) {
       const code = r.oldWriters.get(a);
       if (code) return [{ event: -1, kind: 'long_ago', made: true, place: j.place(code) }];
-      if (v && v.die && !r.lost) return [{ event: -1, kind: 'start', made: true, name: v.name, place: { file: j.dwarf.rows(v.die.unit)[0][1], line: v.die.line } }];
+      if (v && v.die && !r.lost) return [{ event: -1, kind: 'start', made: true, name: v.name, addr: a, place: { file: j.dwarf.rows(v.die.unit)[0][1], line: v.die.line } }];
       return [];
     }
     if (r.kind[w] === LOAD) return this.givenBack(a, w) || [{ event: w, kind: 'unseen', made: true }];
@@ -108,7 +108,7 @@ class Trail {
       while (f > w - 50 && f >= 0 && r.thread[f] !== r.thread[w]) f--;
       if (f >= 0 && r.kind[f] === FROM && r.thread[f] === r.thread[w]) { const more = this.follow(r.addr[f] + a - r.addr[w], f, depth + 1); return [{ event: w, kind: 'copied', made: !more.length }, ...more]; }
       const p = j.at(w), c = source.callAt(p.file, p.line, j.places[r.where[w]].col);
-      return [{ event: w, kind: 'library', made: true, lib: c && !j.isOwnFunction(c.name) ? c.name : null, set: !c }];
+      return [{ event: w, kind: 'library', made: true, lib: c && !j.isOwnFunction(c.name) ? c.name : null, set: !c, addr: a }];
     }
     const place = j.places[r.where[w]], call = j.callOf[w] >= 0 ? j.calls[j.callOf[w]] : null, value = r.big(w), size = r.size[w];
     if (!place.line || (call && !place.col)) return this.fromCaller(w, call, value, depth);
@@ -193,7 +193,7 @@ class Trail {
     if (!call || call.parent < 0) return [{ event: w, kind: 'outside', made: true }];
     const near = this.reads(call.at, call.parent), up = near.filter(x => x.event !== undefined).map(x => x.event), site = up.length ? up[0] : call.at;
     const given = up.slice().reverse(), same = given.filter(x => r.big(x) === value);
-    const from_ = j.siteOf(call), stop = { event: site, kind: 'given', made: !same.length, call: call.id, place: from_.line && from_.own ? from_ : undefined };
+    const from_ = j.siteOf(call), stop = { event: site, kind: 'given', made: !same.length, call: call.id, store: w, place: from_.line && from_.own ? from_ : undefined };
     if (!same.length) {                                        // f(g(x)): the value came straight out of another function
       const inner = near.find(x => x.call !== undefined), size = r.size[w];
       if (inner && !MATH.test((source.callAt(from_.file, from_.line, 1) || { args: [] }).args.join(' '))) {

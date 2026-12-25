@@ -57,10 +57,15 @@ function statementOn(file, line) {
   const p = clean(file);
   if (p.known.has(line)) return p.known.get(line);
   const t = p.text, from = at(p, line, 1), row = t.slice(from, t.indexOf('\n', from) < 0 ? t.length : t.indexOf('\n', from));
+  const m = /\b(if|for|while|switch|do)\b/.exec(row) || /^\s*(\w+)\s*\(.*\)\s*\{\s*$/.exec(row), found = m ? build(p, m[1], from + m.index + m[0].indexOf(m[1]), row) : null;
+  p.known.set(line, found);
+  return found;
+}
+// The statement whose first word stands at place i. row: the line of it
+function build(p, first, i, row) {
+  const t = p.text, kind = /^(if|for|while|switch|do)$/.test(first) ? first : 'each', open = space(t, i + first.length);
   let found = null;
-  const m = /\b(if|for|while|switch|do)\b/.exec(row) || /^\s*(\w+)\s*\(.*\)\s*\{\s*$/.exec(row);
-  if (m) {
-    const kind = /^(if|for|while|switch|do)$/.test(m[1]) ? m[1] : 'each', i = from + m.index + m[0].indexOf(m[1]), open = space(t, i + m[1].length);
+  {
     if (kind === 'do') { const body = [open, skip(t, open)], w = space(t, body[1]), a = space(t, w + 5); found = word(t, w) === 'while' && t[a] === '(' ? { kind, from: i, end: simple(t, a), cond: [a + 1, close(t, a) - 1], head: [w, close(t, a)], body, other: null, p } : null; } else if (t[open] === '(') {
       const end = close(t, open), next = space(t, end);
       if (kind === 'while' && t[next] === ';' && /}\s*$/.test(t.slice(0, i))) {                                               // } while (x);
@@ -76,10 +81,9 @@ function statementOn(file, line) {
       }
     }
   }
-  p.known.set(line, found);
   return found;
 }
-function split(t, a, b) { const out = []; let from = a; for (let i = a; i <= b; i++) { if (i === b || t[i] === ';') { out.push([from, i]); from = i + 1; } else if (PAIR[t[i]]) i = close(t, i) - 1; } return out; }
+function split(t, a, b, sign = ';') { const out = []; let from = a; for (let i = a; i <= b; i++) { if (i === b || t[i] === sign) { out.push([from, i]); from = i + 1; } else if (PAIR[t[i]]) i = close(t, i) - 1; } return out; }
 
 // for (auto &x : list) -> { names: ['x'], of: 'list' }
 function range(t, a, b) {
@@ -109,4 +113,61 @@ function functionRange(file, line) {
   return { from: line, to: lineOf(p, Math.max(0, end - 1)), text: t.slice(at(p, line, 1), end) };
 }
 
-module.exports = { statementOn, conditionAround, functionRange, position, inside, textOf, lineOf: (file, pos) => lineOf(clean(file), pos), skip };
+// ---------------------------------------------------------------- a whole function as a tree of statements
+
+/** The body of the function whose first line is this one: { p, from, end, all }  all: its statements, the outer ones first */
+function bodyOf(file, line) {
+  const p = clean(file), t = p.text, known = p.bodies || (p.bodies = new Map());
+  if (known.has(line)) return known.get(line);
+  let i = at(p, line, 1);
+  while (i < t.length && t[i] !== '{') i = t[i] === '(' ? close(t, i) : i + 1;
+  while (/[\w>]/.test((/(\S)\s*$/.exec(t.slice(Math.max(0, i - 40), i)) || [])[1] || '') && /:/.test(t.slice(at(p, line, 1), i)) && t[close(t, i)] !== undefined && /^\s*[,{]/.test(t.slice(close(t, i), close(t, i) + 40))) { i = close(t, i); while (i < t.length && t[i] !== '{') i = t[i] === '(' ? close(t, i) : i + 1; }          // C++: Shop() : size{0} {
+  const end = close(t, i), all = [], text = t.slice(i, end);
+  for (const m of text.matchAll(/\b(if|for|while|switch|do)\b|\b(\w+)\s*(?=\()/g)) {
+    const from = i + m.index, first = m[1] || m[2];
+    if (!m[1] && (first === 'catch' || first === 'constexpr' || t[space(t, close(t, space(t, from + first.length)))] !== '{')) continue;
+    const s = build(p, first, from, '');
+    if (s && !all.some(x => x.kind === 'do' && s.kind === 'do' && x.cond[0] === s.cond[0])) all.push(s);
+  }
+  const body = { p, from: i, end, all: all.sort((a, b) => a.from - b.from), pieces: new Map() };
+  known.set(line, body);
+  return body;
+}
+/** The statements around this place, the inner one first. Its own head does not count: the "if" of a condition is not around it */
+const around = (body, pos) => body.all.filter(s => inside(s.body, pos) || inside(s.other, pos)).reverse();
+/** The simple statement, or the part of a head, that holds this place: { from, end, head }  head: the statement whose head it is */
+function pieceAt(body, pos) {
+  if (body.pieces.has(pos)) return body.pieces.get(pos);
+  const { p } = body, t = p.text, trim = (a, b, head = null) => { while (a < b && /\s/.test(t[a])) a++; while (b > a && /\s/.test(t[b - 1])) b--; return { from: a, end: b, head }; };
+  let found = null;
+  const s = body.all.filter(x => inside(x.head, pos)).pop();
+  if (s) {
+    const open = t.indexOf('(', s.head[0]) + 1, parts = s.kind === 'for' ? split(t, open, s.head[1] - 1) : [[open, s.head[1] - 1]], q = parts.find(x => pos <= x[1]) || parts[parts.length - 1];
+    found = trim(q[0], q[1], s);
+  } else {
+    const low = Math.max(body.from + 1, ...around(body, pos).map(x => (inside(x.body, pos) ? x.body[0] : x.other[0] + 4)));
+    for (let i = space(t, low), n = 0; i < body.end && n < 50000; n++) {
+      if (t[i] === '{' || t[i] === '}') { i = space(t, i + 1); continue; }
+      const label = /^(?:case\b(?:[^:;{}]|::)*|\w+\s*):(?!:)/.exec(t.slice(i, i + 200));
+      if (label && i + label[0].length <= pos) { i = space(t, i + label[0].length); continue; }
+      const end = Math.max(i + 1, skip(t, i));
+      if (pos < end) { found = trim(i, end); break; }
+      i = space(t, end);
+    }
+    found = found || trim(pos, Math.max(pos + 1, simple(t, pos)));
+  }
+  body.pieces.set(pos, found);
+  return found;
+}
+/** The calls in a piece of the text: [{ name, from, end, args: [[begin, end], …] }]  name: only this function */
+function callsIn(p, from, end, name) {
+  const t = p.text, out = [];
+  for (const m of t.slice(from, end).matchAll(/([A-Za-z_]\w*)\s*\(/g)) {
+    if ((name && m[1] !== name) || /^(if|for|while|switch|return|sizeof)$/.test(m[1])) continue;
+    const open = from + m.index + m[0].length - 1, stop = close(t, open);
+    out.push({ name: m[1], from: from + m.index, end: stop, args: t.slice(open + 1, stop - 1).trim() || p.raw.slice(open + 1, stop - 1).trim() ? split(t, open + 1, stop - 1, ',').map(([a, b]) => { while (a < b && /\s/.test(p.raw[a])) a++; while (b > a && /\s/.test(p.raw[b - 1])) b--; return [a, b]; }) : [] });
+  }
+  return out;
+}
+
+module.exports = { clean, bodyOf, around, pieceAt, callsIn, split, statementOn, close, conditionAround, functionRange, position, inside, textOf, lineOf: (file, pos) => lineOf(clean(file), pos), skip };

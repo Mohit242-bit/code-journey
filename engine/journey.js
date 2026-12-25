@@ -205,7 +205,7 @@ class Journey {
       if (k === PROBLEM) { this.problems.push({ event: i, text: r.text(i) }); if (call && call.step >= 0) this.stepOf[i] = call.step; continue; }
       if (k === ALLOC) { this.addBlock(i, place); this.apply(state, i); continue; }
       if (k === FREE) { this.freeBlock(i); if (call && call.step >= 0) { this.steps[call.step].freed = addr[i]; this.stepOf[i] = call.step; } continue; }
-      if (k === PRINT) (r.size[i] === 2 ? this.errors : this.prints).push(i);
+      if (k === PRINT) (r.isError(i) ? this.errors : this.prints).push(i);
       if (k === COPY) this.noteCopy(i);
       if (k === STORE) this.noteStore(i);
       if (k === PRINT && call && !(place.own && call.own)) {   // cout << x: a library function prints for our line
@@ -557,7 +557,7 @@ class Journey {
       const n = r.length(i), name = source.filledArgument(place.file, place.line, place.col, 0).replace(/^\*/, ''), t = name && this.typeOfName(call, name), v = this.variableAt(a);
       const c = source.callAt(place.file, place.line, place.col);
       if (!c || this.isOwnFunction(c.name)) return;
-      const room = t && t.tag === 'array' ? sizeOf(t) : v ? v.addr + v.size - a : 0;
+      const room = t && t.tag === 'array' ? sizeOf(t) : v && !(v.type && v.type.declaration) ? v.addr + v.size - a : 0;      // declaration: only the name of the type is known, not its size
       if (room && n > room) this.findings.push({ kind: 'too_long', event: i, name: name || v.name, wrote: n, room });
       return;
     }

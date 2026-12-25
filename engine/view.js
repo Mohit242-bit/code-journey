@@ -7,13 +7,16 @@ const { KIND } = require('./recording');
 const { Picture, quote } = require('./picture');
 const { Story, short } = require('./story');
 const { Trail } = require('./trail');
-const { typeOf, sizeOf, members, variables } = require('./dwarf');
+const { typeOf, sizeOf, variables, typeInside: inside } = require('./dwarf');
+const { Why, printed } = require('./why');
+const { idle } = require('./not-run');
+const { talk } = require('./tape/why-words');
 const { plain } = require('./values');
 const source = require('./source');
 const words = require('./words');
 const { STORE, COPY, LOAD } = KIND;
 
-const QUESTIONS = ['start', 'step', 'kids', 'labels', 'file', 'rounds', 'who', 'history', 'find', 'time', 'nearest'];
+const QUESTIONS = ['start', 'step', 'kids', 'labels', 'file', 'rounds', 'who', 'history', 'find', 'time', 'nearest', 'why'];
 
 class View {
   /** @param {{about: any, card: any, journey: import('./journey').Journey | null, stdout: string, folder: string}} run */
@@ -48,7 +51,7 @@ class View {
     if (!j) return { ...out, steps: 0, files: card.stopped ? [{ name: this.short(card.stopped.file), lines: source.lines(card.stopped.file).length, steps: 0 }] : [], text: card.stopped ? source.lines(card.stopped.file) : [] };
     const lost = j.rec.lost, stop = card.stopped ? card.stopped.step : -1;
     return {
-      ...out, steps: j.steps.length, calls: j.calls.filter(c => c.own).length, loops: j.loops.length, lost: lost > 0, threads: j.rec.threads > 1, first: stop >= 0 ? stop : 0, stop, born: this.born,
+      ...out, steps: j.steps.length, calls: j.calls.filter(c => c.own).length, loops: j.loops.length, lost: lost > 0, threads: j.rec.threads > 1, why: true, first: stop >= 0 ? stop : 0, stop, born: this.born,
       files: [...this.counts.keys()].map(f => ({ name: this.short(f), lines: source.lines(f).length, steps: this.stepsIn.get(f) })),
     };
   }
@@ -152,8 +155,9 @@ class View {
   file({ name }) {
     const file = this.fileOf.get(name);
     if (!file) throw new Error('this file does not belong to the run');
-    return { name, lines: source.lines(file), counts: Object.fromEntries(this.counts.get(file) || []) };
+    return { name, lines: source.lines(file), counts: Object.fromEntries(this.counts.get(file) || []), idle: this.idle(file) };
   }
+  idle(file) { this.idle_ = this.idle_ || new Map(); if (!this.idle_.has(file)) this.idle_.set(file, idle(this.j, file, this.counts.get(file) || new Map())); return this.idle_.get(file); }
   // The step on this line that is next to step n: first later, then earlier.
   nearest({ name, line, n }) {
     const file = this.fileOf.get(name), { steps } = this.j;
@@ -270,6 +274,27 @@ class View {
     return groups;
   }
 
+  // ---------------------------------------------------------------- this is wrong. Why?
+
+  /** The same questions as for the other languages, see engine/tape/view.js. addr, n and bytes: a value on the screen */
+  why(q) {
+    this.why_ = this.why_ || new Why(this);
+    const from = this.whyFrom(q), { answers = [] } = q;
+    return from.none ? { title: from.none, notes: from.notes || [], groups: [], way: [], place: null, done: true, lost: false, asked: 0 } : { ...talk(this.why_.ask({ ...from, answers: answers.map(String) })), from };
+  }
+  whyFrom({ end = false, at = -1, size = 1, step = -1, text = '', addr, bytes = 0, n = -1, name = '', line = 0 }) {
+    const { card } = this, number = (x, d) => (Number.isFinite(Number(x)) ? Math.floor(Number(x)) : d);
+    if (name) { const file = this.fileOf.get(name); return file ? { file, line: number(line, 0), n: n >= 0 ? this.step_(n) : -1 } : { none: 'This file does not belong to the run' }; }
+    if (addr !== undefined) return { addr: Number(addr), bytes: Math.max(0, Math.min(4096, number(bytes, 0))), n: this.step_(n) };
+    if (text) { const all = printed(this).text, k = number(at, -1) >= 0 && all.startsWith(String(text), number(at, -1)) ? number(at, -1) : all.lastIndexOf(String(text)); return k < 0 ? { none: 'The program did not print this text' } : { at: k, size: String(text).length }; }
+    if (end) return { at: printed(this).text.length, size: 1 };
+    if (number(at, -1) >= 0) return { at: number(at, -1), size: Math.max(1, number(size, 1)) };
+    if (number(step, -1) >= 0) return { step: this.step_(step) };
+    if (card.status === 'wrong_output') { const a = printed(this).text, b = String(card.expected || ''); let k = 0; while (k < a.length && a[k] === b[k]) k++; if (k < b.length || k < a.length) return { at: k, size: 1 }; }
+    if (card.stopped && card.stopped.step >= 0 && card.status !== 'ok') return { step: card.stopped.step };
+    return { none: 'What is wrong?', notes: ['This program ended without an error. Mark the wrong part of the output, or a wrong value. Is something missing at the end of the output? Then ask about its end.'] };
+  }
+
   // ---------------------------------------------------------------- the time line
 
   // The whole run in `width` columns: how deep, and in which function.
@@ -285,14 +310,6 @@ class View {
   }
 }
 
-// The type at a place inside a bigger type: point.x inside a struct, list[2] inside an array
-function inside(type, offset, size) {
-  for (let k = 0; type && k < 12; k++) {
-    if (sizeOf(type) === size && offset === 0 && type.tag !== 'struct' && type.tag !== 'array') return type;
-    if (type.tag === 'array') { const item = typeOf(type), s = sizeOf(item); if (!s) return null; offset %= s; type = item; } else if (type.tag === 'struct') { const m = members(type).find(x => !x.bitSize && offset >= (x.offset || 0) && offset < (x.offset || 0) + sizeOf(typeOf(x))); if (!m) return null; offset -= m.offset || 0; type = typeOf(m); } else return null;
-  }
-  return null;
-}
 // A quick test before the slow one: can this event hold the value that a person typed?
 function value(q) {
   if (/^-?\d+$/.test(q)) { const v = BigInt(q); return (r, e) => { const s = 8 * Math.min(8, r.size[e]); return BigInt.asUintN(s, r.big(e)) === BigInt.asUintN(s, v); }; }

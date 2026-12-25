@@ -12,7 +12,7 @@ async function why(words, root) {
   const runs = root ? savedRuns(root) : [];
   if (!runs.length) throw new BuildError('There is no saved run here. First: cj run main.py');
   const view = viewOf(openRun(runs[0])), info = view.ask('start');
-  if (!info.why) throw new BuildError(info.steps ? 'cj why works for Python, JavaScript and Java. For C and C++ it is not ready yet: use cj open, or cj compare' : 'The last run has no steps, so there is nothing to ask about');
+  if (!info.why) throw new BuildError('The last run has no steps, so there is nothing to ask about');
   const text = rest.join(' '), place = /^(.+):(\d+)$/.exec(text), file = place && info.files.map(f => f.name).find(f => f === place[1] || f.endsWith('/' + place[1])), from = end ? { end } : place && file ? { name: file, line: +place[2] } : text ? { text } : {};
   const answers = given ? given.slice(10).split(/[ ,]+/).filter(Boolean) : [], ask = () => { try { return view.ask('why', { ...from, answers }); } catch (e) { if (/unknown answer/.test(e.message)) throw new BuildError('This answer does not fit to the question. The answers are in the list, for example u0'); throw e; } };
   let q = ask();

@@ -26,7 +26,7 @@ const HELP = `
   cj open                         show the last run in the browser, step by step
   cj why                          the last run went wrong: find the line together, question by question
   cj why "Total: 9"               this text of the output is wrong. Why?
-  cj why main.py:12               line 12 did not run. Why?      (why: Python, JavaScript and Java)
+  cj why main.py:12               line 12 did not run. Why?
   cj why --end                    something is missing at the end of the output. Why?
   cj compare --good bread --bad butter ./bill      one input works, the other does not
   cj compare ./bill butter                         my code now, and my last commit in git

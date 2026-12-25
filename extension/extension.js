@@ -363,10 +363,10 @@ class Journey {
   }
   /** "This is wrong. Why?" The questions are in the web view with the data. from: see whyFrom in engine/tape/view.js. Without it: the variable or the line where the cursor stands */
   async why(from) {
-    if (!this.info || !this.info.why) { vscode.window.showInformationMessage(this.info ? 'For C and C++ I cannot ask these questions yet. Use "Who set this value?"' : 'There is no run yet. First: Run with Journey.'); return; }
+    if (!this.info || !this.info.why) { vscode.window.showInformationMessage(this.info ? 'The last run has no steps, so there is nothing to ask about.' : 'There is no run yet. First: Run with Journey.'); return; }
     if (!from) {
       const e = vscode.window.activeTextEditor, name = e && this.nameOf(e.document), x = e && await this.variable(e.document, e.selection.active);
-      from = x ? { addr: x.v.addr, n: this.n } : name && this.info.files.some(f => f.name === name) && !this.changedFiles.has(name) ? { name, line: e.selection.active.line + 1, n: this.n } : {};
+      from = x ? { addr: x.v.addr, bytes: x.v.size, n: this.n } : name && this.info.files.some(f => f.name === name) && !this.changedFiles.has(name) ? { name, line: e.selection.active.line + 1, n: this.n } : {};
     }
     const part = this.parts.find(p => p.name === 'data');
     await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});

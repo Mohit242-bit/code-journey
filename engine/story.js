@@ -124,7 +124,7 @@ class Story {
       if (r.thread[e] !== call.thread || r.kind[e] === BLOCK || r.kind[e] === KIND.LINE) continue;
       if (r.kind[e] !== STORE || j.callOf[e] !== call.parent) { if (r.kind[e] === LOAD && j.callOf[e] === call.parent) continue; break; }
       const p = j.places[r.where[e]], right = source.rightSide(p.file, p.line, p.col).trim();
-      if (new RegExp(`^${call.fn}\\s*\\([^()]*(\\([^()]*\\)[^()]*)*\\)$`).test(right) && Math.min(8, r.size[e]) === sizeOf(type)) return this.value(e, picture, type, j.nameOf(e));
+      if (new RegExp(`^(?:\\w+(?:\\[\\w+\\])*(?:\\.|->|::))*${shortOf(call).replace(/[^\w]/g, '\\$&')}\\s*\\([^()]*(\\([^()]*\\)[^()]*)*\\)$`).test(right) && Math.min(8, r.size[e]) === sizeOf(type)) return this.value(e, picture, type, j.nameOf(e));
       break;
     }
     return null;
@@ -146,11 +146,12 @@ class Story {
     this.outcomes.set(n, found);
     return found;
   }
-  findCheck(n) {
+  /** given: we know already which statement it is. There can be more than one in a line: for (…) if (…) */
+  findCheck(n, given = null) {
     const { j } = this, step = j.steps[n];
     let s = statementOn(step.file, step.line);
     const here = this.positionOf(n);
-    if (!s || !(inside(s.head, here) || here < s.head[0])) s = s && inside(s.body, here) && s.kind !== 'do' ? null : s && inside(s.head, here) ? s : conditionAround(step.file, step.line, 1 + source.indent(this.text(n)));
+    if (given) s = given; else if (!s || !(inside(s.head, here) || here < s.head[0])) s = s && inside(s.body, here) && s.kind !== 'do' ? null : s && inside(s.head, here) ? s : conditionAround(step.file, step.line, 1 + source.indent(this.text(n)));
     if (!s) return null;
     const loop = s.kind !== 'if' && s.kind !== 'switch', answer = (ok, to = -1) => ({ s, ok, to, loop });
     let ok = null;
@@ -318,7 +319,7 @@ class Story {
     }
     return [...out.values()];
   }
-  prints(n) { const { j } = this, out = [], errors = []; for (const e of j.eventsOf(n)) if (j.rec.kind[e] === PRINT) (j.rec.size[e] === 2 ? errors : out).push(j.rec.text(e)); return { out: out.join(''), errors: errors.join('') }; }
+  prints(n) { const { j } = this, out = [], errors = []; for (const e of j.eventsOf(n)) if (j.rec.kind[e] === PRINT) (j.rec.isError(e) ? errors : out).push(j.rec.text(e)); return { out: out.join(''), errors: errors.join('') }; }
 
   /** The short note beside a line of code. */
   note(n, picture, changes = []) {

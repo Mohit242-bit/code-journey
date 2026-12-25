@@ -293,4 +293,13 @@ function variables(fn) {
   return fn.vars = out;
 }
 
-module.exports = { Dwarf, Reader, typeArguments, typeOf, sizeOf, nameOf, lengths, members, isChar, isFloat, isSigned, variables, last };
+/** The type at a place inside a bigger type: point.x inside a struct, list[2] inside an array */
+function typeInside(type, offset, size) {
+  for (let k = 0; type && k < 12; k++) {
+    if (sizeOf(type) === size && offset === 0 && type.tag !== 'struct' && type.tag !== 'array') return type;
+    if (type.tag === 'array') { const item = typeOf(type), s = sizeOf(item); if (!s) return null; offset %= s; type = item; } else if (type.tag === 'struct') { const m = members(type).find(x => !x.bitSize && offset >= (x.offset || 0) && offset < (x.offset || 0) + sizeOf(typeOf(x))); if (!m) return null; offset -= m.offset || 0; type = typeOf(m); } else return null;
+  }
+  return null;
+}
+
+module.exports = { typeInside, Dwarf, Reader, typeArguments, typeOf, sizeOf, nameOf, lengths, members, isChar, isFloat, isSigned, variables, last };

@@ -202,11 +202,6 @@ assert discount(100) == 90
   assert.equal(line(click(v, {}, /return total \* 0\.9/)), 2); const end = click(v, {}, /return total \* 0\.9/, RIGHT); assert.ok(end.done); assert.equal(line(end), 2);
   assert.equal(line(click(v, {}, /^total \| 100/)), 7);
 });
-test('C has no such questions yet, and says nothing wrong', async () => {
-  const v = viewOf(openRun((await tryC('#include <stdio.h>\nint main(void) { printf("%d\\n", 3); return 0; }\n')).folder));
-  assert.ok(!v.ask('start').why); assert.throws(() => v.ask('why', {}), /unknown question/);
-});
-
 const MORE = `class Rule:
     def __init__(self, low, high):
         self.low = low
