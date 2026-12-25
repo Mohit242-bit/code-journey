@@ -123,14 +123,22 @@ It works for all five languages (C and C++ since 25 December 2026).
 | Programs that run for many minutes | We keep only the last 2 to 4 million events | Recording only a part that you choose |
 | Test with real people | Only our own tests until now | Five friends and one hour |
 
-## 9. Things we found on the way
+## 9. Too much on the screen
 
+- **The problem:** the first screen showed everything at once: calls, code, values, time line and many strong colours. Good for an expert, too much for a first look.
+- **Done (25 December 2026):** the screen begins with the answer, the lines that matter and one main button. "Explore the run" opens the rest. No function was taken away. On our sorting example there are 6 buttons at the start, and 21 after "Explore the run".
+- The colours are those of VS Code (Dark 2026 and Light 2026). Inside VS Code they come from the theme of the user. Every text colour has a contrast of at least 4.5 to 1 on every background that we use (measured, for the two themes of the browser page).
+- **Not known yet:** if people really find the bug faster. For that we need a test with real people.
+
+## 10. Things we found on the way
+
+- Java: `if (true)` and other checks that are always the same had no question in the recording. Who stood on exactly this line got an error. A test found it only by luck, about one time in six. Repaired, and this test now looks at every step.
 - Python mixed up the names of fields between two files, since the changed code was kept. Compare showed it in a real program. Repaired, with a test.
 - **A false value in Python.** Python gives new things the memory of old ones. A new, empty dictionary inside another one could show the content of an old one that was gone. In our test the old recorder was wrong in all 30 calls. We found it because Compare gave another answer in some runs. Repaired, with a test.
 - Compare could name a false difference in Python, if a set of objects had the same order two times by chance. This was in about 3 of 100 runs. Now the second look moves the memory on purpose. After that: 0 of 720.
 - A value that came through `yield`, `*args` or a property could end at the wrong line. Repaired, with tests.
 
-## 10. What we read
+## 11. What we read
 
 - [Ko and Myers: Whyline, "why did" and "why didn't" questions](https://faculty.washington.edu/ajko/papers/Ko2010WhylineImplementation.pdf)
 - [Notes about the Whyline study](https://www.cs.ubc.ca/wiki/do/view/SPL/Sept262005Reviews?raw=on)

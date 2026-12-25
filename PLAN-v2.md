@@ -506,6 +506,7 @@ Added on 24 December 2026 (all numbers and all open points: `docs/WEAK-SPOTS.md`
 - Compare for Python, JavaScript and Java. In real programs the right line was first in 40 of 41 wrong results (first try on 21 new ones: 18).
 - "This is wrong. Why?" and "Why did this line not run?", for Python, JavaScript and Java. First try on 20 wrong results in real programs: 10 right lines. After we repaired what it showed: 13.
 - 25 December 2026: the same two questions for C and C++. Real C programs: first try 7 of 44 right lines, after the repair 4 of 20 on bugs that we kept unseen. The way to the right line exists for 36 of 44, but the right button is hard to choose. Compare stays the stronger tool for C.
+- 25 December 2026: the calm screen. First only the answer and one main button, "Explore the run" opens the rest, in the colours of VS Code. Not tested with real people yet.
 - Files with tests (`pytest`, `unittest`, `node --test`): only the first red test is recorded.
 - TypeScript with Node.js 22.18 or newer, also `enum`.
 - The changed Python code is kept, so a big project starts faster.

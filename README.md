@@ -50,7 +50,7 @@ $ cj why --end                 something is missing at the end. Why?
 
 It also says in simple words what this kind of mistake means and what people usually check. These explanations are a fixed list, not a guess about your program.
 
-**3. Watch it run.** Go forward and back, one step or one loop round at a time. One sentence says what each step does. Click a value to see who set it.
+**3. Watch it run.** The screen begins calm: the answer, the lines that matter, and one button, "Show me how it happened". "Explore the run" opens everything: all calls, all values and the time line. Go forward and back, one step or one loop round at a time. One sentence says what each step does. Click a value to see who set it.
 
 ![Sorting: the current loop round, the array as boxes, and a table of all rounds](docs/pictures/loop.png)
 
@@ -94,7 +94,10 @@ node cli/cj.js run docs/examples/school.py
 node cli/cj.js open
 ```
 
-**In VS Code** (1.106 or newer): make the extension file and install it. Then open a file and press the Journey button at the top right.
+**In VS Code** (1.106 or newer): make the extension file and install it. Then open a file and press the Journey button at the top right. The answer opens next to your code, in the colours of your own theme.
+
+![VS Code: the line where the bad value began is yellow, the line of the crash is red, and the answer stands on the right](docs/pictures/crash.png)
+
 
 ```bash
 node extension/pack.js && code --install-extension code-journey-0.1.0.vsix
