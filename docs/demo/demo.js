@@ -14,7 +14,7 @@
   };
   addEventListener('DOMContentLoaded', () => {
     const bar = document.getElementById('demo'), text = document.createElement('span');
-    text.textContent = 'Demo: small programs that were recorded before.'; bar.append(text);
-    for (const r of runs) { const b = document.createElement('button'); b.textContent = r.title; b.addEventListener('click', () => { history.replaceState(null, '', '#'); window.journey.open(r.id); }); bar.append(b); }
+    text.textContent = 'Demo programs:'; bar.append(text);
+    for (const r of runs) { const b = document.createElement('button'); b.textContent = r.title; const mark = () => { for (const x of bar.querySelectorAll('button')) x.classList.toggle('on', x === b); }; b.addEventListener('click', () => { mark(); history.replaceState(null, '', '#'); window.journey.open(r.id); }); bar.append(b); if (r === runs[0]) mark(); }
   });
 })();

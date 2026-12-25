@@ -39,6 +39,8 @@
       { "command": "codeJourney.toStart", "title": "Go to the place where the bad value began", "category": "Code Journey", "enablement": "codeJourney.open" },
       { "command": "codeJourney.who", "title": "Who set this value?", "category": "Code Journey", "enablement": "codeJourney.open" },
       { "command": "codeJourney.why", "title": "Something is wrong here. Why?", "category": "Code Journey", "icon": "$(question)", "enablement": "codeJourney.canWhy" },
+      { "command": "codeJourney.explore", "title": "Explore the run", "category": "Code Journey", "enablement": "codeJourney.open" },
+      { "command": "codeJourney.tour", "title": "Show me how it happened", "category": "Code Journey", "enablement": "codeJourney.failed" },
       { "command": "codeJourney.find", "title": "Search in this run", "category": "Code Journey", "icon": "$(search)", "enablement": "codeJourney.open" },
       { "command": "codeJourney.browser", "title": "Show in the browser", "category": "Code Journey", "icon": "$(link-external)" },
       { "command": "codeJourney.close", "title": "Close the journey", "category": "Code Journey", "icon": "$(close)", "enablement": "codeJourney.open" }
@@ -50,7 +52,7 @@
     },
     "views": {
       "codeJourney": [
-        { "id": "codeJourney.path", "name": "Path" },
+        { "id": "codeJourney.path", "name": "Calls" },
         { "id": "codeJourney.runs", "name": "Saved runs" }
       ],
       "codeJourneyStory": [{ "id": "codeJourney.story", "name": "Journey", "type": "webview" }],

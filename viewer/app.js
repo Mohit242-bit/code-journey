@@ -8,22 +8,23 @@
   const ask = (question, what) => send({ question, run: S.run, with: what }).then(x => { $('gone') && $('gone').remove(); return x; }, e => { if (e instanceof TypeError) lost(); throw e; });
   function lost() { if (!$('gone')) document.body.prepend(h('div', { id: 'gone', class: 'gone-note' }, 'The tool is not running any more. Type "cj open" again, and use the new address.')); }
 
-  const S = { run: '', info: null, n: 0, now: null, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rows: [], rounds: new Map(), roundsFrom: null, watch: [], time: null, playing: 0, why: null };
+  const S = { run: '', info: null, n: 0, now: null, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rows: [], rounds: new Map(), roundsFrom: null, watch: [], time: null, playing: 0, why: null, tour: null, mode: part ? 'all' : 'calm' };
   const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('cj.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('cj.' + k, JSON.stringify(v)); } catch { /* no memory allowed: fine */ } } };
 
   // ---------------------------------------------------------------- opening a run
 
   async function openRun(id, first = -1, told = false) {
     stop(); close();
-    Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null, why: null });
+    Object.assign(S, { run: id, files: new Map(), file: '', opened: [], open: new Map(), groups: new Set(), kids: new Map(), labels: new Map(), rounds: new Map(), roundsFrom: null, watch: [], time: null, now: null, why: null, tour: null });
     const info = S.info = await ask('start');
     $('run').textContent = cut([info.name, ...info.args].join(' '), 70);
     document.title = `${[info.name, ...info.args].join(' ')} – Code Journey`;
+    mode(!part && store.get('all', false) ? 'all' : 'calm', true);
     $('info').textContent = info.steps ? `${plural(info.steps, 'step')}, ${plural(info.calls, 'call')}, ${plural(info.loops, 'loop')}` : '';
     if (info.lost) $('info').textContent += '. A long run: only the last part was kept';
     NOTHING = info.nothing || 'NULL';
     if (info.threads && !info.language) $('info').textContent += '. Only the main thread is shown';
-    if (info.compare) drawCompare($('card'), info, act); else drawCard($('card'), info, act);
+    if (info.compare) drawCompare($('card'), info, act); else card();
     $('whytab').hidden = !info.why; document.body.classList.toggle('canwhy', !!info.why); drawWhy($('why'), null, info, act);
     if (document.body.dataset.tab === 'why') tab('data');
     if (!info.steps) return drawNoRun(info);
@@ -44,7 +45,7 @@
     if (info.card.stopped) codeRows.show(info.card.stopped.line - 1, true);
     pathRows.set(0); $('rounds').replaceChildren(); $('say').textContent = info.language ? `The program was not started, because ${{ python: 'Python', javascript: 'JavaScript', java: 'Java' }[info.language] || 'the computer'} cannot read this file.` : 'The program was not started, because it could not be built.'; $('count').textContent = '';
     $('data').replaceChildren(h('div', { class: 'frame' }, h('h3', {}, S.info.language ? 'What is wrong' : 'What the compiler says'), h('div', { class: 'printed' }, info.build || info.card.why || '')));
-    $('output').replaceChildren();
+    $('output').replaceChildren(); if (!part) drawShort();
   }
 
   // ---------------------------------------------------------------- moving
@@ -71,11 +72,12 @@
     if (code) { code.postMessage({ shown: x.n }); if (!told && !wish) code.postMessage({ moved: { n: x.n, file: x.file, line: x.line, notes: x.notes, loops: x.loops, call: x.call, way: x.way } }); } else history.replaceState(null, '', '#' + (x.n + 1));
     if (part === 'data') { drawData($('data'), x.data, act); drawWatch(); return drawOutput(); }              // in VS Code every view only draws its own part
     if (part === 'story') { drawTime(); return drawLoop(); }
+    if (S.mode === 'calm') { drawOutput(); return drawShort(); }
     if (!S.files.has(S.file)) await loadFile(S.file);
     drawTabs(); codeRows.set(S.files.get(S.file).lines.length);
     if (S.file === x.file) codeRows.show(x.line - 1);
     drawData($('data'), x.data, act); drawWatch(); drawOutput(); drawTime(); drawLoop();
-    await drawPath();
+    if (S.mode === 'all') await drawPath();
   }
   async function loadFile(name) { const f = await ask('file', { name }); f.look = lookOf(name); f.idle = new Set(f.idle); f.dark = comments(f.lines, f.look); S.files.set(name, f); }
   async function openFile(name, line) { if (!S.files.has(name)) await loadFile(name); S.file = name; drawTabs(); codeRows.set(S.files.get(name).lines.length); codeRows.show((line || S.now.line) - 1, true); }
@@ -87,22 +89,77 @@
     S.playing = 1; $('play').textContent = 'Pause'; tick();
   }
   function stop() { if (S.playing) clearTimeout(S.playing); S.playing = 0; $('play').textContent = 'Play'; }
-  const step = n => { stop(); return go(n); };
+  const step = n => { stop(); if (S.tour) { S.tour = null; card(); } return go(n); };
   const round = d => { const l = S.now && S.now.loops[0]; if (l) step(d > 0 ? l.next : l.back); };
 
   // ---------------------------------------------------------------- code
 
-  const codeRows = new Rows($('code'), 22, i => {
-    const f = S.files.get(S.file), x = S.now;
+  const codeRows = new Rows($('code'), 22, i => lineOf(S.file, i));
+  /** One line of code with its number, how often it ran, and its values. said: { sign, text }: in the short view the line says why it is shown */
+  function lineOf(name, i, said) {
+    const f = S.files.get(name), x = S.now;
     if (!f || f.lines[i] === undefined || (i === f.lines.length - 1 && !f.lines[i])) return null;
-    const l = i + 1, c = S.info.card, times = f.counts[l], here = x && x.file === S.file, is = p => p && p.file === S.file && p.line === l, now = here && x.line === l, note = here && x.notes[l], loop = here && x.loops.find(q => q.line === l && q.file === S.file);
-    const kind = `ln${times ? ' ran' : f.idle && f.idle.has(l) ? ' quiet idle' : ' quiet'}${is(c.stopped) && c.status !== 'ok' ? ' stop' : is(c.born) ? ' born' : ''}${now ? ' now' : ' old'}`, text = [];
+    const l = i + 1, c = S.info.card, times = f.counts[l], here = x && x.file === name, is = p => p && p.file === name && p.line === l, now = here && x.line === l, note = here && x.notes[l], loop = !said && here && x.loops.find(q => q.line === l && q.file === name);
+    const kind = `ln${times ? ' ran' : f.idle && f.idle.has(l) ? ' quiet idle' : ' quiet'}${is(c.stopped) && c.status !== 'ok' ? ' stop' : is(c.born) || (said && said.first) ? ' born' : ''}${now ? ' now' : ' old'}`, text = [];
     if (note) note.forEach((t, k) => text.push(k ? ', ' : '', t.text, t.answer === undefined ? null : h('span', { class: t.answer ? 'yes' : 'no' }, `${t.text ? '  ' : ''}${t.answer ? 'yes' : 'no'}`)));
+    if (said) return h('div', { class: kind, data: { line: l, file: name } }, h('i', {}, l), h('span', {}, paint(f.lines[i], f.look, f.dark.get(i))), said.text || text.length ? h('span', { class: 'note' }, said.sign, said.text || text) : null);
     const sign = is(c.stopped) && c.status !== 'ok' ? '✕ ' : is(c.born) ? '● ' : '';
     return h('div', { class: kind, data: { line: l } }, h('i', {}, l), h('u', { title: times ? `This line ran ${times === 1 ? 'once' : times + ' times'}` : '' }, times ? short(times) + '×' : ''), h('span', {}, paint(f.lines[i], f.look, f.dark.get(i))),
       loop ? h('span', { class: 'pill' }, h('button', { 'aria-label': 'Round before', on: { click: e => { e.stopPropagation(); step(loop.back); } } }, '‹'), loop.late ? (loop.done ? 'done' : 'a later round') : loop.done ? `${plural(loop.count, 'round')}, done` : `round ${number(loop.round + 1)}${loop.cut ? '' : ` of ${number(loop.count)}`}`, h('button', { 'aria-label': 'Next round', on: { click: e => { e.stopPropagation(); step(loop.next); } } }, '›')) : null,
-      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? 'it stopped here' : S.info.language ? 'here it cannot be read' : 'the compiler stops here') : 'look here first') : null);
-  });
+      text.length || sign ? h('span', { class: 'note' }, sign, text.length ? text : is(c.stopped) ? (S.info.steps ? stopWords(S.info.card.status) : S.info.language ? 'here it cannot be read' : 'the compiler stops here') : 'look here first') : null);
+  }
+  // ---------------------------------------------------------------- the calm view: only the answer and the lines that belong to it
+
+  /** calm: the answer. ask: code and questions. all: everything */
+  function mode(m, quiet) {
+    if (part) { if (m === 'all' && !quiet) code.postMessage({ explore: true }); return; }
+    S.mode = m; document.body.dataset.mode = m; $('more').hidden = m === 'all' || !!(S.info && !S.info.steps); $('less').hidden = m === 'calm';
+    if (quiet || !S.now) return;
+    if (m === 'calm') $('short').scrollTop = 0;
+    return draw(true).then(() => { if (m !== 'calm' && S.now) { codeRows.show(S.now.line - 1, true); drawTime(); } });
+  }
+  function card() {
+    const box = $('card'), had = box.contains(document.activeElement);
+    drawCard(box, S.info, act, S.tour); box.classList.toggle('touring', !!S.tour);
+    if (had) { const b = box.querySelector('.go'); if (b) b.focus({ preventScroll: true }); }      // the buttons are new ones: the keyboard stays at the same place
+  }
+  async function tour(i) {
+    const list = S.tour ? S.tour.list : tourOf(S.info), x = list[i];
+    if (!x) return;
+    stop(); S.tour = { list, i }; card();
+    await go(x.step);
+    if (part !== 'story' && S.tour && S.tour.i === i && S.now && S.now.n === x.step) { const say = $('card').querySelector('.say2'); if (say) drawSentence(say, S.now.say); }
+  }
+  function endTour() { S.tour = null; card(); return go(S.info.first); }
+
+  async function drawShort() {
+    const { info, run } = S, c = info.card, box = $('short'), d = info.compare && info.compare.list[info.compare.first], places = [], put = (p, sign, text, kind) => { if (p && p.file && p.line > 0) places.push({ ...p, sign, text, kind }); };
+    if (d) { put(d.at, '● ', 'the first difference'); [d.a, d.b].forEach((x, k) => x && x.next && put({ file: x.file, ...x.next }, '', `${info.compare.labels[k]}: goes on here`)); } else if (c.status !== 'ok') {
+      const born = c.born && !sameLine(c.born, c.stopped) ? c.born : null, star = born && c.chain.find(x => sameLine(x, born));
+      if (S.tour) for (const x of S.tour.list) put(x, x.end ? '✕ ' : x.made ? '● ' : '', x.end ? stopWords(S.info.card.status) : x.why);
+      else { put(born, '● ', star ? star.why : 'look here first'); for (const x of c.chain.filter(x => x.kind === 'returned' && !sameLine(x, born) && !sameLine(x, c.stopped)).slice(0, 2)) put(x, '', x.why); }
+      if (!S.tour || !S.tour.list.some(x => sameLine(x, c.stopped))) put(c.stopped, '✕ ', info.steps ? stopWords(S.info.card.status) : info.language ? 'here it cannot be read' : 'the compiler stops here');
+    }
+    for (const name of new Set(places.map(p => p.file))) if (!S.files.has(name)) await loadFile(name).catch(() => {});
+    if (run !== S.run) return;
+    const out = [], names = [...new Set(places.map(p => p.file))].filter(f => S.files.has(f));
+    for (const name of names) {
+      const { lines } = S.files.get(name), here = places.filter(p => p.file === name), show = new Set(), empty = l => !(lines[l - 1] || '').trim();
+      for (const p of here) for (let l = Math.max(1, p.line - 2); l <= Math.min(lines.length, p.line + 1); l++) if (l === p.line || !empty(l)) show.add(l);
+      const all = [...show].sort((a, b) => a - b), rows = [];
+      all.forEach((l, i) => {
+        const gap = i ? l - all[i - 1] - 1 : 0;
+        if (gap === 1) rows.push(lineOf(name, l - 2, {})); else if (gap > 1) rows.push(h('div', { class: 'skip' }, `${gap} more lines`));
+        const p = here.find(q => q.line === l && q.sign) || here.find(q => q.line === l);
+        rows.push(lineOf(name, l - 1, p ? { sign: p.sign, text: p.text, first: !!d && p === places[0] } : {}));
+      });
+      out.push(h('div', { class: 'piece' }, h('small', { class: 'dim' }, name), h('div', { class: 'code' }, rows)));
+    }
+    if (!info.steps) out.push(h('div', { class: 'piece' }, h('small', { class: 'dim' }, info.language ? 'What is wrong' : 'What the compiler says'), h('div', { class: 'printed' }, info.build || c.why || '')));
+    else if (!names.length || c.status === 'wrong_output') out.push(h('div', { class: 'piece' }, h('small', { class: 'dim' }, 'What it printed', info.why && info.output.trim() ? '. Something wrong here? Mark it with the mouse' : ''), h('div', { class: 'printed' }, info.output.trim() ? info.output : 'Nothing.')));
+    box.replaceChildren(...out);
+    const now = box.querySelector('.ln.now'); if (S.tour && now) now.scrollIntoView({ block: 'nearest' });
+  }
   const short = n => (n < 1000 ? n : n < 1e6 ? Math.floor(n / 100) / 10 + 'k' : Math.floor(n / 1e5) / 10 + 'M');
   function drawTabs() {
     if (!S.opened.includes(S.file)) S.opened = [S.file, ...S.opened].slice(0, 6);
@@ -111,7 +168,7 @@
       ...(all.length > 1 ? [h('select', { 'aria-label': 'All files that ran', on: { change: e => { if (e.target.value) openFile(e.target.value, 1); } } }, h('option', { value: '' }, plural(all.length, 'file')), all.map(f => h('option', { value: f.name }, f.name)))] : []));
   }
 
-  // ---------------------------------------------------------------- the path
+  // ---------------------------------------------------------------- the calls
 
   const pathRow = i => {
     const r = S.rows[i];
@@ -189,7 +246,8 @@
 
   /** from: where it begins (see whyFrom in engine/tape/view.js). answers: what was clicked until now. way: the questions before this one */
   async function why(from, answers = [], way = []) {
-    stop(); close();
+    stop(); close(); if (S.tour) { S.tour = null; card(); }
+    if (S.mode === 'calm') mode('ask', true);
     const run = S.run, q = await ask('why', { ...from, answers });
     if (run !== S.run) return;
     S.why = { from, answers, way, q }; if (code) code.postMessage({ asked: { title: q.title, line: q.place ? q.place.line : 0 } }); tab('why'); drawWhy($('why'), S.why, S.info, act); $('why').scrollTop = 0;
@@ -198,11 +256,11 @@
   const answer = a => { const w = S.why; return why(w.from, [...w.answers, a], [...w.way, { title: w.q.title, place: w.q.place }]); };
   const unsay = i => { const w = S.why; if (i >= 0) return why(w.from, w.answers.slice(0, i), w.way.slice(0, i)); S.why = null; drawWhy($('why'), null, S.info, act); };
   // Mark a part of the output with the mouse: "This is wrong. Why?"
-  $('output').addEventListener('mouseup', () => setTimeout(() => {
-    const sel = getSelection(), box = $('output').querySelector('.printed'), raw = String(sel), text = raw.trim();
-    if (!S.info || !S.info.why || !text || !box || !sel.rangeCount || !box.contains(sel.getRangeAt(0).startContainer)) return;
+  for (const id of ['output', 'short']) $(id).addEventListener('mouseup', () => setTimeout(() => {
+    const sel = getSelection(), box = [...$(id).querySelectorAll('.printed')].pop(), raw = String(sel), text = raw.trim();
+    if (!S.info || !S.info.why || !text || !box || !S.info.steps || !sel.rangeCount || !box.contains(sel.getRangeAt(0).startContainer)) return;
     const r = sel.getRangeAt(0), before = document.createRange(); before.selectNodeContents(box); before.setEnd(r.startContainer, r.startOffset);
-    const at = S.now.printed.more ? -1 : String(before).length + raw.indexOf(text);
+    const at = id === 'output' && S.now.printed.more ? -1 : String(before).length + raw.indexOf(text);
     pop([h('button', { class: 'go', on: { click: () => why({ at, text: text.slice(0, 2000), size: text.length }) } }, 'This is wrong. Why?')], r, 'tiny');
   }));
 
@@ -214,9 +272,10 @@
     if (fresh || !S.time || S.time.for !== w) { const t = await ask('time', { width: w }); t.for = w; S.time = t; }
     const t = S.time, x = c.getContext('2d'), css = getComputedStyle(document.documentElement), colour = k => css.getPropertyValue(k).trim(), one = w / t.width, N = S.info.steps, at = n => (n + 0.5) * w / N;
     c.width = w * d; c.height = high * d; x.scale(d, d);
-    x.fillStyle = colour('--bg'); x.fillRect(0, 0, w, high);
-    const five = [0, 1, 2, 3, 4].map(k => colour('--c' + k)), here = at(S.n);
-    for (let i = 0; i < t.width; i++) { const tall = Math.max(4, (high - 13) * t.depth[i] / t.max); x.globalAlpha = i * one <= here ? 0.95 : 0.36; x.fillStyle = five[t.fn[i] % 5]; x.fillRect(i * one, high - tall, Math.max(0.8, one - (one > 4 ? 1 : 0)), tall); }
+    x.clearRect(0, 0, w, high);
+    const here = at(S.n);
+    x.fillStyle = colour('--time');
+    for (let i = 0; i < t.width; i++) { const tall = Math.max(4, (high - 13) * t.depth[i] / t.max); x.globalAlpha = i * one <= here ? 0.8 : 0.32; x.fillRect(i * one, high - tall, Math.max(0.8, one - (one > 4 ? 1 : 0)), tall); }
     x.globalAlpha = 1; x.fillStyle = colour('--print');
     for (const p of t.prints) x.fillRect(p * one, 1, Math.max(2, one - 1), 3);
     const mark = (n, k) => { x.fillStyle = colour(k); x.beginPath(); x.arc(Math.min(w - 6, Math.max(6, at(n))), 7, 5, 0, 7); x.fill(); };
@@ -251,7 +310,9 @@
   }
   const place = async (p, n) => { stop(); if (n >= 0) { await go(n); if (S.now.file !== p.file || S.now.line !== p.line) await openFile(p.file, p.line); } else { const x = await ask('nearest', { name: p.file, line: p.line, n: S.n }).catch(() => ({ n: -1 })); if (x.n >= 0) await go(x.n); else await openFile(p.file, p.line).catch(() => {}); } };
   const act = {
-    go: step, place, close, who, why, answer, unsay, tab: t => tab(t),
+    go: step, place, close, who, why, answer, unsay, tour, endTour, mode, inEditor: !!part, tab: t => tab(t),
+    watch: () => { if (part) { mode('all'); return step(0).then(play); } mode('all', true); return step(0).then(() => { drawTime(); play(); }); },
+    wrong: () => { if (S.mode === 'calm') mode('ask'); tab('output'); },
     thing: (t, near) => pop([h('h3', {}, t.name || t.type), t.gone ? h('p', { class: 'bad' }, 'This memory was given back.') : null, h('div', {}, [...t.fields, ...t.links.map(l => ({ ...l, text: l.to > 0 ? '→' : l.to ? 'not set yet' : NOTHING, kind: l.to > 0 ? 'pointer' : l.to ? 'unset' : 'null' }))].map(f => h('button', { class: f.isNew ? 'v new' : 'v', on: { click: () => who({ ...f, name: `${t.tags[0] || t.name || t.type}: ${f.name}` }, near) } }, h('b', {}, f.name), h('span', { class: f.kind }, f.text)))), h('small', { class: 'dim' }, 'Click a value to see who set it.')], near),
     rounds: from => { S.roundsFrom = from; drawLoop(); },
     whole: near => pop(drawWay(S.info, act), near),
@@ -266,7 +327,7 @@
 
   function help(near) {
     const key = (...k) => h('span', {}, k.flatMap((x, i) => [i ? ' ' : '', h('kbd', {}, x)]));
-    pop([h('h3', {}, 'Keys'), h('div', { class: 'keysheet' }, ...[[key('←', '→'), 'one step back, one step on'], [key('Shift →'), 'one step on, without the inside of called functions'], [key('↑', '↓'), 'one loop round back or on'], [key('Space'), 'play and pause'], [key('Home', 'End'), 'first and last step'], [key('E'), 'go to the error'], [key('B'), 'go to the place where the bad value began'], [key('W'), 'something is wrong: find the line together'], [key('/'), 'search a function, a value or a text'], [key('Esc'), 'close a box']].flatMap(([k, t]) => [k, h('span', {}, t)])),
+    pop([h('h3', {}, 'Keys'), h('div', { class: 'keysheet' }, ...[[key('←', '→'), 'one step back, one step on'], [key('Shift →'), 'step over: one step on, without the inside of called functions'], [key('↑', '↓'), 'one loop round back or on'], [key('Space'), 'play and pause'], [key('Home', 'End'), 'first and last step'], [key('E'), 'go to the error'], [key('B'), 'go to the place where the bad value began'], [key('W'), 'something is wrong: help me find the line'], [key('/'), 'search a function, a value or a text'], [key('Esc'), 'close a box']].flatMap(([k, t]) => [k, h('span', {}, t)])),
       h('h4', {}, 'Signs'), h('div', { class: 'keysheet' }, h('span', { style: { color: 'var(--amber)' } }, '●'), 'where the bad value began', h('span', { style: { color: 'var(--red)' } }, '✕'), 'where the program stopped', h('span', { class: 'mono dim' }, '5×'), 'how often this line ran', h('span', { class: 'mono' }, '→'), 'a pointer: it holds the place of something else')], near);
   }
   function search() {
@@ -296,30 +357,35 @@
   $('back').onclick = () => step(S.n - 1); $('next').onclick = () => step(S.n + 1); $('over').onclick = () => S.now && step(S.now.over); $('play').onclick = play; $('error').onclick = () => step(S.info.stop);
   $('range').oninput = e => step(+e.target.value);
   $('range').onmousemove = e => { const t = S.time, w = e.target.clientWidth; if (!t) return; const n = Math.min(S.info.steps - 1, Math.floor(e.offsetX / w * S.info.steps)), f = t.names[t.fn[Math.min(t.width - 1, Math.max(0, Math.floor(e.offsetX / w * t.width)))]]; $('tip').textContent = `${f || ''}  step ${number(n + 1)}`; $('tip').style.left = Math.max(50, Math.min(w - 50, e.offsetX)) + 'px'; };
+  const choose = m => { S.tour = null; if (!S.info.compare) card(); store.set('all', m === 'all'); return mode(m); };
+  $('more').onclick = () => choose('all'); $('less').onclick = () => { stop(); choose('calm'); };
   $('run').onclick = e => runs(e.currentTarget); $('help').onclick = e => help(e.currentTarget); $('search').onclick = search; $('veil').onclick = close;
   const theme = t => { document.documentElement.dataset.theme = t; $('theme').textContent = t === 'dark' ? '☀' : '☾'; $('theme').title = t === 'dark' ? 'Light colours' : 'Dark colours'; drawTime(); };
   $('theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; store.set('theme', t); theme(t); };
 
   // Click on a line: go to the next time that it runs. Click on a name: who set it?
-  $('code').addEventListener('click', async e => {
-    const line = e.target.closest('.ln');
+  for (const id of ['code', 'short']) $(id).addEventListener('click', async e => {
+    const line = e.target.closest('.ln'), file = (line && line.dataset.file) || S.file;
     if (!line || String(getSelection())) return;
     const v = e.target.classList.contains('id') && variable(e.target.textContent);
-    if (v && S.file === S.now.file) return who(v, e.target);
-    if (line.classList.contains('idle') && S.info.why) return why({ name: S.file, line: +line.dataset.line, n: S.n });
-    if (line.classList.contains('ran')) { const x = await ask('nearest', { name: S.file, line: +line.dataset.line, n: S.n }); if (x.n >= 0) step(x.n); }
+    if (!S.now) return;
+    if (v && file === S.now.file) return who(v, e.target);
+    if (line.classList.contains('idle') && S.info.why) return why({ name: file, line: +line.dataset.line, n: S.n });
+    if (line.classList.contains('ran')) { const x = await ask('nearest', { name: file, line: +line.dataset.line, n: S.n }); if (x.n >= 0) step(x.n); }
   });
   const variable = name => { if (S.now) for (const f of S.now.data.frames) if (!f.waiting) { const r = f.rows.find(x => x.name === name); if (r) return r; } return null; };
-  $('code').addEventListener('mouseover', e => { if (e.target.classList.contains('id')) { const v = S.now && S.file === S.now.file && variable(e.target.textContent); e.target.title = v ? `${v.name}${v.kind === 'pointer' ? ' ' : ' = '}${v.text}\nClick: who set it?` : ''; } });
+  for (const id of ['code', 'short']) $(id).addEventListener('mouseover', e => { if (e.target.classList.contains('id')) { const line = e.target.closest('.ln'), v = S.now && ((line && line.dataset.file) || S.file) === S.now.file && variable(e.target.textContent); e.target.title = v ? `${v.name}${v.kind === 'pointer' ? ' ' : ' = '}${v.text}\nClick: who set it?` : ''; } });
   document.addEventListener('mousedown', e => { if (!$('pop').hidden && !$('pop').contains(e.target)) close(); });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') return close();
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key === 'k')) { e.preventDefault(); return search(); }
     if (e.ctrlKey || e.metaKey || e.altKey || !S.now) return;
+    if (S.tour && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); return tour(S.tour.i + (e.key === 'ArrowRight' ? 1 : -1)); }
     const does = { ArrowRight: () => step(e.shiftKey ? S.now.over : S.n + 1), ArrowLeft: () => step(e.shiftKey ? S.now.overBack : S.n - 1), ArrowDown: () => round(1), ArrowUp: () => round(-1), Home: () => step(0), End: () => step(S.info.steps - 1), e: () => S.info.stop >= 0 && step(S.info.stop), w: () => S.info.why && (S.why ? tab('why') : S.info.stop >= 0 ? why({}) : tab('why')), b: () => S.info.born >= 0 && step(S.info.born), '?': () => help($('help')), ' ': () => play() }[e.key];
     if (!does || (e.key === ' ' && e.target.tagName === 'BUTTON')) return;
-    e.preventDefault(); if (e.key !== '?') close(); does();
+    e.preventDefault(); if (e.key !== '?') close(); if (S.mode === 'calm' && !part && !/^[?w]$/.test(e.key)) mode('all', true);      // who uses these keys wants to walk through the run
+    does();
   });
   document.querySelectorAll('.split').forEach(s => s.addEventListener('pointerdown', e => {
     const side = s.dataset.split, from = e.clientX, was = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--' + side), 10);
@@ -331,7 +397,7 @@
   let sized = 0;
   new ResizeObserver(() => { clearTimeout(sized); sized = setTimeout(() => { codeRows.paint(); pathRows.paint(); pathRows2.paint(); if (S.now) { drawData($('data'), S.now.data, act); drawWatch(); drawTime(); } }, 60); }).observe(document.body);
 
-  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.why) why(m.why); else if (m.open) openRun(m.open, m.at, true); else if (m.go !== undefined) { stop(); go(m.go, false, true); } });
+  if (code) addEventListener('message', e => { const m = e.data, w = waiting.get(m.id); if (w) { waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.answer); } else if (m.why) why(m.why); else if (m.tour) tour(0); else if (m.open) openRun(m.open, m.at, true); else if (m.go !== undefined) { stop(); go(m.go, false, true); } });
   for (const side of ['left', 'right']) { const x = store.get(side); if (x) document.documentElement.style.setProperty('--' + side, x + 'px'); }
   if (code) {                                                  // VS Code tells us its colours with a class on the page
     const follow = () => theme(/vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark');

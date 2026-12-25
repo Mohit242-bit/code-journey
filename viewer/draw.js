@@ -87,16 +87,55 @@ const TITLES = { crash: 'The program crashed', stopped_itself: 'The program stop
 const small = t => { const rest = t.fields.filter(f => f.name !== t.main); return rest.length ? cut(rest.slice(0, 2).map(f => `${f.name} ${f.kind === 'unset' ? '–' : f.text}`).join(', '), 24) : t.main || t.type; };
 const big = t => (/^\S+ (=|(became|is|was (copied|set|changed|taken|given|made)|points|has|got|gets|holds|stays)\b)/.test(t) && !/^(it|nobody|memory)\b/.test(t) ? t : t.replace(/^./, x => x.toUpperCase()));      // the name of a variable stays as it is
 
-function drawCard(box, info, act) {
-  const c = info.card, at = p => `${p.file}:${p.line}`, same = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line;
-  const notes = (c.leaks ? 1 : 0) + c.notes.length + (c.warnings || []).length + (c.help ? 1 : 0) + (c.says || []).length, all = (c.chain.length > 1 || (c.more || []).length || notes) ? h('button', { class: 'all', on: { click: e => act.whole(e.currentTarget) } }, 'All details') : null;
-  if (c.status === 'ok') return box.replaceChildren(h('div', { class: 'box fine' }, h('b', {}, '✓ ' + TITLES.ok), info.output.trim() ? h('small', {}, 'It printed ', h('span', { class: 'mono' }, cut(info.output.trim().replace(/\s+/g, ' '), 90))) : null, c.leaks ? h('small', {}, `${plural(c.leaks.bytes, 'byte')} of memory were never given back`) : null), h('span', { class: 'grow' }), all || '');
-  const stop = c.stopped, born = c.born && !same(c.born, stop) && !/^(never_ends|not_finished|still_waits)$/.test(c.status) ? c.born : null, star = born && c.chain.find(x => same(x, born)), hops = born ? c.chain.filter(x => !same(x, born) && !same(x, stop) && !['part', 'check', 'decided', 'could'].includes(x.kind)).slice(0, 2).reverse() : [], bad = c.bad[0], why = born && c.chain.find(x => x.kind === 'decided' && x.file === born.file && !same(x, born));
-  box.replaceChildren(...[
-    born ? h('button', { class: 'box born', on: { click: () => act.place(born, info.born) } }, h('b', {}, '● ' + (star ? big(star.why) : 'Look here first')), h('span', { class: 'mono' }, born.text), h('small', {}, at(born), why ? `   it ran because of line ${why.line}` : '')) : null,
-    born ? h('div', { class: 'hops' }, hops.length ? hops.map(x => h('button', { on: { click: () => act.place(x, x.step) } }, `${x.why} `, h('span', { class: 'mono' }, at(x)))) : h('span', {}, 'and then')) : null,
-    stop ? h('button', { class: 'box stop', on: { click: () => act.place(stop, info.stop) } }, h('b', {}, '✕ ' + (c.status === 'crash' || c.status === 'stopped_itself' ? big(c.why) : `${TITLES[c.status]}: ${c.why}`)), h('span', { class: 'mono' }, stop.text), h('small', {}, at(stop), bad && !(star && star.why.startsWith(bad.name)) ? `   ${bad.name} = ${bad.value}${bad.note ? ', ' + bad.note : ''}` : '')) : h('div', { class: 'box stop' }, h('b', {}, '✕ ' + TITLES[c.status]), h('small', {}, c.why || '')),
-    h('span', { class: 'grow' }), c.before && !info.compare ? h('button', { class: 'all ask', title: `I run ${c.before.words} too, and show the first line that does something else`, on: { click: e => act.before(e.currentTarget) } }, 'Did it work before?') : null, info.why && info.stop >= 0 ? h('button', { class: 'all ask', title: 'I ask back, step by step, until we stand at the wrong line (W)', on: { click: () => act.why({}) } }, 'Find it together') : null, all].filter(Boolean));
+/** What the marked line says. We stopped an endless program: it did not stop by itself */
+const STOPS = { never_ends: 'still here when I stopped it', not_finished: 'still here when I stopped it', too_slow: 'still here when I stopped it', waits_for_input: 'it waits here', still_waits: 'it waits here', wrong_output: 'the wrong output comes from here', test_failed: 'the test fails here', used_before_set: 'it is used here' };
+const stopWords = status => STOPS[status] || 'it stopped here';
+/** The second half of the headline. "Never ends: did not end" would say it twice, so it names the lines of the loop */
+function whyWords(c) {
+  if (!/^the program did not end$/i.test(c.why || '')) return c.why || '';
+  const lines = [...new Set(c.chain.filter(x => x.kind === 'repeats' && c.stopped && x.file === c.stopped.file).map(x => x.line))].sort((a, b) => a - b);
+  return !lines.length ? '' : lines.length === 1 ? `line ${lines[0]} runs again and again` : `lines ${lines[0]} to ${lines[lines.length - 1]} run again and again`;
+}
+/** Is this name a whole word of the sentence? */
+const names = (text, name) => ` ${text} `.split(/[^\w.$[\]>()-]+/).includes(name);
+const HEADS = { crash: 'Crashed on ', stopped_itself: 'Stopped itself on ' };
+const sameLine = (a, b) => !!a && !!b && a.file === b.file && a.line === b.line;
+/** The way of the bad value in the order in which it happened: the places for "Show me how it happened" */
+function tourOf(info) {
+  const c = info.card, out = [], add = (x, more) => { const old = out.find(o => sameLine(o, x) && o.step === x.step); if (old) Object.assign(old, more, { why: `${old.why}. ${big(x.why)}` }); else out.push({ ...x, ...more }); };
+  if (!c.stopped || info.stop < 0) return out;
+  for (const x of c.chain) if (x.step >= 0 && x.step <= info.stop && !/^(part|could)$/.test(x.kind)) add(x.kind === 'decided' && c.born && !sameLine(x, c.born) ? { ...x, why: `because of this check, line ${c.born.line} ran` } : x, { made: sameLine(x, c.born) });
+  if (c.born && info.born >= 0 && !out.some(x => sameLine(x, c.born))) add({ ...c.born, step: info.born, why: 'it began here' }, { made: true });
+  out.sort((a, b) => a.step - b.step);
+  add({ ...c.stopped, step: info.stop, why: c.why }, { end: true });
+  while (out.length > 8) out.splice(out.findIndex(x => !x.made && !x.end), 1);      // a very long way: the part near the end is the interesting one
+  return out;
+}
+/** The answer: what happened, where it began, and what to do next. tour: { list, i } while we go through the way of the value */
+function drawCard(box, info, act, tour) {
+  const c = info.card, stop = c.stopped, link = (p, n) => h('button', { class: 'at', title: `${p.file}:${p.line}`, on: { click: () => act.place(p, n) } }, `line ${p.line}`, info.files.length > 1 ? ` of ${p.file.split('/').pop()}` : '');
+  const button = (text, f, kind = 'soft', title) => h('button', { class: kind, title, on: { click: e => f(e.currentTarget) } }, text);
+  const notes = (c.leaks ? 1 : 0) + c.notes.length + (c.warnings || []).length + (c.help ? 1 : 0) + (c.says || []).length, all = c.chain.length > 1 || (c.more || []).length || notes ? button('All details', act.whole) : null, explore = act.inEditor && info.steps ? button('Explore the run', () => act.mode('all')) : null;
+  if (tour) {
+    const x = tour.list[tour.i], last = tour.i === tour.list.length - 1;
+    return box.replaceChildren(h('div', { class: 'answer' }, h('div', { class: 'head' }, h('span', { class: x.end ? 'bad' : x.made ? 'began' : '' }, big(x.why))), h('p', { class: 'say2' }), h('small', { class: 'dim' }, `${tour.i + 1} of ${tour.list.length}, `, link(x, x.step), x.made ? '. Look here first' : '')),
+      h('div', { class: 'todo' }, h('button', { class: 'outline', disabled: !tour.i, on: { click: () => act.tour(tour.i - 1) } }, '‹ Back'), last ? button('Done', act.endTour, 'go') : h('button', { class: 'go', on: { click: () => act.tour(tour.i + 1) } }, 'Next ›'), last ? (info.why ? button('Help me find the line', () => act.why({})) : null) : button('Stop here', act.endTour)));
+  }
+  if (c.status === 'ok') {
+    return box.replaceChildren(h('div', { class: 'answer' }, h('div', { class: 'head' }, h('span', { class: 'good' }, TITLES.ok)),
+      info.output.trim() ? h('p', { class: 'full' }, 'It printed ', h('span', { class: 'mono' }, cut(info.output.trim().replace(/\s+/g, ' '), 90))) : null,
+      h('p', { class: 'dim' }, `${plural(info.steps, 'step')}, ${plural(info.calls, 'call')}, ${plural(info.loops, 'loop')}`, c.leaks ? `. ${plural(c.leaks.bytes, 'byte')} of memory were never given back` : '')),
+      h('div', { class: 'todo' }, info.steps ? button('Watch it run', act.watch, 'go') : null, info.why ? button('The result is wrong', act.wrong) : null, explore, all));
+  }
+  const born = c.born && !sameLine(c.born, stop) && !/^(never_ends|not_finished|still_waits)$/.test(c.status) ? c.born : null, star = born && c.chain.find(x => sameLine(x, born)), bad = c.bad[0], way = tourOf(info);
+  box.replaceChildren(h('div', { class: 'answer' },
+    h('div', { class: 'head' }, h('span', { class: 'bad' }, HEADS[c.status] && stop ? [HEADS[c.status], link(stop, info.stop)] : TITLES[c.status]), h('span', {}, whyWords(c) ? `: ${whyWords(c)}` : '')),
+    bad && !names(whyWords(c), bad.name) ? h('p', {}, h('span', { class: 'mono' }, `${bad.name} = ${bad.value}`), bad.note ? `  ${bad.note}` : '') : null,
+    born ? h('p', { class: 'from' }, h('i', {}, '●'), 'It began on ', link(born, info.born), star ? [': ', h('span', {}, star.why)] : '. Look there first.') : null,
+    c.trail === 'lost' && !born ? h('p', { class: 'dim' }, 'I lost the trail here. I do not know where this value came from.') : null),
+  h('div', { class: 'todo' }, way.length > 1 ? button('Show me how it happened', () => act.tour(0), 'go') : null,
+    info.why && info.stop >= 0 ? button('Help me find the line', () => act.why({}), way.length > 1 ? 'soft' : 'go', 'I ask back, step by step, until we stand at the wrong line (W)') : null,
+    c.before && !info.compare ? button('Did it work before?', act.before, 'soft', `I run ${c.before.words} too, and show the first line that does something else`) : null, explore, all));
 }
 // Two runs were compared: the first difference, with both sides
 function sideWords(d, x) {                                     // what this side does at this difference
@@ -110,8 +149,8 @@ function drawCompare(box, info, act) {
     h('b', {}, c.labels[k], c.side === k ? h('i', {}, 'shown') : null), h('span', {}, d ? sideWords(d, x) : c.cards[k].status === 'ok' ? 'finished without an error' : c.cards[k].why));
   box.replaceChildren(
     d ? h('button', { class: 'box first', on: { click: () => act.side(c, c.side, c.side ? d.b : d.a) } }, h('b', {}, '● The first difference'), h('span', { class: 'mono' }, d.at.text), h('small', {}, `${d.at.file}:${d.at.line}`, noteOf(d) ? `   ${noteOf(d)}` : ''))
-      : h('div', { class: 'box fine' }, h('b', {}, c.output.same ? '✓ No difference' : 'Only the output is different'), h('small', {}, c.short ? 'as far as both runs were recorded' : 'Both runs do the same.')),
-    side(0, d && d.a), side(1, d && d.b), h('span', { class: 'grow' }), h('button', { class: 'all', on: { click: e => act.differences(e.currentTarget) } }, 'All differences'));
+      : h('div', { class: 'box fine' }, h('b', {}, c.output.same ? 'No difference' : 'Only the output is different'), h('small', {}, c.short ? 'as far as both runs were recorded' : 'Both runs do the same.')),
+    side(0, d && d.a), side(1, d && d.b), h('span', { class: 'grow' }), h('button', { class: 'all', on: { click: e => act.differences(e.currentTarget) } }, 'All differences'), act.inEditor && info.steps ? h('button', { class: 'all', on: { click: () => act.mode('all') } }, 'Explore the run') : '');
 }
 function drawDifferences(info, act) {
   const c = info.compare;

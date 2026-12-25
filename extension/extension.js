@@ -49,7 +49,7 @@ class Part {
     w.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(VIEWER)] };
     w.html = fs.readFileSync(path.join(VIEWER, 'index.html'), 'utf8')
       .replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${w.cspSource}; script-src 'nonce-${nonce}'">`)
-      .replace('<html lang="en">', '<html lang="en" class="vscode">').replace('<body data-tab="data">', `<body data-tab="data" data-part="${this.name}">`)
+      .replace('<html lang="en">', '<html lang="en" class="vscode">').replace(/<body [^>]*>/, `<body data-tab="data" data-mode="all" data-part="${this.name}">`)
       .replace(/<link rel="icon"[^>]*>/, '').replace('href="style.css"', `href="${link('style.css')}"`).replace(/<script src="([\w.]+)">/g, (_, f) => `<script nonce="${nonce}" src="${link(f)}">`);
     w.onDidReceiveMessage(m => this.hear(m));
     view.onDidDispose(() => { this.view = null; });
@@ -61,6 +61,7 @@ class Part {
     if (m.asked) { journey.seen.why = m.asked; return; }
     if (m.other) return journey.open(journey.now.root, m.other.run, m.other.step);
     if (m.compare) return journey.compareBefore();
+    if (m.explore) return journey.explore();
     if (m.moved) return journey.moved(m.moved, this);
     if (!m.id) return;
     try { this.send({ id: m.id, answer: m.question === 'runs' ? [] : await journey.ask(m.question, m.with, m.run) }); } catch (e) { this.send({ id: m.id, error: e.message }); }
@@ -245,11 +246,26 @@ class Journey {
     const c = info.compare, d = c && c.list[c.first], x = d && (c.side ? d.b : d.a), first = at >= 0 ? at : x ? x.step : info.first;
     this.n = first; this.step = null;
     this.parts.forEach(p => p.send({ open: run, at: first }));
-    for (const v of ['path', 'data', 'story']) await vscode.commands.executeCommand(`codeJourney.${v}.focus`).then(undefined, () => {});
+    for (const v of this.exploring ? ['path', 'data', 'story'] : ['data']) await vscode.commands.executeCommand(`codeJourney.${v}.focus`).then(undefined, () => {});
     if (info.steps) await this.go(first);
     else if (info.card.stopped) { await this.show(info.card.stopped.file, info.card.stopped.line, false); this.paint(); }
     this.status.text = info.steps ? '' : `$(error) ${info.card.why}`; this.status.show();
     if (info.steps) this.drawStatus();
+  }
+  /** First only the answer. All calls and the time line open when somebody wants them, and stay for the next runs of this window */
+  async explore() {
+    if (!this.info) return;
+    this.exploring = true;
+    for (const v of ['path', 'story']) await vscode.commands.executeCommand(`codeJourney.${v}.focus`).then(undefined, () => {});
+    if (this.step) await this.arrive(this.step);
+  }
+  /** "Show me how it happened": from place to place, in the editor and in the view with the answer */
+  async tour() { const part = await this.dataView(); part.send({ tour: true }); }
+  async dataView() {
+    const part = this.parts.find(p => p.name === 'data');
+    await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});
+    for (let k = 0; k < 100 && !(part.view && this.seen.data !== undefined); k++) await new Promise(ok => setTimeout(ok, 50));      // the view opens for the first time
+    return part;
   }
   close() {
     this.now = null; this.info = null; this.step = null; this.status.hide();
@@ -320,7 +336,12 @@ class Journey {
     }
   }
   provideCodeLenses(doc) {
-    const name = this.nameOf(doc), { step } = this, out = [];
+    const name = this.nameOf(doc), { step, info } = this, out = [], stop = info && info.steps && info.stop >= 0 && info.card.status !== 'ok' ? info.card.stopped : null;
+    if (stop && stop.file === name && stop.line <= doc.lineCount && !this.changedFiles.has(name)) {      // the answer stands where the developer looks: above the line
+      const range = new vscode.Range(stop.line - 1, 0, stop.line - 1, 0);
+      if (info.card.chain.length && !info.compare) out.push(new vscode.CodeLens(range, { title: 'Show me how it happened', command: 'codeJourney.tour' }));
+      if (info.why) out.push(new vscode.CodeLens(range, { title: 'Help me find the line', command: 'codeJourney.why', arguments: [{}] }));
+    }
     if (!step || step.file !== name || this.changedFiles.has(name)) return out;
     for (const l of step.loops) {
       if (l.file !== name || l.line > doc.lineCount) continue;
@@ -368,10 +389,7 @@ class Journey {
       const e = vscode.window.activeTextEditor, name = e && this.nameOf(e.document), x = e && await this.variable(e.document, e.selection.active);
       from = x ? { addr: x.v.addr, bytes: x.v.size, n: this.n } : name && this.info.files.some(f => f.name === name) && !this.changedFiles.has(name) ? { name, line: e.selection.active.line + 1, n: this.n } : {};
     }
-    const part = this.parts.find(p => p.name === 'data');
-    await vscode.commands.executeCommand('codeJourney.data.focus').then(undefined, () => {});
-    for (let k = 0; k < 100 && !(part.view && this.seen.data !== undefined); k++) await new Promise(ok => setTimeout(ok, 50));      // the view opens for the first time
-    part.send({ why: from });
+    (await this.dataView()).send({ why: from });
   }
   async find() {
     const q = vscode.window.createQuickPick();
@@ -399,7 +417,7 @@ function activate(context) {
   on('run', uri => j.run(uri)); on('runWith', () => j.runWith()); on('compare', () => j.compare()); on('openRun', (root, run) => j.open(root, run)); on('close', () => j.close());
   on('go', n => j.go(n)); on('next', () => j.go(j.n + 1)); on('back', () => j.go(j.n - 1)); on('nextRound', () => j.round(1)); on('backRound', () => j.round(-1));
   on('toError', () => j.info && j.info.stop >= 0 && j.go(j.info.stop)); on('toStart', () => j.info && j.info.born >= 0 && j.go(j.info.born));
-  on('who', v => j.who(v)); on('why', from => j.why(from && !from.fsPath && !from.scheme ? from : undefined)); on('find', () => j.find()); on('browser', () => j.browser());
+  on('who', v => j.who(v)); on('why', from => j.why(from && !from.fsPath && !from.scheme ? from : undefined)); on('find', () => j.find()); on('explore', () => j.explore()); on('tour', () => j.tour()); on('browser', () => j.browser());
   context.subscriptions.push(
     ...j.parts.map(p => vscode.window.registerWebviewViewProvider('codeJourney.' + p.name, p, { webviewOptions: { retainContextWhenHidden: true } })),
     vscode.window.registerTreeDataProvider('codeJourney.runs', j.runs), vscode.languages.registerCodeLensProvider(c, j), vscode.languages.registerHoverProvider(c, j),

@@ -18,6 +18,10 @@ exports.run = async () => {
     assert.equal(j.info.card.status, 'crash'); assert.equal(j.step.line, 36); assert.equal(j.info.card.born.line, 30);
     assert.equal(vscode.window.activeTextEditor.document.uri.fsPath, doc.uri.fsPath);
   });
+  await check('first only the answer, the rest on request', async () => {
+    await wait(() => j.parts[0].view && j.seen.data === j.n); assert.equal(j.parts[1].view, null); assert.match(j.parts[0].view.webview.html, /<body [^>]*data-mode="all" data-part="data">/); assert.equal(j.tree.visible, false);
+    await run('explore'); await wait(() => j.parts[1].view && j.tree.visible);
+  });
   await check('both web views show the run and answer', async () => { await wait(() => j.parts.every(p => p.view)); await wait(() => j.seen.data === j.n && j.seen.story === j.n); });
   await check('step back, step on, rounds, error', async () => {
     const n = j.n; await run('back'); assert.equal(j.n, n - 1); await run('next'); assert.equal(j.n, n);
@@ -39,6 +43,11 @@ exports.run = async () => {
     const roots = await j.path.getChildren(), kids = await j.path.getChildren(roots[0]);
     assert.equal(roots[0].fn, 'main'); assert.deepEqual(kids.map(k => k.fn + '(' + k.args + ')'), ['add("bread", 40)', 'add("milk", 28)', 'add("eggs", 72)', 'price_of("milk", 2)', 'price_of("butter", 2)']);
     assert.equal((await j.path.find(j.step.way)).fn, 'price_of');
+  });
+  await check('the answer above the line, and the way of the value', async () => {
+    const lens = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri, 20), titles = lens.map(l => l.command.title);
+    assert.ok(titles.includes('Show me how it happened') && titles.includes('Help me find the line'), titles.join());
+    await run('tour'); await wait(() => j.step.line === 25); assert.equal(j.step.line, 25);
   });
   await check('compare two inputs: the other side opens too', async () => {
     await j.startCompare({ mode: 'inputs', targets: ['bill.c'], args: [], good: ['bread'], bad: ['butter'], cwd: folder });
@@ -84,6 +93,9 @@ exports.run = async () => {
   await j.start({ line: 'bill.c milk butter', cwd: folder });
   if (process.env.COMPARE) await j.startCompare({ mode: 'inputs', targets: ['bill.c'], args: [], good: ['bread'], bad: ['butter'], cwd: folder });
   if (process.env.LIGHT) { await vscode.workspace.getConfiguration('workbench').update('colorTheme', 'Default Light Modern', true); await j.start({ line: 'sort.c', cwd: folder }); await run('go', 20); }
+  if (process.env.THEME) await vscode.workspace.getConfiguration('workbench').update('colorTheme', process.env.THEME, true);
+  if (process.env.TOUR) { await run('tour'); await wait(() => j.step.line !== j.info.card.stopped.line); }
+  if (process.env.CALM) { for (const c of ['closePanel', 'closeSidebar']) await vscode.commands.executeCommand('workbench.action.' + c); }
   await vscode.commands.executeCommand('notifications.clearAll');
   fs.appendFileSync(process.env.CJ_RESULT, 'ready for the picture\n');
   await wait(() => fs.existsSync(process.env.CJ_RESULT + '.stop'), 25000).catch(() => {});
