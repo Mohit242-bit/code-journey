@@ -57,10 +57,11 @@ function addQuietLines(r, elf, dwarf, wanted) {
 
   for (let i = 0; i < r.n; i++) {
     const kind = r.kind[i], t = r.thread[i], stack = stacks[t] || (stacks[t] = []);
-    if (kind === ALLOC || kind === FREE || kind === PRINT || kind === PROBLEM) continue;          // their code address is only the last one that we saw
+    if (kind === ALLOC || kind === FREE || kind === PROBLEM || (kind === PRINT && !r.isExact(i))) continue;          // their code address is only the last one that we saw
     if (kind === THROW) { for (const f of stack) f.torn = true; continue; }          // an exception: the rest of the lines did not run
     if (kind === CAUGHT) { while (stack.length > 1 && stack[stack.length - 1].at < r.number(i)) stack.pop(); continue; }
     const spot = spots[r.where[i]];
+    if (kind === PRINT) { const f = stack[stack.length - 1]; if (f && spot && f.f === spot.f && f.k === spot.k && !f.torn) { if (spot.g > f.g) goTo(f, spot, i); else f.g = spot.g; } continue; }
     if (kind === ENTER) {
       const up = stack[stack.length - 1], from = r.addr[i] ? spotOf(r.addr[i]) : null;
       if (up && from && from.k === up.k && from.g > up.g) goTo(up, from, i);

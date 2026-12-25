@@ -74,6 +74,7 @@ static __thread int thread = -1;
 static __thread Event *unfinished;                             // a write that is reported but not done yet
 static __thread int unfinished_size;
 static __thread uint64_t last_pc;
+static __thread uint64_t print_pc;                             // the line that called printf(), as long as we are in it
 static __thread int busy;                                      // we are inside our own code: do not record it
 
 // ---------------------------------------------------------------- start
@@ -432,15 +433,16 @@ TOUCH(int, mkdir, (const char *p, mode_t m), (p, m))
 
 // ---------------------------------------------------------------- what the program prints
 
-static ssize_t printed(void *file, const char *text, size_t n) {        // file: 1 = normal output, 2 = error output
-    if (header && !off) { finish_write(); add(PRINT, file == (void *)2, last_pc, save_data(text, n), n); }
+static ssize_t printed(void *file, const char *text, size_t n) {        // file: 1 = normal output, 2 = error output.  size: + 2 if we know exactly which line printed
+    if (header && !off) { finish_write(); add(PRINT, (file == (void *)2) + (print_pc ? 2 : 0), print_pc ? print_pc : last_pc, save_data(text, n), n); }
     return write((int)(size_t)file, text, n);
 }
+int __real_setvbuf(FILE *, char *, int, size_t);
 static FILE *ours[3], *before[3];                              // our own stdout and stderr, and those of the C library
 static FILE *watched(size_t file, FILE *old) {
     FILE *f = fopencookie((void *)file, "w", (cookie_io_functions_t){ .write = printed });
     if (!f) return old;
-    setvbuf(f, 0, _IONBF, 0);
+    __real_setvbuf(f, 0, _IONBF, 0);
     before[file] = old;
     return ours[file] = f;
 }
@@ -458,6 +460,33 @@ FILE *__wrap_freopen(const char *path, const char *mode, FILE *f) {
     if (n) { f = before[n]; ours[n] = 0; if (n == 1) stdout = f; else stderr = f; }              // from now on the output goes somewhere else
     return __real_freopen(path, mode, f);
 }
+// Who prints? The return address of the print function is the exact place, also if the line reads no value: puts("hello")
+#define PRINTS(ret, name, params, args) \
+    ret __real_##name params; \
+    ret __wrap_##name params { uint64_t old = print_pc; print_pc = PC; ret r = __real_##name args; print_pc = old; return r; }
+PRINTS(int, puts, (const char *s), (s))
+PRINTS(int, putchar, (int c), (c))
+PRINTS(int, putchar_unlocked, (int c), (c))
+PRINTS(int, fputs, (const char *s, FILE *f), (s, f))
+PRINTS(int, fputs_unlocked, (const char *s, FILE *f), (s, f))
+PRINTS(int, fputc, (int c, FILE *f), (c, f))
+PRINTS(int, putc, (int c, FILE *f), (c, f))
+PRINTS(int, putc_unlocked, (int c, FILE *f), (c, f))
+PRINTS(size_t, fwrite, (const void *p, size_t size, size_t n, FILE *f), (p, size, n, f))
+PRINTS(size_t, fwrite_unlocked, (const void *p, size_t size, size_t n, FILE *f), (p, size, n, f))
+PRINTS(int, vprintf, (const char *format, va_list ap), (format, ap))
+PRINTS(int, vfprintf, (FILE *f, const char *format, va_list ap), (f, format, ap))
+#define PRINTF(name, params, real, args) \
+    int __wrap_##name params { uint64_t old = print_pc; print_pc = PC; va_list ap; va_start(ap, format); int r = __real_##real args; va_end(ap); print_pc = old; return r; }
+PRINTF(printf, (const char *format, ...), vprintf, (format, ap))
+PRINTF(fprintf, (FILE *f, const char *format, ...), vfprintf, (f, format, ap))
+void __real_perror(const char *);
+void __wrap_perror(const char *s) { uint64_t old = print_pc; print_pc = PC; __real_perror(s); print_pc = old; }
+// Our stdout keeps nothing back, so every text comes at the moment when its line prints it. A bigger buffer would mix up the lines.
+int __wrap_setvbuf(FILE *f, char *room, int mode, size_t n) { return which(f) ? 0 : __real_setvbuf(f, room, mode, n); }
+void __real_setbuf(FILE *, char *);
+void __wrap_setbuf(FILE *f, char *room) { if (!which(f)) __real_setbuf(f, room); }
+
 // Our stdout only knows normal letters. So a text of wide letters is changed into normal ones first.
 static int put_wide(const wchar_t *text, size_t n, FILE *f) {
     mbstate_t state = { 0 };

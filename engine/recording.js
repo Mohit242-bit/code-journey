@@ -84,6 +84,8 @@ class Recording {
     return b.subarray(0, Math.min(8, this.size[i]));
   }
   isFill(i) { return this.kind[i] === KIND.COPY && this.size[i] === 2; }                 // the same byte everywhere, like memset
+  isError(i) { return this.size[i] === 2 || this.size[i] === 8; }                       // for PRINT: it went to the error output
+  isExact(i) { return this.size[i] > 2; }                                                // for PRINT: we know exactly which line printed
   length(i) { return this.isFill(i) ? (this.hi[i] & 0xffffff) * 4294967296 + this.lo[i] : this.kind[i] === KIND.COPY ? Number(this.big(i) & 0xfffffn) : Math.min(8, this.size[i]); }
   // Saved texts and copies. The file is a ring too: null means that these bytes were overwritten long ago.
   saves(at, n) {
