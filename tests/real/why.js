@@ -140,8 +140,8 @@ async function why({ names = [], quiet = true, talk = false } = {}) {
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 }
 /** One conversation: the first wrong letter of the output (or the stop), then question and answer until the end */
-function ask({ a, b, homes, right, talk = false }) {
-  const person = new Person(a, b, homes), { B } = person, answers = [], words = [];
+function ask({ a, b, homes, right, talk = false, Who = Person }) {
+  const person = new Who(a, b, homes), { B } = person, answers = [], words = [];
   let at = 0, slow = 0;
   while (at < b.stdout.length && a.stdout[at] === b.stdout[at]) at++;
   if (a.stdout === b.stdout && !B.card.stopped) return { result: 'NOTHING TO SEE', clicks: 0, slow: 0, words, text: 'the output is the same: there is nothing to ask' };

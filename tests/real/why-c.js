@@ -1,0 +1,157 @@
+'use strict';
+// "This is wrong. Why?" in the real C programs of programs.js. Like why.js: the person who answers is played by the healthy program.
+// The person sees what the screen shows: names, values, parts, checks. It does not know which line was changed.
+//   node tests/real/why-c.js [names, or set1 …] [--talk]
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { cases, prepare, setUp, compile } = require('./programs');
+const { ask } = require('./why');
+const { inParallel } = require('../bugs');
+const { run } = require('../../engine/run');
+const { Journey } = require('../../engine/journey');
+const { makeCard } = require('../../engine/card');
+const { View } = require('../../engine/view');
+const { Why } = require('../../engine/why');
+const { Picture } = require('../../engine/picture');
+const { walk } = require('../../engine/compare');
+const { KIND } = require('../../engine/recording');
+const source = require('../../engine/source');
+
+const plain = t => String(t).replace(/0x[0-9a-f]+/g, '0x');
+
+/** Knows the healthy run A and the wrong run B, and answers the questions of B */
+class Person {
+  constructor(a, b) {
+    this.a = a; this.b = b; this.twin = new Map();
+    const w = walk(a, b, { most: 1e9, pair: (n, m) => this.twin.set(m, n) });
+    this.lineNow = s => w.match(s.file).to[s.line] || 0;        // the line of an old step in the new text
+    this.A = new View(a); this.B = new View(b); this.whyA = new Why(this.A);
+    source.remember(b.sources);
+  }
+  /** Reads something in the healthy run. source.js holds the texts of one version at a time */
+  inA(work) { source.remember(this.a.sources); try { return work(); } finally { source.remember(this.b.sources); } }
+  get whyB() { return this.B.why_; }
+
+  /** The same step in the healthy run. Another round of the loop is not the same step */
+  sameStep(n) {
+    const { A, B } = this, rounds = (v, x) => v.story.loopsAt(x).filter(l => l.line !== v.j.steps[x].line).slice(0, 2).map(l => v.story.roundOf(l, x)).join(), k = this.twin.get(n);
+    if (k !== undefined) return this.inA(() => rounds(A, k)) === rounds(B, n) ? k : undefined;
+    // the walk only pairs steps again after three equal ones. The same line in the same round, after the last pair, is the same step too
+    let q = B.story.prev[n], i = 0;
+    for (; q >= 0 && !this.twin.has(q) && i < 5000; i++) q = B.story.prev[q];
+    if (q < 0 || !this.twin.has(q)) return undefined;
+    const { line, file } = B.j.steps[n], mine = rounds(B, n), used = this.taken = this.taken || new Set(this.twin.values());
+    return this.inA(() => { for (let x = A.story.next[this.twin.get(q)], j = 0; x >= 0 && j < 5000 && !used.has(x); x = A.story.next[x], j++) { const s = A.j.steps[x]; if (s.file === file && this.lineNow(s) === line && rounds(A, x) === mine) return x; } return undefined; });
+  }
+  /** Everything that a step used, of all its statements */
+  usesAt(w, n) {
+    const h = w.at(n), out = [], seen = new Set(), until = Math.max(h.until, w.j.endOf(n));
+    for (const p of [h.pos, ...w.j.eventsOf(n).filter(e => w.j.callOf[e] === h.call).map(e => w.pos(e))]) {
+      const q = p < 0 ? null : w.piece({ ...h, pos: p });
+      if (!q || seen.has(q.from)) continue;
+      seen.add(q.from);
+      let last = until;
+      for (const e of w.j.eventsOf(n)) if (w.j.callOf[e] === h.call && w.pos(e) >= q.from && w.pos(e) < q.end) last = e;
+      out.push(...w.withBoxes(w.usesIn(h.call, q.from, q.end, last === w.j.endOf(n) ? until : last), h, q, [q.from, q.end]));
+    }
+    return out;
+  }
+  /** Do both values look the same, also their parts? */
+  same(u, v, deep = 2) {
+    const x = this.inA(() => plain(this.whyA.value(u))), y = plain(this.whyB.value(v));
+    if (x !== y) return false;
+    if (!deep) return true;
+    const p = this.inA(() => this.whyA.parts(this.whyA.nowOf(u))), q = this.whyB.parts(this.whyB.nowOf(v));
+    return p.length === q.length && q.every((f, i) => p[i].name === f.name && this.same(p[i], f, deep - 1));
+  }
+  /** Is this value another one in the healthy run? null: it was not there */
+  wrong(u, deep = 2) {
+    const e = u.made !== undefined ? this.B.j.calls[u.made].at : u.event !== undefined ? u.event : u.e, n = this.sameStep(this.whyB.stepAt(u.call, e));
+    if (n === undefined) return null;
+    const z = this.inA(() => this.usesAt(this.whyA, n)).find(x => x.name === u.name);
+    return z ? !this.same(z, u, deep) : null;
+  }
+  /** This check said something else in the healthy run (null: it was not there) */
+  otherCheck(c) {
+    const { A, whyA } = this, n = this.sameStep(c.step), was = this.B.story.findCheck(c.step, c.s);
+    if (n === undefined || !was) return null;
+    return this.inA(() => {
+      const body = whyA.body(A.j.steps[n].call), pos = A.story.positionOf(n), s = body && body.all.find(x => x.kind === c.s.kind && pos >= x.head[0] && pos < x.head[1]), x = s && A.story.findCheck(n, s);
+      if (!x) return null;
+      if (c.s.kind === 'switch') return null;
+      return x.ok !== was.ok;
+    });
+  }
+  /** What a line wrote: is it another value in the healthy run? null: we cannot say */
+  wroteOther(step) {
+    const writes = v => new Map([...v.j.calls.filter(c => c.by === v.n_ && c.own).flatMap((c, i) => v.story.argsOf(c, null).map(a => [`${i} ${c.fn} ${a.name}`, plain(a.text)])), ...v.j.eventsOf(v.n_).filter(e => v.j.rec.kind[e] === KIND.STORE && v.j.nameOf(e)).map(e => [v.j.nameOf(e), plain((v.story.value(e, Picture.atEvent(v.j, e, v.j.callOf[e])) || {}).text)])]), n = this.sameStep(step);
+    if (n === undefined) return null;
+    this.B.n_ = step; this.A.n_ = n;
+    const mine = writes(this.B), theirs = this.inA(() => writes(this.A));
+    let any = null;
+    for (const [name, x] of mine) if (theirs.has(name)) any = any || theirs.get(name) !== x;
+    return any;
+  }
+  missing() { const g = this.B.why_.state.gap, text = g ? (g.to < this.B.j.rec.n ? this.B.j.rec.text(g.to).trim() : '') : ''; return !!text && this.wanted.indexOf(text, 1) > 0; }
+
+  answer(q) {
+    const { go } = q, first = l => l.findIndex(u => this.wrong(u)), n = q.step >= 0 ? this.sameStep(q.step) : undefined;
+    if (q.gap) { const c = go.checks.findIndex(x => this.otherCheck(x)); return c >= 0 ? 'c' + c : 'none'; }
+    if (q.here) {
+      const s = go.skipped.findLastIndex(c => this.otherCheck(c)), c = go.checks.findIndex(x => this.otherCheck(x));
+      if (q.calls && n !== undefined) { const u = first(go.used); return u >= 0 ? 'u' + u : 'line'; }
+      return s >= 0 ? 's' + s : c >= 0 ? 'c' + c : go.checks.length && this.sameStep(go.checks[0].step) === undefined ? 'c0' : q.caller ? 'call' : 'line';
+    }
+    const skipped = go.skipped.findIndex(c => this.otherCheck(c));
+    if (n === undefined && q.step >= 0) return skipped >= 0 ? 's' + skipped : 'way';
+    const u = first(go.used);
+    if (u >= 0) return 'u' + u;
+    if (skipped >= 0) return 's' + skipped;
+    const l = (go.leads || []).findIndex(x => this.wrong(x, 0));     // the wrong one? Not: is something in it wrong
+    if (l >= 0) return 'l' + l;
+    if (go.things.length && go.now) {
+      const m = this.whyB.stepAt(go.now.call, go.now.e), k = this.sameStep(m), theirs = k === undefined ? [] : this.inA(() => { const z = this.usesAt(this.whyA, k).find(x => x.name === go.now.name); return z ? this.whyA.parts(this.whyA.nowOf(z)) : []; }), e = go.things.findIndex((t, i) => theirs[i] && theirs[i].name === t.name && !this.same(theirs[i], t, 1));
+      if (e >= 0) return 'e' + e;
+    }
+    const freed = (q.freed || []).find(f => this.sameStep(f.step) === undefined);
+    if (freed) return 'w' + freed.step;
+    if (q.miss && this.missing()) return 'miss';
+    // everything on this line is right. If its own result is right too, a line on the way took the wrong thing, or should not run at all
+    const way = [...(go.stops || new Map()).keys()].filter(w => w !== q.step), extra = way.findLast(w => this.sameStep(w) === undefined), other = q.step >= 0 && this.wroteOther(q.step) === false ? way.findLast(w => this.wroteOther(w)) : undefined;
+    return extra !== undefined ? 'w' + extra : other !== undefined ? 'w' + other : 'line';
+  }
+}
+
+async function one(c, base, talk) {
+  if (!c.edits.length) return null;
+  try {
+    const s = await setUp(c, base), side = async (name, folder) => {
+      const program = path.join(s.work, 'p-' + name);
+      await compile(folder, program, base.include);
+      const r = await run({ program, args: c.args, folder: path.join(s.work, 'run-' + name), cwd: s.work, input: '', seconds: 5, first: true, events: 1 << 21 });
+      source.forget();
+      const journey = new Journey(program, r.recording), sources = {};
+      for (const f of journey.files) sources[f] = fs.readFileSync(f, 'utf8');
+      return { journey, sources, stdout: r.stdout, stderr: r.stderr || '', build: '', folder: s.work, card: makeCard(journey, r), about: { root: folder, args: c.args, program } };
+    };
+    const a = await side('old', s.old), b = await side('new', s.code), f = p => p && p.replace(s.old + '/', s.code + '/');
+    a.sources = Object.fromEntries(Object.entries(a.sources).map(([k, v]) => [f(k), v])); a.about.root = f(a.about.root);
+    a.journey.files = new Set([...a.journey.files].map(f));
+    for (const list of [a.journey.places, a.journey.steps, a.journey.calls]) for (const x of list) if (x) x.file = f(x.file);
+    source.forget(); source.remember(b.sources);
+    return { ...c, ...ask({ a, b, homes: [], right: { file: s.file, line: s.right }, talk, Who: Person }) };
+  } catch (e) { return { ...c, result: 'FAILED', clicks: 0, words: [], text: 'FAILED ' + e.stack.split('\n').slice(0, 4).join(' ') }; }
+}
+async function real(names = [], talk = false) {
+  const base = await prepare();
+  if (!base) return null;
+  try { return (await inParallel(cases.filter(c => c.right && (!names.length || names.includes(c.name) || names.includes('set' + c.set))), Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2), c => one(c, base, talk))).filter(Boolean); } finally { fs.rmSync(base.folder, { recursive: true, force: true }); }
+}
+module.exports = { real, Person };
+if (require.main === module) real(process.argv.slice(2).filter(x => !x.startsWith('--')), process.argv.includes('--talk')).then(all => {
+  if (!all) { console.log('No fitting kernel sources on this computer.'); return; }
+  for (const x of all) console.log(`${x.words.join('\n')}${x.words.length ? '\n' : ''}${x.name.padEnd(20)} ${x.text}`);
+  const n = w => all.filter(x => x.result === w).length;
+  console.log(`${all.length} bugs: ${n('line')} right line, ${n('beside')} beside it, ${n('other')} other line, ${n('LOST')} lost, ${n('NO END')} no end, ${n('NOTHING TO SEE')} nothing to see, ${n('FAILED')} failed.  One of the questions stood at the right line: ${all.filter(x => x.stood).length}`);
+});

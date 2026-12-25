@@ -78,7 +78,7 @@ function sameValue(A, e, B, f) {
  * @param {{ignore?: Set<string>, most?: number}} [o]   ignore: places that are different in every run
  * @returns {{list: {kind: 'value'|'way'|'end', a: number, b: number, nextA: number, nextB: number, ea: number, eb: number, key: string}[], short: boolean, lines: any}}
  */
-function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
+function walk(a, b, { ignore = new Set(), most = MOST, pair = null } = {}) {
   const A = new Side(a), B = new Side(b), texts = new Map();
   const match = file => { let m = texts.get(file); if (!m) texts.set(file, m = file in b.sources ? matchLines((a.sources[file] || '').split('\n'), b.sources[file].split('\n')) : { to: [], changed: new Set() }); return m; };
   const lineIn = n => { const s = A.j.steps[n]; return match(s.file).to[s.line] || 0; };                     // the line of an old step in the new text
@@ -96,6 +96,7 @@ function walk(a, b, { ignore = new Set(), most = MOST } = {}) {
 
   // Two steps on the same line: are the values the same?
   const values = (n, m, add) => {
+    if (pair) pair(n, m);
     const changed = newLine(m), x = A.events(n), y = B.events(m), isWrite = side => e => side.j.rec.kind[e] !== LOAD;
     let u = x, v = y;
     if (changed || x.length !== y.length || x.some((e, i) => A.j.rec.kind[e] !== B.j.rec.kind[y[i]])) { u = x.filter(isWrite(A)); v = y.filter(isWrite(B)); if (u.length !== v.length) { u = u.slice(-1); v = v.slice(-1); } }
