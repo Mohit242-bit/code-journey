@@ -25,7 +25,8 @@ class Person {
   constructor(a, b) {
     this.a = a; this.b = b; this.twin = new Map();
     const w = walk(a, b, { most: 1e9, pair: (n, m) => this.twin.set(m, n) });
-    this.lineNow = s => w.match(s.file).to[s.line] || 0;        // the line of an old step in the new text
+    this.lineBefore = (file, line) => w.match(file).to.indexOf(line);        // where was this line in the old text?
+    this.steps = new Map();
     this.A = new View(a); this.B = new View(b); this.whyA = new Why(this.A);
     source.remember(b.sources);
   }
@@ -33,16 +34,20 @@ class Person {
   inA(work) { source.remember(this.a.sources); try { return work(); } finally { source.remember(this.b.sources); } }
   get whyB() { return this.B.why_; }
 
-  /** The same step in the healthy run. Another round of the loop is not the same step */
+  /** The same step in the healthy run: the same line, in the same round, in the same call. Another round of the loop is not the same step */
   sameStep(n) {
-    const { A, B } = this, rounds = (v, x) => v.story.loopsAt(x).filter(l => l.line !== v.j.steps[x].line).slice(0, 2).map(l => v.story.roundOf(l, x)).join(), k = this.twin.get(n);
-    if (k !== undefined) return this.inA(() => rounds(A, k)) === rounds(B, n) ? k : undefined;
-    // the walk only pairs steps again after three equal ones. The same line in the same round, after the last pair, is the same step too
-    let q = B.story.prev[n], i = 0;
-    for (; q >= 0 && !this.twin.has(q) && i < 5000; i++) q = B.story.prev[q];
-    if (q < 0 || !this.twin.has(q)) return undefined;
-    const { line, file } = B.j.steps[n], mine = rounds(B, n), used = this.taken = this.taken || new Set(this.twin.values());
-    return this.inA(() => { for (let x = A.story.next[this.twin.get(q)], j = 0; x >= 0 && j < 5000 && !used.has(x); x = A.story.next[x], j++) { const s = A.j.steps[x]; if (s.file === file && this.lineNow(s) === line && rounds(A, x) === mine) return x; } return undefined; });
+    const { A, B, whyA } = this, rounds = (v, x) => v.story.loopsAt(x).filter(l => l.line !== v.j.steps[x].line).slice(0, 2).map(l => v.story.roundOf(l, x)).join();
+    if (n === undefined || n < 0) return undefined;
+    if (this.steps.has(n)) return this.steps.get(n);
+    const k = this.twin.get(n), mine = rounds(B, n), { line, file, call } = B.j.steps[n], first = this.twin.get(B.j.calls[call].first);
+    const found = this.inA(() => {
+      if (k !== undefined && rounds(A, k) === mine) return k;
+      // the walk can pair another round. Then we look for the right one in the same call
+      const home = k !== undefined ? A.j.steps[k].call : first === undefined ? -1 : A.j.steps[first].call, old = home < 0 ? 0 : this.lineBefore(file, line), all = old ? whyA.stepsOn(file, old).filter(x => A.j.steps[x].call === home) : [];
+      return all.slice(0, 20000).find(x => rounds(A, x) === mine);
+    });
+    this.steps.set(n, found);
+    return found;
   }
   /** Everything that a step used, of all its statements */
   usesAt(w, n) {
