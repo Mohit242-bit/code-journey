@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cases, prepare, setUp, compile } = require('./programs');
+const { search } = require('../bugs-why');
 const { ask } = require('./why');
 const { inParallel } = require('../bugs');
 const { run } = require('../../engine/run');
@@ -184,7 +185,10 @@ async function one(c, base, talk) {
     a.journey.files = new Set([...a.journey.files].map(f));
     for (const list of [a.journey.places, a.journey.steps, a.journey.calls]) for (const x of list) if (x) x.file = f(x.file);
     source.forget(); source.remember(b.sources);
-    return { ...c, ...ask({ a, b, homes: [], right: { file: s.file, line: s.right }, talk, Who: Person }) };
+    const x = ask({ a, b, homes: [], right: { file: s.file, line: s.right }, talk, Who: Person });
+    if (talk !== 'reach') return { ...c, ...x };
+    const problems = [], way = x.person ? search(x.person.B, x.from, s.right, problems, 3000, s.file) : null;      // is there any way of answers to the right line? The person is not asked here
+    return { ...c, ...x, words: [], way, problems, text: `${way ? `${way.way.length} answers: ${way.way.join(' ')}` : 'NOT REACHED'}${problems.length ? '   ! ' + problems[0].slice(0, 160) : ''}` };
   } catch (e) { return { ...c, result: 'FAILED', clicks: 0, words: [], text: 'FAILED ' + e.stack.split('\n').slice(0, 4).join(' ') }; }
 }
 async function real(names = [], talk = false) {
@@ -193,8 +197,9 @@ async function real(names = [], talk = false) {
   try { return (await inParallel(cases.filter(c => c.right && (!names.length || names.includes(c.name) || names.includes('set' + c.set))), Number(process.env.JOBS) || Math.max(1, os.cpus().length >> 2), c => one(c, base, talk))).filter(Boolean); } finally { fs.rmSync(base.folder, { recursive: true, force: true }); }
 }
 module.exports = { real, Person };
-if (require.main === module) real(process.argv.slice(2).filter(x => !x.startsWith('--')), process.argv.includes('--talk')).then(all => {
+if (require.main === module) real(process.argv.slice(2).filter(x => !x.startsWith('--')), process.argv.includes('--reach') ? 'reach' : process.argv.includes('--talk')).then(all => {
   if (!all) { console.log('No fitting kernel sources on this computer.'); return; }
+  if (process.argv.includes('--reach')) { for (const x of all) console.log(`${x.name.padEnd(20)} ${x.text}`); console.log(`${all.filter(x => x.way).length} of ${all.length}: a way of answers leads to the right line`); return; }
   for (const x of all) console.log(`${x.words.join('\n')}${x.words.length ? '\n' : ''}${x.name.padEnd(20)} ${x.text}`);
   const n = w => all.filter(x => x.result === w).length;
   console.log(`${all.length} bugs: ${n('line')} right line, ${n('beside')} beside it, ${n('other')} other line, ${n('LOST')} lost, ${n('NO END')} no end, ${n('NOTHING TO SEE')} nothing to see, ${n('FAILED')} failed.  One of the questions stood at the right line: ${all.filter(x => x.stood).length}`);

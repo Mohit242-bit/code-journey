@@ -17,7 +17,7 @@ const source = require('../engine/source');
 const SETS = ['set1', 'set2', 'set3', 'set4', 'cpp1'], C = /\.c(pp)?$/, MOST = 2500;
 
 /** All answers, the short ways first. Returns { way, title } or null. Every question is also checked: no empty words, no answer that breaks */
-function search(view, from, right, problems, most = MOST) {
+function search(view, from, right, problems, most = MOST, file = '') {
   const seen = new Set(), queue = [[]];
   let asked = 0;
   while (queue.length && asked < most) {
@@ -29,7 +29,7 @@ function search(view, from, right, problems, most = MOST) {
     const at = q.place ? `${q.title} ${q.place.file}:${q.place.line} ${q.place.step} ${q.groups.flatMap(g => g.list.map(b => b.answer + b.text)).join()}` : q.title;
     if (seen.has(at)) continue;
     seen.add(at);
-    if (q.place && right >= q.place.line && right <= (q.place.to || q.place.line) && q.groups.some(g => g.list.some(b => b.answer === 'line'))) return { way: answers, title: q.title, asked };
+    if (q.place && (!file || file.endsWith(q.place.file)) && right >= q.place.line && right <= (q.place.to || q.place.line) && q.groups.some(g => g.list.some(b => b.answer === 'line'))) return { way: answers, title: q.title, asked };
     if (answers.length < 10) for (const g of q.groups) for (const b of g.list) if (b.answer !== 'line' && b.answer !== 'none') queue.push([...answers, b.answer]);
   }
   return null;
