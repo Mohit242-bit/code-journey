@@ -3,7 +3,7 @@
 // But here every letter has its own place in the memory. So we do not compare texts: we ask the recording who wrote exactly this letter, and go back from there.
 // Where a line made something new, we show what it used, and the person says which of these is wrong. If all of them are right, the line itself is wrong: found.
 const { KIND } = require('./recording');
-const { variables, typeOf, sizeOf, members, isChar, typeInside } = require('./dwarf');
+const { variables, typeOf, sizeOf, members, isChar, typeInside, lengths } = require('./dwarf');
 const { Picture, quote } = require('./picture');
 const { boxOf, contents, textOf: textOfBox, wordOf, LISTS, inStd, itemOf } = require('./plus');
 const { short } = require('./story');
@@ -26,6 +26,8 @@ const PATH = new RegExp('^[*&(\\s]*' + source.PATH + '\\)*$');
 const STREAMS = /^(?:std\s*::\s*\w+|cout|cerr|clog|cin|wcout|endl|boolalpha|stdout|stderr|stdin)$/;      // names of the library, they hold no value of the program
 /** Does this text calculate or compare? Then its value is new, and not a copy */
 const isMath = t => { let s = t.replace(/->/g, '.'); for (let old = ''; old !== s;) { old = s; s = s.replace(/\([^()]*\)|\[[^[\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ' '); } return !/[?]/.test(s) && /[\w)\s]\s*(?:&&|\|\||[-+*/%^|<>]|&|==|!=)\s*[\w(!-]/.test(s.trim().replace(/^[*&\s-]+/, '')); };
+/** a[b[i]].c -> a[0].c: only the type is interesting */
+const flat = t => { let out = '', deep = 0; for (const c of t) { if (c === ']') { deep--; if (!deep) out += '0'; } if (!deep) out += c; if (c === '[') deep++; } return out; };
 const LOOPS = new Set(['for', 'while', 'do']);
 
 /** All that was printed: { text, at: [begin of every piece], events } */
@@ -101,7 +103,7 @@ class Why {
   // ---------------------------------------------------------------- what did a piece of a line use?
 
   /** Everything that the text [from, end) read and called until event e. only: just this part of it, for example one argument */
-  usesIn(call, from, end, e, only = null) {
+  usesIn(call, from, end, e, only = null, without = -1) {
     const { j, r } = this, { calls } = j, c = calls[call], seen = new Set(), loads = [], made = [], mine = p => !only || inside(only, p);
     for (let q = Math.min(e, r.n - 1), k = 0; q > c.at && k < FAR; q--, k++) {
       if (r.thread[q] !== c.thread) continue;
@@ -122,11 +124,13 @@ class Why {
       if (kind === LOAD && mine(p)) loads.push(q);
     }
     const all = this.t.operands(loads.filter(x => !this.t.isFile(x) || !r.number(x))), leads = x => r.size[x] === 8 && r.number(x) > 4096 && all.some(y => y !== x && r.addr[y] >= r.number(x) && r.addr[y] < r.number(x) + 65536);
-    const values = all.map(event => ({ name: this.nameOf(event, call), event, call, pos: this.pos(event), leads: leads(event) })), kids = made.filter(id => calls[id].own && calls[id].die && typeOf(calls[id].die)).map(id => ({ ...this.nameOfCall(id, call, from, end), made: id, call, pos: this.siteOf(calls[id]) }));
+    const values = all.map(event => ({ name: this.nameOf(event, call), event, call, pos: this.pos(event), leads: leads(event) })), kids = made.filter(id => id !== without && calls[id].end >= 0 && calls[id].own && calls[id].die && typeOf(calls[id].die)).map(id => ({ ...this.nameOfCall(id, call, from, end), made: id, call, pos: this.siteOf(calls[id]) }));
     for (const v of values) v.by = v.leads ? [] : values.filter(u => u.leads && r.addr[v.event] >= r.number(u.event) && r.addr[v.event] < r.number(u.event) + 65536);
+    for (const v of values) if (v.name.includes('[')) v.by = [...v.by, ...values.filter(u => u !== v && !v.by.includes(u) && u.pos > v.pos && u.pos < v.pos + v.name.length && v.name.includes(u.name))];      // table[state]: the state can be the wrong one
     const args = kids.map(u => u.range).filter(Boolean), free = u => !kids.some(k => k.name === u.name) && !args.some(a => inside(a, u.pos));      // f(x): x is a part of f(x), and inside of f() we come to it
     const out = [...values.filter(u => !u.leads && free(u)), ...kids.filter(u => !args.some(a => a !== u.range && inside(a, u.pos)))].sort((a, b) => a.pos - b.pos).concat(values.filter(u => u.leads && free(u))), names = new Set();
-    return out.filter(u => u.name && !STREAMS.test(u.name) && !names.has(u.name) && names.add(u.name));
+    const p = this.body(call), macro = u => u.event !== undefined && /^[A-Za-z_]\w*$/.test(u.name) && !!p && !this.j.typeOfName(this.j.calls[call], u.name) && p.p.text.startsWith(u.name, u.pos) && /^\s*\(/.test(p.p.text.slice(u.pos + u.name.length, u.pos + u.name.length + 5));      // isalpha(c): the value came out of a table of the library
+    return out.filter(u => u.name && !macro(u) && !STREAMS.test(u.name) && !names.has(u.name) && names.add(u.name));
   }
   nameOf(event, call) {
     const name = this.j.nameOf(event).replace(/\s+/g, ' ').trim(), whole = this.j.calls[call].plus && PATH.test(name) ? this.j.typeOfName(this.j.calls[call], name) : null;
@@ -136,9 +140,16 @@ class Why {
       if (only) return short(`${name}.${body.p.raw.slice(p, syntax.close(text, p + only[0].length - 1)).replace(/\s+/g, ' ')}`, 70);
       if (m) return short(body.p.raw.slice(p, syntax.close(text, p + m[0].length - 1)).replace(/\s+/g, ' '), 70);
     }
+    const table = /^\w+$/.test(name) ? this.j.typeOfName(this.j.calls[call], name) : null;
+    if (table && table.tag === 'array') {                      // table[state[depth]][value]: one value of the table
+      const p = this.pos(event), body = this.body(call), text = p >= 0 && body ? body.p.text : '';
+      if (text.startsWith(name, p)) { let end = p + name.length; for (let m; (m = /^\s*(?=\[)/.exec(text.slice(end, end + 20))); ) end = syntax.close(text, end + m[0].length); return short(body.p.raw.slice(p, end).replace(/\s+/g, ' '), 70); }
+    }
     if (name && !/^return$/.test(name)) return name;
     const p = this.pos(event), body = this.body(call);
     if (p < 0 || !body) return name;
+    const cast = new RegExp('^[*&\\s]*\\(\\s*(?:const\\s+|struct\\s+|unsigned\\s+)*\\w+[\\s*]*\\*\\s*(?:const\\s*)?\\)\\s*' + source.PATH).exec(body.p.raw.slice(p, p + 200));      // *(const struct entry **)b
+    if (cast) return cast[0].replace(/\s+/g, ' ').trim();
     const m = new RegExp('^[*&(\\s]*' + source.PATH + '\\)*').exec(body.p.raw.slice(p, p + 200));
     return m ? m[0].replace(/\s+/g, ' ').trim() : name;
   }
@@ -209,9 +220,11 @@ class Why {
     const out = /^(.*)\.(?:top|front|back|at)\(/.exec(u.name || ''), list = out && u.call >= 0 ? j.typeOfName(j.calls[u.call], out[1]) : null;
     if (list) { const item = itemOf(list); return item && sizeOf(item) === j.rec.size[u.event] ? item : null; }
     if (known && known.tag === 'struct') return null;
-    if (known || !(u.call >= 0 && j.calls[u.call].die && u.name)) return known;
+    if (known && known.tag !== 'array' || !(u.call >= 0 && j.calls[u.call].die && u.name)) return known;
     const m = /^(\**)\s*(.*)$/s.exec(u.name);
-    let t = j.typeOfName(j.calls[u.call], m[2], j.rec.codes[j.rec.where[u.event]] - j.rec.base - 1);
+    const all = /^(\w+)((?:\[0\])+)$/.exec(flat(m[2])), whole = all && all[2].length > 3 ? j.typeOfName(j.calls[u.call], all[1]) : null;
+    if (whole && whole.tag === 'array' && lengths(whole).length === all[2].length / 3) return typeOf(whole);      // table[a][b]
+    let t = j.typeOfName(j.calls[u.call], flat(m[2]), j.rec.codes[j.rec.where[u.event]] - j.rec.base - 1);
     for (let k = 0; t && k < m[1].length; k++) t = t.tag === 'pointer' || t.tag === 'array' ? typeOf(t) : null;
     return t && sizeOf(t) === j.rec.size[u.event] ? t : null;
   }
@@ -233,7 +246,7 @@ class Why {
     if (u.type) return { addr: u.addr, type: u.type, e: u.e, call: u.call, name: u.name, lead };
     const thing = lead ? null : this.behind(u);
     if (thing) return { ...thing, e: u.event, call: u.call, name: u.name };
-    return { addr: this.r.addr[u.event], type: this.typeOf(u), e: u.event, call: u.call, name: u.name, lead };
+    return { addr: this.r.addr[u.event], type: this.typeOf(u), e: u.event, call: u.call, name: u.name, lead, others: lead ? [] : u.by || [] };
   }
   isFixed(a) { const f = a - this.r.base; return this.j.elf.fixed.some(x => f >= x.addr && f < x.addr + x.size); }
   newest(addr, size, e) { let best = -1, at = addr; for (let a = addr; a < addr + Math.min(size, 8192); a++) { const w = this.j.lastWrite(a, e); if (w > best) { best = w; at = a; } } return { at, w: best }; }
@@ -367,7 +380,8 @@ class Why {
       const same = this.unchanged(stops, before);
       if (same) { way.push(...stops.slice(0, same.index)); return { stop: same.stop, now, used: same.used, way, leads, before: same.before }; }
       stops.forEach((s, i) => { if (i < stops.length - 1) for (const u of this.beside(s)) lead(u); });
-      while (stops.length > 1) { const s = stops[stops.length - 1]; if (s.event >= 0 || s.step >= 0 || s.place || s.spot || /^(start|outside|never|long_ago|unseen)$/.test(s.kind)) break; stops.pop(); }      // the library gave it, but no line of the program stands there: the line that took it is the interesting one
+      while (stops.length > 1) { const s = stops[stops.length - 1], nowhere = s.kind === 'made' && s.event >= 0 && !(s.step >= 0) && !this.place(this.here(s)).line;      // a constant that was given: the event before it has no line of its own
+        if (s.event >= 0 && !nowhere || s.step >= 0 || s.place || s.spot || /^(start|outside|never|long_ago|unseen)$/.test(s.kind)) break; stops.pop(); }      // the library gave it, but no line of the program stands there: the line that took it is the interesting one
       stops.forEach((s, i) => { s.until = i ? this.timeOf(stops[i - 1]) : before; });
       const stop = stops[stops.length - 1], read = stops.length > 1 ? this.timeOf(stops[stops.length - 2]) : before;
       way.push(...stops);
@@ -429,7 +443,7 @@ class Why {
       this.been.add('r' + c.id);
       const n = t.lastReturn(c);
       const h = this.at(n);
-      if (/\breturn\b/.test(this.story.text(n)) && (this.around(h).length || this.otherReturns(n).length)) { const stop = { kind: 'returned', step: n, event: h.until, ret: true }; return { stop, used: this.usesOf(stop, h), index: i, before: c.end }; }
+      if (this.returnText(n) && (this.around(h).length || this.otherReturns(n).length)) { const stop = { kind: 'returned', step: n, event: h.until, ret: true }; return { stop, used: this.usesOf(stop, h), index: i, before: c.end }; }
     }
     return null;
   }
@@ -621,7 +635,7 @@ class Why {
       const body = this.body(h.call), s = body ? [...(q && q.head ? [q.head] : []), ...syntax.around(body, h.pos)].find(x => LOOPS.has(x.kind) && this.asks(x)) : null, head = s ? this.headStep(h.call, s, n) : -1;
       if (head >= 0) return { ...this.showCheck(this.check(h.call, s, head, true)), stopped: why, endless: true };
     }
-    return { ...this.show({ stop: { step: n, event: h.until, kind: 'stopped', spot: h }, used: q ? this.withBoxes(this.usesIn(h.call, q.from, q.end, h.until), h, q, [q.from, q.end]) : [], way: mine ? card.chain.filter(c => c.step >= 0 && c.step !== n).map(c => ({ step: c.step })) : [], leads: [] }), stopped: why, freed: mine ? this.freedBefore(n) : [] };
+    return { ...this.show({ stop: { step: n, event: h.until, kind: 'stopped', spot: h }, used: q ? this.withBoxes(this.usesIn(h.call, q.from, q.end, h.until), h, q, [q.from, q.end]) : [], way: mine ? card.chain.filter(c => c.step >= 0 && c.step !== n).map(c => ({ step: c.step })) : [], leads: [] }), stopped: why, freed: mine ? this.freedBefore(n) : [], room: mine ? card.chain.filter(c => /^(room|size)$/.test(c.kind) && c.step >= 0 && c.step !== n).map(c => { const b = this.story.allocIn(c.step); return { step: c.step, file: c.file, line: c.line, text: c.text, value: b && b.size ? `${b.size} bytes` : '' }; }) : [] };
   }
   /** The memory that this step used was given back before. In which line? */
   freedBefore(n) {
@@ -649,6 +663,19 @@ class Why {
     }
     return out;
   }
+  /** Nobody set this place of the list. Which lines set other places of it? */
+  beside_(addr, before) {
+    const { j, r } = this, block = j.blockAt(addr, before), v = block ? null : j.variableAt(addr, j.calls.filter(c => c.own && c.at < before && (c.end < 0 || c.end >= before))), type = v && v.type;
+    if (!type || type.tag !== 'array' || lengths(type).length !== 1) return [];
+    const size = sizeOf(typeOf(type)), out = [];
+    for (let i = 0; i < Math.min(400, v.size / size); i++) {
+      const w = j.lastWrite(v.addr + i * size, before), own = w >= 0 && r.kind[w] === STORE ? this.ours(j.callOf[w]) : -1, step = own >= 0 ? this.stepAt(own, w) : -1;
+      if (step < 0) continue;
+      const p = this.place(this.at(step)), x = this.story.value(w);
+      if (!out.some(o => o.line === p.line && o.file === p.file)) out.push({ step, file: p.file, line: p.line, text: p.text, value: short(`${v.name}[${i}] = ${x ? x.text : '?'}`, 80) });
+    }
+    return out.slice(0, 8);
+  }
   after(q, answer) {
     const [, kind, n] = /^([a-z]+?)(\d*)$/.exec(answer) || [], i = Number(n), { gap } = this, { go } = q;
     this.gap = null;
@@ -667,6 +694,10 @@ class Why {
       const w = s.kind === 'given' ? s.store : s.event, h = this.here(s), value = w >= 0 && r.kind[w] === STORE;
       return this.show({ stop: s, now: value ? { addr: r.addr[w], type: this.story.typeAt(w), e: w + 1, call: s.kind === 'given' ? s.call : h.call, name: this.j.nameOf(w) } : go.now, way: [], leads: [], before: s.until === undefined ? r.n : s.until });
     }
+    if (kind === 'r' && q.room && q.room[i]) {
+      const h = this.at(q.room[i].step), p = this.piece(h);
+      return { ...this.show({ stop: { step: h.step, event: h.until, kind: 'prints', spot: h }, used: p ? this.withBoxes(this.usesIn(h.call, p.from, p.end, h.until), h, p, [p.from, p.end]) : [], way: [], leads: [] }), memory: q.room[i].value || 'the memory' };
+    }
     if (kind === 'o' && go.order && go.order[i]) return this.show(this.go({ made: go.order[i].made, name: go.order[i].name, call: q.call, e: this.j.calls[go.order[i].made].end }));
     if (kind === 'way' && q.step >= 0) return this.showWay(q.step);
     if (kind === 'call') { const up = this.callerOf(this.j.steps[q.step].call); return up >= 0 ? this.showWay(up, q.step) : { lost: true, way: [] }; }
@@ -677,7 +708,7 @@ class Why {
     const { j } = this, h = this.at(n), checks = this.around(h).slice(0, 4), skipped = this.exits(n).filter(x => !checks.some(c => c.step === x.step && c.s === x.s)), up = this.callerOf(h.call), q = this.piece(h);
     if (from < 0 && !all && !checks.length && !skipped.length) return up >= 0 ? this.showWay(up, n) : { noCheck: true, main: true, ...this.place(h), way: [] };
     if (from < 0 && !all && checks.length + skipped.length === 1 && up < 0) return this.showCheck(checks[0] || skipped[0]);
-    const used = from < 0 || !q ? [] : this.usesIn(h.call, q.from, q.end, h.until).slice(0, 12), round = c => { const l = this.story.loopsAt(c.step)[0]; return l && !j.calls[l.call].cut ? this.story.roundOf(l, c.step) + 1 : 0; };
+    const used = from < 0 || !q ? [] : this.usesIn(h.call, q.from, q.end, h.until, null, j.steps[from].call).slice(0, 12), round = c => { const l = this.story.loopsAt(c.step)[0]; return l && !j.calls[l.call].cut ? this.story.roundOf(l, c.step) + 1 : 0; };
     return { ...this.place(h), here: true, calls: from < 0 ? '' : j.calls[j.steps[from].call].fn, used: used.map(u => this.words(u)), things: [], checks: checks.map(c => this.checkWords(c)), skipped: skipped.map(c => ({ ...this.checkWords(c), round: round(c) })), caller: up >= 0 ? { ...this.place(this.at(up)), fn: j.calls[h.call].fn } : null, way: [], go: { used, checks, skipped, things: [] } };
   }
   /** Something is missing in the output. After the text before it and before this text, the program asked these checks: one of them can be wrong. Or a text was empty */
@@ -710,6 +741,8 @@ class Why {
   showCheck(c) {
     const { j } = this, h = { ...this.at(c.step), pos: c.s.cond[0] }, seen = { any: false, last: j.steps[c.step].event };
     for (const e of j.eventsOf(c.step)) { if (j.callOf[e] !== c.call) continue; const p = this.pos(e); if (p < 0) continue; if (inside(c.s.cond, p)) { seen.any = true; seen.last = e; } else if (seen.any) break; }
+    const x = this.story.findCheck(c.step, c.s), next = x && x.to >= 0 && x.to !== c.step ? j.steps[x.to].event - 1 : -1;
+    if (next > seen.last && next - seen.last < FAR) seen.last = next;      // the check called a function: its answer came later
     const used = [...this.usesIn(c.call, c.s.cond[0], c.s.cond[1], seen.last), ...this.boxes(this.at(c.step)).filter(b => syntax.textOf(c.s, c.s.cond).replace(/\s/g, '').includes(b.name))].filter((u, i, l) => l.findIndex(w => w.name === u.name) === i);
     return { ...this.place({ ...h, pos: c.s.head[0] + 1 }), check: { ...this.checkWords(c), rounds: 0 }, used: used.map(u => this.words(u)), checks: [], skipped: [], things: [], way: [], go: { used, checks: [], skipped: [], things: [] } };
   }
@@ -737,9 +770,9 @@ class Why {
     if (now && h.step >= 0 && stop.kind !== 'never') { const end = this.loopEnd(h.step, g.before); if (end && !skipped.some(x => x.step === end.step && x.s === end.s)) skipped.push(end); }
     const order = now ? this.orderOf(now.type && now.addr > 0 && !isText(now.type) ? now.addr : g.addr > 0 ? g.addr : at.addr, h, stop, now.e === undefined ? g.before : now.e, now.type) : [], stops = new Map();
     for (const s of g.way || []) { const x = this.here(s).step; if (x >= 0 && !stops.has(x)) stops.set(x, s); }
-    const things = now ? this.parts(now) : [], leads = (g.leads || []).filter(u => !used.some(w => w.name === u.name)).slice(0, 8), checks = this.around(h).slice(0, 2), kind = stop.kind;
+    const things = now ? this.parts(now) : [], leads = (g.leads || []).filter(u => u.name !== at.name && !used.some(w => w.name === u.name)).slice(0, 8), checks = this.around(h).slice(0, 2), kind = stop.kind;
     return { ...place, value: short(value, 240), name: at.name, made: now ? now.name || '' : '', why: /^(never|outside|unseen|long_ago|filled)$/.test(kind) ? words.stop({ ...stop, name: at.name }, at.name) : '', unset: kind === 'never', start: kind === 'start', given: !!lib, lib, way,
-      used: used.map(u => this.words(u)), leads: leads.map(u => this.words(u)), checks: checks.map(c => this.checkWords(c)), skipped: skipped.map(c => this.checkWords(c)), things: things.map(u => this.words(u)), order: order.map(o => ({ name: o.name, value: o.value })), touched: now && isForeign(now.type) ? this.touched(now) : [], go: { used, leads, checks, skipped, things, order, stops, now }, asks: true, miss: !!this.gap, fixed: h.step < 0 };
+      used: used.map(u => this.words(u)), leads: leads.map(u => this.words(u)), checks: checks.map(c => this.checkWords(c)), skipped: skipped.map(c => this.checkWords(c)), things: things.map(u => this.words(u)), order: order.map(o => ({ name: o.name, value: o.value })), others: now && /^(never|start)$/.test(kind) && stop.addr > 0 ? this.beside_(stop.addr, g.before) : [], touched: now && isForeign(now.type) ? this.touched(now) : [], go: { used, leads, checks, skipped, things, order, stops, now }, asks: true, miss: !!this.gap, fixed: h.step < 0 };
   }
   /** sort() and other functions of the library ask a function of the program for the order. Which comparisons read this value (or its list) before it was used? */
   orderOf(addr, h, stop, before, type) {

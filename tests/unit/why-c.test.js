@@ -140,3 +140,27 @@ test('C: every print stands at its own line, also without a value', async () => 
   const v = await run('p.c', '#include <stdio.h>\nint main(void) {\n  int a = 1;\n  printf("one\\n");\n  puts("two");\n  fputs("three\\n", stdout);\n  putchar(\'x\');\n  return a - 1;\n}\n');
   assert.deepEqual(['one', 'two', 'three', 'x'].map(text => line(click(v, { text }))), [4, 5, 6, 7]);
 });
+
+test('C: a constant that was given to a function does not come out of the call in front of it', async () => {
+  const v = await run('line.c', '#include <stdio.h>\nstatic int state, marks;\nstatic int clean(void) { marks = 1; return 1; }\nstatic void set(int s) { state = s; }\nstatic void go(void) { clean(); set(7); }\nint main(void) {\n  go();\n  printf("state %d\\n", state);\n  return 0;\n}\n');
+  const q = click(v, { text: 'state 7' }, /^state/);
+  assert.equal(line(q), 5); assert.doesNotMatch(q.title, /marks/);
+});
+
+test('C: the line that made too little memory', async () => {
+  const v = await run('room.c', '#include <stdlib.h>\n#include <string.h>\nint main(void) {\n  const char *t = "hello";\n  size_t n = strlen(t);\n  char *p = malloc(n);\n  strcpy(p, t);\n  free(p);\n  return 0;\n}\n');
+  const q = click(v, {}, /malloc\(n\).*5 bytes/);
+  assert.equal(line(q), 6); assert.match(q.title, /made room for 5 bytes/);
+});
+
+test('C: nobody set this place of the list, another place was set', async () => {
+  const v = await run('place.c', '#include <stdio.h>\n#include <string.h>\nstatic const char *names[10];\nstatic int count;\nstatic void add(const char *s) {\n  names[count + 1] = s;\n  count++;\n}\nint main(void) {\n  add("one");\n  printf("%zu\\n", strlen(names[0]));\n  return 0;\n}\n');
+  assert.equal(line(click(v, {}, /^names\[0\].*NULL/, /names\[1\] = "one"/)), 6);
+});
+
+test('C: a table of functions: the wrong place of the table', async () => {
+  const v = await run('table.c', '#include <stdio.h>\ntypedef void fn(void);\nstatic void show(void) { puts("show"); }\nstatic void hide(void) { puts("hide"); }\nstatic int state[4], depth;\nstatic fn * const table[2][2] = { { show, hide }, { hide, show } };\nint main(void) {\n  depth = 1;\n  state[depth] = 1;\n  table[state[depth]][1]();\n  return 0;\n}\n');
+  const q = click(v, { text: 'show' }, /should not run now/);
+  assert.equal(line(q), 10); assert.ok(buttons(q).some(b => b.text === 'state[depth]' && b.value === '1'), show(q));
+  assert.equal(line(click(v, { text: 'show' }, /should not run now/, /^state\[depth\]/)), 9);
+});

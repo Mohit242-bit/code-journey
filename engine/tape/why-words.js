@@ -55,6 +55,7 @@ function talk(q) {
   else if (q.ran) out.title = q.ran === 1 ? 'This line ran, one time' : `This line ran, ${q.ran} times. This is the last time`;
   else if (q.unset) out.title = `${q.name || 'This memory'} never got a value`;
   else if (q.start) out.title = `${q.name} has this value from the start: ${cut(q.value, 90)}`;
+  else if (q.memory) out.title = q.memory === 'the memory' ? 'This line made the memory' : `This line made room for ${q.memory}`;
   else if (q.printed) out.title = `This line printed ${q.printed}`;
   else if (q.given && q.value) out.title = `${cut(`${q.name ? q.name + ' = ' : ''}${q.value}`, 90)} was given here by ${q.lib ? `${q.lib}()` : 'a library'}`;
   else if (q.value) out.title = `This line made ${cut(q.name && q.name !== 'return' && q.name[0] !== '[' ? `${q.name} = ${q.value}` : q.value, 110)}`;
@@ -69,11 +70,13 @@ function talk(q) {
 
   const used = (q.used || []).map((u, i) => ({ answer: `u${i}`, text: u.name, value: u.value })), many = 8;
   group('This line gave the memory back. Is it wrong?', (q.freed || []).map(f => ({ answer: `w${f.step}`, text: f.text, note: at(q, f) })));
+  group('This line made the memory. Is it too small?', (q.room || []).map((f, i) => ({ answer: `r${i}`, text: f.text, value: f.value, note: at(q, f) })));
   if (q.placed) { group('Is the thing itself wrong?', used.slice(0, 1)); group('Or is one of these comparisons wrong? They made the order.', used.slice(1, 1 + 40)); } else {
     const title = q.calls ? 'Is one of these values wrong? They decide what is called.' : 'Is one of these wrong?';
     group(title, used.slice(0, many)); group('More values of this line', used.slice(many, 60), true);
   }
   group('Or did the program take the wrong one? These led to the value.', (q.leads || []).map((u, i) => ({ answer: `l${i}`, text: u.name, value: u.value })));
+  group('Nobody set this place. Other places were set here. Should one of them be this place?', (q.others || []).map(f => ({ answer: `w${f.step}`, text: f.text, value: f.value, note: at(q, f) })));
   group(`These lines changed ${q.made}. Is one of them wrong?`, (q.touched || []).map(f => ({ answer: `w${f.step}`, text: f.text, note: at(q, f) })));
   group('These comparisons made the order. Is one of them wrong?', (q.order || []).slice(-8).map((u, i, l) => ({ answer: `o${q.order.length - l.length + i}`, text: u.name, value: u.value })));
   group('Is one of these parts wrong?', (q.things || []).slice(0, 12).map((u, i) => ({ answer: `e${i}`, text: u.name, value: u.value })));

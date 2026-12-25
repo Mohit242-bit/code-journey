@@ -36,18 +36,28 @@ class Person {
 
   /** The same step in the healthy run: the same line, in the same round, in the same call. Another round of the loop is not the same step */
   sameStep(n) {
-    const { A, B, whyA } = this, rounds = (v, x) => v.story.loopsAt(x).filter(l => l.line !== v.j.steps[x].line).slice(0, 2).map(l => v.story.roundOf(l, x)).join();
+    const { A, B, whyA } = this, rounds = (v, x) => new Map(v.story.loopsAt(x).map(l => [v === A ? v.lineOfLoop(l) : this.lineBefore(B.j.steps[x].file, v.lineOfLoop(l)), v.story.roundOf(l, x)]).filter(([l]) => l !== (v === A ? v.j.steps[x].line : this.lineBefore(B.j.steps[x].file, v.j.steps[x].line))).slice(0, 2)),
+      alike = (x, y) => [...x.keys(), ...y.keys()].every(l => (x.get(l) || 0) === (y.get(l) || 0));      // a loop that stopped in its first round is not known as a loop
     if (n === undefined || n < 0) return undefined;
     if (this.steps.has(n)) return this.steps.get(n);
-    const k = this.twin.get(n), mine = rounds(B, n), { line, file, call } = B.j.steps[n], first = this.twin.get(B.j.calls[call].first);
+    const k = this.twin.get(n), mine = rounds(B, n), { line, file, call } = B.j.steps[n], first = this.twinCall(call);
     const found = this.inA(() => {
-      if (k !== undefined && rounds(A, k) === mine) return k;
+      if (k !== undefined && alike(rounds(A, k), mine)) return k;
       // the walk can pair another round. Then we look for the right one in the same call
-      const home = k !== undefined ? A.j.steps[k].call : first === undefined ? -1 : A.j.steps[first].call, old = home < 0 ? 0 : this.lineBefore(file, line), all = old ? whyA.stepsOn(file, old).filter(x => A.j.steps[x].call === home) : [];
-      return all.slice(0, 20000).find(x => rounds(A, x) === mine);
+      const home = k !== undefined ? A.j.steps[k].call : first === undefined ? -1 : first, old = home < 0 ? 0 : this.lineBefore(file, line), all = old ? whyA.stepsOn(file, old).filter(x => A.j.steps[x].call === home) : [];
+      return all.slice(0, 20000).find(x => alike(rounds(A, x), mine));
     });
     this.steps.set(n, found);
     return found;
+  }
+  /** The same call in the healthy run: made by the same step, or its first step belongs to the first step of another call */
+  twinCall(id) {
+    const { A, B } = this, c = B.j.calls[id], k = this.twin.get(c.first);
+    if (k !== undefined) return A.j.steps[k].call;
+    const up = c.by >= 0 ? this.sameStep(c.by) : undefined;
+    if (up === undefined) return undefined;
+    const at = B.j.calls.filter(x => x.by === c.by && x.fn === c.fn).indexOf(c), z = A.j.calls.filter(x => x.by === up && x.fn === c.fn)[at];
+    return z && z.id;
   }
   /** Everything that a step used, of all its statements */
   usesAt(w, n) {
@@ -58,7 +68,9 @@ class Person {
       seen.add(q.from);
       let last = until;
       for (const e of w.j.eventsOf(n)) if (w.j.callOf[e] === h.call && w.pos(e) >= q.from && w.pos(e) < q.end) last = e;
-      out.push(...w.withBoxes(w.usesIn(h.call, q.from, q.end, last === w.j.endOf(n) ? until : last), h, q, [q.from, q.end]));
+      const later = w.j.eventsOf(n).some(e => e > last && w.j.callOf[e] === h.call && w.pos(e) >= 0 && w.j.rec.kind[e] !== KIND.BLOCK), end = later ? last : until;
+      const all = w.withBoxes(w.usesIn(h.call, q.from, q.end, end), h, q, [q.from, q.end]);
+      out.push(...all, ...all.filter(u => u.made !== undefined).flatMap(u => w.usesIn(h.call, q.from, q.end, end, null, u.made)));
     }
     return out;
   }
@@ -77,14 +89,28 @@ class Person {
     const z = this.inA(() => this.usesAt(this.whyA, n)).find(x => x.name === u.name);
     return z ? !this.same(z, u, deep) : null;
   }
+  /** Did the healthy run call this function in the same step too, with the same values? */
+  sameCall(q) {
+    const k = this.sameStep(q.caller.step), c = this.B.j.calls[q.call], given = (v, x) => v.story.argsOf(x, null).map(a => plain(a.text)).join();
+    if (k === undefined) return false;
+    const mine = given(this.B, c);
+    return this.inA(() => this.A.j.calls.some(x => x.by === k && x.fn === c.fn && given(this.A, x) === mine));
+  }
+  /** An arrow that points to another thing: then the parts of this thing are other ones too, and say nothing */
+  moved(now) {
+    const k = this.sameStep(this.whyB.stepAt(now.call, now.e)), y = plain(this.whyB.value(now.type ? now : { ...now, name: '' }));
+    if (k === undefined || !y.startsWith('→')) return false;
+    return this.inA(() => { const z = this.usesAt(this.whyA, k).find(x => x.name === now.name); return !!z && plain(this.whyA.value(z)) !== y; });
+  }
   /** This check said something else in the healthy run (null: it was not there) */
   otherCheck(c) {
     const { A, whyA } = this, n = this.sameStep(c.step), was = this.B.story.findCheck(c.step, c.s);
     if (n === undefined || !was) return null;
+    const label = c.s.kind === 'switch' ? this.B.story.labelOf({ s: c.s, to: was.to }) : '';
     return this.inA(() => {
       const body = whyA.body(A.j.steps[n].call), pos = A.story.positionOf(n), s = body && body.all.find(x => x.kind === c.s.kind && pos >= x.head[0] && pos < x.head[1]), x = s && A.story.findCheck(n, s);
       if (!x) return null;
-      if (c.s.kind === 'switch') return null;
+      if (c.s.kind === 'switch') { const to = A.story.labelOf({ s, to: x.to }); return !!to && !!label && to !== label; }
       return x.ok !== was.ok;
     });
   }
@@ -98,6 +124,8 @@ class Person {
     for (const [name, x] of mine) if (theirs.has(name)) any = any || theirs.get(name) !== x;
     return any;
   }
+  /** Where did the healthy run write in this step? */
+  placeOf(o, k) { const { j } = this.A, e = j.eventsOf(k).filter(x => j.rec.kind[x] === KIND.STORE).pop(); return e === undefined ? -1 : j.rec.addr[e]; }
   missing() { const g = this.B.why_.state.gap, text = g ? (g.to < this.B.j.rec.n ? this.B.j.rec.text(g.to).trim() : '') : ''; return !!text && this.wanted.indexOf(text, 1) > 0; }
 
   answer(q) {
@@ -106,8 +134,18 @@ class Person {
     if (q.here) {
       const s = go.skipped.findLastIndex(c => this.otherCheck(c)), c = go.checks.findIndex(x => this.otherCheck(x));
       if (q.calls && n !== undefined) { const u = first(go.used); return u >= 0 ? 'u' + u : 'line'; }
-      return s >= 0 ? 's' + s : c >= 0 ? 'c' + c : go.checks.length && this.sameStep(go.checks[0].step) === undefined ? 'c0' : q.caller ? 'call' : 'line';
+      return s >= 0 ? 's' + s : c >= 0 ? 'c' + c : go.checks.length && this.sameStep(go.checks[0].step) === undefined ? 'c0' : q.caller && !this.sameCall(q) ? 'call' : 'line';
     }
+    const given = (q.freed || []).find(f => this.sameStep(f.step) === undefined);      // the message says that the memory was given back: look there first
+    if (given) return 'w' + given.step;
+    if (q.stopped) {                                           // the message names the bad value: an empty pointer, or index 64
+      const bad = (/index (-?\d+) is outside/.exec(q.stopped) || [])[1] || (/empty pointer/.test(q.stopped) ? 'NULL' : ''), k = q.used.findIndex(u => bad && u.value === bad);
+      if (k >= 0) return 'u' + k;
+    }
+    const arrow = go.used.findIndex(u => u.leads && this.wrong(u, 0));      // the arrow already points to the wrong thing: then this is the first wrong value
+    if (arrow >= 0) return 'u' + arrow;
+    const room = (q.room || []).find(r => { const k = this.sameStep(r.step), a = k === undefined ? null : this.inA(() => this.A.story.allocIn(k)), b = this.B.story.allocIn(r.step); return a && b && a.size !== b.size; });
+    if (room) return 'r' + (q.room.length - 1);                // the last one is the line that asked for this size
     const skipped = go.skipped.findIndex(c => this.otherCheck(c));
     if (n === undefined && q.step >= 0) return skipped >= 0 ? 's' + skipped : 'way';
     const u = first(go.used);
@@ -115,12 +153,13 @@ class Person {
     if (skipped >= 0) return 's' + skipped;
     const l = (go.leads || []).findIndex(x => this.wrong(x, 0));     // the wrong one? Not: is something in it wrong
     if (l >= 0) return 'l' + l;
-    if (go.things.length && go.now) {
+    const origin = go.now && go.now.name ? { ...go.now, call: go.now.call } : null, moved = origin && this.moved(origin);
+    if (go.things.length && go.now && !moved) {
       const m = this.whyB.stepAt(go.now.call, go.now.e), k = this.sameStep(m), theirs = k === undefined ? [] : this.inA(() => { const z = this.usesAt(this.whyA, k).find(x => x.name === go.now.name); return z ? this.whyA.parts(this.whyA.nowOf(z)) : []; }), e = go.things.findIndex((t, i) => theirs[i] && theirs[i].name === t.name && !this.same(theirs[i], t, 1));
       if (e >= 0) return 'e' + e;
     }
-    const freed = (q.freed || []).find(f => this.sameStep(f.step) === undefined);
-    if (freed) return 'w' + freed.step;
+    const other_ = (q.others || []).find(o => { const k = this.sameStep(o.step); return k !== undefined && !this.inA(() => this.whyA.beside_(this.placeOf(o, k), this.A.j.endOf(k) + 1)).some(z => z.value === o.value); });
+    if (other_) return 'w' + other_.step;
     if (q.miss && this.missing()) return 'miss';
     // everything on this line is right. If its own result is right too, a line on the way took the wrong thing, or should not run at all
     const way = [...(go.stops || new Map()).keys()].filter(w => w !== q.step), extra = way.findLast(w => this.sameStep(w) === undefined), other = q.step >= 0 && this.wroteOther(q.step) === false ? way.findLast(w => this.wroteOther(w)) : undefined;

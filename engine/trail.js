@@ -195,7 +195,8 @@ class Trail {
     const given = up.slice().reverse(), same = given.filter(x => r.big(x) === value);
     const from_ = j.siteOf(call), stop = { event: site, kind: 'given', made: !same.length, call: call.id, store: w, place: from_.line && from_.own ? from_ : undefined };
     if (!same.length) {                                        // f(g(x)): the value came straight out of another function
-      const inner = near.find(x => x.call !== undefined), size = r.size[w];
+      const written = source.callAt(from_.file, from_.line, from_.col || 1), sure = written && written.name === shortOf(call);      // clean(); state(READY); the call of clean() stands in front, it gave nothing to state()
+      const inner = sure && !written.args.join().includes('(') ? undefined : near.find(x => x.call !== undefined && !(j.calls[x.call].own && j.calls[x.call].die && !typeOf(j.calls[x.call].die))), size = r.size[w];
       if (inner && !MATH.test((source.callAt(from_.file, from_.line, 1) || { args: [] }).args.join(' '))) {
         const way = this.result(inner.call, call.at, size, value, depth + 1);
         if (way.length) return [{ ...stop, made: false }, ...way];
