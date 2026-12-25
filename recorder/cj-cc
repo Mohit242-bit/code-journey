@@ -43,7 +43,8 @@ esac
 flags="-gdwarf-4 -O0 -fno-omit-frame-pointer -fno-lto -U_FORTIFY_SOURCE $quiet
   -fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=pointer-overflow,alignment,shift,nonnull-attribute,signed-integer-overflow,bool,enum -fno-sanitize=function -mllvm -asan-stack=0 -fno-sanitize-address-use-after-scope
   -fsanitize-coverage=edge,no-prune,trace-pc-guard,pc-table,trace-loads,trace-stores -finstrument-functions"
-if [ $plus = 1 ]; then flags="$flags -Wno-error"; set -- "$@" -include "$here/plus.h" -D_GLIBCXX_SANITIZE_VECTOR=1; fi
+# standalone: write every type down completely. Without it, clang writes only the name of types like std::string into some programs.
+if [ $plus = 1 ]; then flags="$flags -Wno-error -fstandalone-debug"; set -- "$@" -include "$here/plus.h" -D_GLIBCXX_SANITIZE_VECTOR=1; fi
 
 [ $link = 1 ] || build "$@" $flags ${CJ_MAP:+"-ffile-prefix-map=$CJ_MAP"}      # a library finds the recorder in the program that loads it
 
