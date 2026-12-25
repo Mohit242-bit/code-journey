@@ -1055,7 +1055,8 @@ public final class Change {
   }
   String[] branches(IfTree n) {
     int k = line(n, "if", "");
-    boolean always = constant(n.getCondition()) instanceof Boolean;
+    boolean always = constant(n.getCondition()) instanceof Boolean;        // if (true): the compiler must still see that this is always so
+    if (always) under(k, () -> { more(k, "test", site(n.getCondition(), "const", "", "value", valueWord(constant(n.getCondition())))); return null; });
     String[] t = always ? new String[] { step(k), text(n.getCondition()), R + "yes(" + k + ");", R + "no(" + k + ");" } : test(n.getCondition(), k, false);
     List<Cut> cuts = new ArrayList<>(List.of(new Cut(start(n.getCondition()), end(n.getCondition()), t[1])));
     cuts.add(new Cut(start(n.getThenStatement()), end(n.getThenStatement()), branch(n.getThenStatement(), k, "yes", t[2], 0)));

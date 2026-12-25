@@ -125,3 +125,8 @@ test('a printed word is followed exactly: printf, a word in the line itself, the
   assert.equal(word.card.born.line, 6); assert.match(word.card.chain[0].why, /written in this line itself/); assert.deepEqual(word.card.bad, []);
   assert.match(words.card.chain.map(c => c.why).join(), /started without words behind its name/);
 });
+test('a check that is always the same: if (true), if (DEBUG)', only, async () => {
+  const { all, card } = await java('public class Main {\n  static final boolean DEBUG = false;\n  public static void main(String[] args) {\n    int n = 3;\n    if (true) n = n + 1;\n    if (DEBUG) n = 100; else n = n * 2;\n    if (!DEBUG) throw new RuntimeException("n is " + n);\n  }\n}\n');
+  assert.equal(card.status, 'stopped_itself'); assert.equal(card.stopped.line, 7);
+  assert.match(JSON.stringify(all), /true/);
+});

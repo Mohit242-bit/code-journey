@@ -128,7 +128,8 @@ class Story {
     const f = this.fill(found.site.test, n, found.event);
     void p;
     const test = this.s.get(found.site.test);
-    if (found.site.kind === 'while' && test && (test.kind === 'const' || (found.site.name === 'do' && t.op[found.event - 1] === OP.s))) return { ...found, plain: true, text: '', filled: null };       // while (true), and the first round of do { … } while: nothing is asked
+    if (!test) return { ...found, plain: true, text: '', filled: null };       // the recording does not know the question
+    if (found.site.kind === 'while' && (test.kind === 'const' || (found.site.name === 'do' && t.op[found.event - 1] === OP.s))) return { ...found, plain: true, text: '', filled: null };       // while (true), and the first round of do { … } while: nothing is asked
     return { ...found, text: f ? f.plain : this.s.text(this.s.get(found.site.test)), filled: f && f.any && f.text !== f.plain ? f.text : null };
   }
   printed(n) { let out = '', err = ''; this.events(n, (e, o) => { if (o === OP.P) out += JSON.parse(this.t.valueAt(e)); else if (o === OP.E) err += JSON.parse(this.t.valueAt(e)); }); return { out, err }; }

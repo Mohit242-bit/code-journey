@@ -23,6 +23,7 @@ function askAll(view, most = 400) {
   const bad = [], info = view.ask('start'), n = info.steps, every = Math.max(1, Math.floor(n / most)), sentences = [];
   const seen = v => { const t = JSON.stringify(v); if (view.run.about.language !== 'javascript' && /undefined|\[object|NaN(?!")|�/.test(t.replace(/"text":"(?:[^"\\]|\\.)*"/g, ''))) bad.push('strange text: ' + t.slice(0, 200)); return v; };
   try {
+    for (let i = 0; i < n; i++) view.story.check(i);          // cheap: so really every step. A rare line must not need luck to be tested
     for (let i = 0; i < n; i += every) {
       const s = view.ask('step', { n: i });
       JSON.stringify(s);
